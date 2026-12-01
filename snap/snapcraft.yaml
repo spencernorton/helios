@@ -97,7 +97,7 @@ parts:
 
       dist_packages="$CRAFT_PART_INSTALL/usr/lib/python3/dist-packages"
       install -d "$dist_packages"
-      python3 -m pip install \
+      /usr/bin/python3 -m pip install \
         --no-deps \
         --no-build-isolation \
         --target "$dist_packages" \
@@ -117,7 +117,7 @@ parts:
         data/dev.norvi.Helios.desktop.in \
         > "$CRAFT_PART_INSTALL/usr/share/applications/dev.norvi.Helios.desktop"
 
-      python3 debian/render-icons.py \
+      /usr/bin/python3 debian/render-icons.py \
         data/icons/dev.norvi.Helios.png \
         "$CRAFT_PART_INSTALL/usr/share/icons/hicolor" \
         dev.norvi.Helios
@@ -134,11 +134,11 @@ parts:
         install -Dm0644 /etc/ssl/certs/ca-certificates.crt \
           "$CRAFT_PRIME/etc/ssl/certs/ca-certificates.crt"
       fi
-      glib-compile-schemas "$CRAFT_PRIME/usr/share/glib-2.0/schemas"
+      /usr/bin/glib-compile-schemas "$CRAFT_PRIME/usr/share/glib-2.0/schemas"
       if [ -d "$CRAFT_PRIME/usr/share/mime" ]; then
-        update-mime-database "$CRAFT_PRIME/usr/share/mime"
+        /usr/bin/update-mime-database "$CRAFT_PRIME/usr/share/mime"
       fi
-      python3 "$CRAFT_PROJECT_DIR/snap/local/relocate_classic_runtime.py" \
+      /usr/bin/python3 "$CRAFT_PROJECT_DIR/snap/local/relocate_classic_runtime.py" \
         --prime "$CRAFT_PRIME" \
         --snap-name "${CRAFT_PROJECT_NAME:-helios}" \
         --arch-triplet "${CRAFT_ARCH_TRIPLET_BUILD_FOR:-x86_64-linux-gnu}"
