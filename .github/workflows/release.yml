@@ -29,6 +29,12 @@ jobs:
     steps:
       - name: Container prerequisites
         run: |
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sed -i \
+              -e 's|http://archive\.ubuntu\.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              -e 's|http://security\.ubuntu\.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list.d/ubuntu.sources
+          fi
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends git ca-certificates build-essential \
             debhelper dh-python pybuild-plugin-pyproject python3-all python3-pil python3-setuptools lintian

@@ -74,6 +74,13 @@ jobs:
           # GitHub runners lack IPv6 routing inside nested bridges, which blocks
           # LXD containers from reaching the network.
           sudo lxc network set lxdbr0 ipv6.address none
+          # Route Ubuntu archive/security inside the LXD container through the
+          # co-located Azure mirror (APT still verifies Ubuntu GPG signatures).
+          azure_ip=$(getent ahostsv4 azure.archive.ubuntu.com | awk 'NR==1{print $1}')
+          if [ -n "$azure_ip" ]; then
+            sudo lxc network set lxdbr0 raw.dnsmasq \
+              "$(printf 'address=/archive.ubuntu.com/%s\naddress=/security.ubuntu.com/%s\n' "$azure_ip" "$azure_ip")"
+          fi
           sudo iptables -P FORWARD ACCEPT
           sudo iptables -I FORWARD 1 -i lxdbr0 -j ACCEPT
           sudo iptables -I FORWARD 1 -o lxdbr0 -j ACCEPT
