@@ -141,7 +141,24 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends xvfb xauth dbus libglib2.0-bin
           snap_file=(snap-dist/helios_*_amd64.snap)
           sudo snap install --dangerous --classic "${snap_file[0]}"
-          dbus-run-session -- xvfb-run -a python3 tests/smoke_snap.py 2>&1 | tee out/snap-runtime.log
+          # snapd requires an active systemd --user session bus for transient scope
+          # tracking (dbus-run-session lacks org.freedesktop.systemd1).
+          uid=$(id -u)
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@${uid}.service"
+          export XDG_RUNTIME_DIR="/run/user/${uid}"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
+              break
+            fi
+            sleep 1
+          done
+          gdbus call --session \
+            --dest org.freedesktop.systemd1 \
+            --object-path /org/freedesktop/systemd1 \
+            --method org.freedesktop.DBus.Peer.Ping
+          xvfb-run -a python3 tests/smoke_snap.py 2>&1 | tee out/snap-runtime.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

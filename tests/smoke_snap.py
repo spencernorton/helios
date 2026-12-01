@@ -208,10 +208,21 @@ def _isolated_env(root: Path) -> dict[str, str]:
     return env
 
 
-def _wait_for_dbus(env: dict[str, str], object_path: str, timeout: float = 25.0) -> str:
+def _wait_for_dbus(
+    env: dict[str, str],
+    object_path: str,
+    proc_handle: subprocess.Popen[str] | None = None,
+    timeout: float = 25.0,
+) -> str:
     deadline = time.monotonic() + timeout
     last_err = ""
     while time.monotonic() < deadline:
+        if proc_handle is not None and proc_handle.poll() is not None:
+            out, err = proc_handle.communicate(timeout=5)
+            raise AssertionError(
+                f"/snap/bin/helios exited early ({proc_handle.returncode}) "
+                f"before registering {object_path}:\nstdout:\n{out}\nstderr:\n{err}"
+            )
         proc = subprocess.run(
             [
                 "gdbus",
@@ -288,7 +299,7 @@ def main() -> int:
     assert "base: core26" in snap_yaml, snap_yaml
     assert "confinement: classic" in snap_yaml, snap_yaml
 
-    with tempfile.TemporaryDirectory(prefix="helios-snap-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="helios-snap-smoke-", dir=Path.home()) as tmp:
         root = Path(tmp)
         env = _isolated_env(root)
 
@@ -316,8 +327,8 @@ def main() -> int:
             text=True,
         )
         try:
-            _wait_for_dbus(env, "/dev/norvi/Helios")
-            _wait_for_dbus(env, "/dev/norvi/Helios/Browser")
+            _wait_for_dbus(env, "/dev/norvi/Helios", proc_handle=app_proc)
+            _wait_for_dbus(env, "/dev/norvi/Helios/Browser", proc_handle=app_proc)
             _check_browser_mcp(env, root)
             _check_estate_mcp(root)
             quit_proc = subprocess.run(
@@ -380,7 +391,8 @@ def main() -> int:
         os.chmod(probe_launcher, 0o755)
 
         probe_proc = subprocess.run(
-            ["snap", "run", "--shell", "helios", "-c", f'exec "{probe_launcher}"'],
+            ["snap", "run", "--shell", "helios"],
+            input=f'exec "{probe_launcher}"\n',
             cwd=str(probe_root),
             env=probe_env,
             capture_output=True,
