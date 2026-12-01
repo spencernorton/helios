@@ -313,6 +313,22 @@ def main() -> int:
             timeout=20,
             check=False,
         )
+        if help_proc.returncode < 0:
+            diag_env = {**env, "PYTHONFAULTHANDLER": "1", "LD_DEBUG": "files"}
+            diag = subprocess.run(
+                [str(SNAP_BIN), "--help"],
+                capture_output=True,
+                text=True,
+                cwd=str(root),
+                env=diag_env,
+                timeout=20,
+                check=False,
+            )
+            tail = "\n".join(diag.stderr.splitlines()[-80:])
+            raise AssertionError(
+                f"/snap/bin/helios --help crashed with signal {-help_proc.returncode}:\n"
+                f"stderr:\n{help_proc.stderr}\nLD_DEBUG/faulthandler tail:\n{tail}"
+            )
         assert help_proc.returncode == 0 and help_proc.stdout.strip(), (
             f"/snap/bin/helios --help failed ({help_proc.returncode}): {help_proc.stderr}"
         )

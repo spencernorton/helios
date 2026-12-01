@@ -65,6 +65,10 @@ for _helios_var in \
     LOCPATH \
     LIBGL_DRIVERS_PATH \
     __EGL_VENDOR_LIBRARY_DIRS \
+    GBM_BACKENDS_PATH \
+    DRIRC_CONFIGDIR \
+    VK_DRIVER_FILES \
+    VK_ICD_FILENAMES \
     SSL_CERT_FILE \
     SSL_CERT_DIR
 do
@@ -124,6 +128,11 @@ fi
 
 export LIBGL_DRIVERS_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/dri"
 export __EGL_VENDOR_LIBRARY_DIRS="$SNAP_ROOT/usr/share/glvnd/egl_vendor.d"
+export GBM_BACKENDS_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gbm"
+export DRIRC_CONFIGDIR="$SNAP_ROOT/usr/share/drirc.d"
+# Keep Vulkan from dlopen'ing host-distro ICDs linked against a different glibc/LLVM.
+export VK_DRIVER_FILES="$SNAP_ROOT/etc/vulkan/icd.d"
+export VK_ICD_FILENAMES="$SNAP_ROOT/etc/vulkan/icd.d"
 
 if [ -f "$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt" ]; then
     export SSL_CERT_FILE="$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt"
