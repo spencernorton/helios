@@ -34,6 +34,7 @@ lint:
     # They are pure shared libraries resolved via LD_LIBRARY_PATH inside core26.
     - classic:
         - usr/lib/*/libgallium-*.so
+        - usr/lib/*/libLLVM*
         - usr/lib/*/libEGL_mesa.so*
         - usr/lib/*/libGLX_mesa.so*
         - usr/lib/*/libGLX_indirect.so*
@@ -91,6 +92,7 @@ parts:
       - ca-certificates
     stage:
       - -usr/lib/*/libgallium-*.so
+      - -usr/lib/*/libLLVM*
       - -usr/lib/*/libEGL_mesa.so*
       - -usr/lib/*/libGLX_mesa.so*
       - -usr/lib/*/libGLX_indirect.so*
@@ -103,7 +105,7 @@ parts:
   mesa:
     plugin: nil
     # Intentionally omit enable-patchelf: patchelf corrupts PT_NOTE offsets on
-    # libgallium, crashing Mesa's build-id dl_iterate_phdr lookup at runtime.
+    # libgallium and libLLVM, crashing Mesa's build-id dl_iterate_phdr lookup.
     stage-packages:
       - libgl1
       - libegl1
@@ -112,6 +114,7 @@ parts:
       - libgbm1
     stage:
       - usr/lib/*/libgallium-*.so
+      - usr/lib/*/libLLVM*
       - usr/lib/*/libEGL_mesa.so*
       - usr/lib/*/libGLX_mesa.so*
       - usr/lib/*/libGLX_indirect.so*

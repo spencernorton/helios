@@ -229,13 +229,20 @@ def verify_elf_notes_mapped(elf_path: Path) -> int:
 
 
 def verify_mesa_build_ids(prime: Path, arch_triplet: str) -> list[str]:
-    """Fail the build if patchelf corrupted PT_NOTE on any staged libgallium."""
+    """Fail the build if patchelf corrupted PT_NOTE on libgallium or libLLVM."""
     lib_dir = prime / "usr" / "lib" / arch_triplet
     checked: list[str] = []
-    for candidate in sorted(lib_dir.glob("libgallium-*.so")):
-        if candidate.is_file():
-            verify_elf_notes_mapped(candidate)
-            checked.append(candidate.name)
+    seen: set[Path] = set()
+    for pattern in ("libgallium-*.so", "libLLVM*.so*"):
+        for candidate in sorted(lib_dir.glob(pattern)):
+            if not candidate.is_file():
+                continue
+            resolved = candidate.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            verify_elf_notes_mapped(resolved)
+            checked.append(resolved.name)
     return checked
 
 
