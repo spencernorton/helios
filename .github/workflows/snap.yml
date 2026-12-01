@@ -70,6 +70,17 @@ jobs:
           install_snap snapcraft --channel=9.x/stable --classic
           sudo lxd waitready --timeout=120
           sudo lxd init --auto
+          # Pre-installed Docker on GitHub runners sets iptables FORWARD=DROP and
+          # GitHub runners lack IPv6 routing inside nested bridges, which blocks
+          # LXD containers from reaching the network.
+          sudo lxc network set lxdbr0 ipv6.address none
+          sudo iptables -P FORWARD ACCEPT
+          sudo iptables -I FORWARD 1 -i lxdbr0 -j ACCEPT
+          sudo iptables -I FORWARD 1 -o lxdbr0 -j ACCEPT
+          if sudo iptables -L DOCKER-USER >/dev/null 2>&1; then
+            sudo iptables -I DOCKER-USER 1 -i lxdbr0 -j ACCEPT
+            sudo iptables -I DOCKER-USER 1 -o lxdbr0 -j ACCEPT
+          fi
           sudo usermod -a -G lxd "$USER"
           snapcraft --version
 
@@ -77,7 +88,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p snap-dist out
-          sg lxd -c 'snapcraft pack --use-lxd --verbosity=brief'
+          if ! sg lxd -c 'snapcraft pack --use-lxd --verbosity=brief'; then
+            cp -a "$HOME/.local/state/snapcraft/log/"*.log out/ 2>/dev/null || true
+            tail -n 120 out/snapcraft-*.log 2>/dev/null || true
+            exit 1
+          fi
           shopt -s nullglob
           snaps=(helios_*_amd64.snap)
           test "${#snaps[@]}" -eq 1
