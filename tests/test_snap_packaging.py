@@ -307,6 +307,27 @@ def test_relocate_classic_runtime_patches_webkit_glycin_pixbuf_and_fonts(tmp_pat
     assert summary["webkit"]["exec_path"] == "/snap/helios/current/lib/wk600000000000"
 
 
+def test_verify_elf_notes_mapped_detects_corrupted_pt_note(tmp_path):
+    import struct
+
+    relocate = _load_relocate_module()
+
+    def build_elf(note_vaddr: int) -> Path:
+        ehdr = bytearray(64)
+        ehdr[0:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<Q", ehdr, 32, 64)  # e_phoff
+        struct.pack_into("<HH", ehdr, 54, 56, 2)  # e_phentsize, e_phnum
+        ph_load = struct.pack("<IIQQQQQQ", 1, 4, 0, 0x0, 0x0, 0x1000, 0x1000, 0x1000)
+        ph_note = struct.pack("<IIQQQQQQ", 4, 4, 0x200, note_vaddr, note_vaddr, 0x24, 0x24, 4)
+        path = tmp_path / f"sample-{note_vaddr:x}.so"
+        path.write_bytes(bytes(ehdr) + ph_load + ph_note)
+        return path
+
+    assert relocate.verify_elf_notes_mapped(build_elf(0x200)) == 1
+    with pytest.raises(RuntimeError, match="Corrupted PT_NOTE"):
+        relocate.verify_elf_notes_mapped(build_elf(0x9000))
+
+
 def test_snapcraft_yaml_declares_classic_core26_invariants():
     text = (REPO_ROOT / "snap" / "snapcraft.yaml").read_text(encoding="utf-8")
     for required in (

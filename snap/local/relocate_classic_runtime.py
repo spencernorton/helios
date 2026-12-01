@@ -21,9 +21,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
+
+_PT_LOAD = 1
+_PT_NOTE = 4
 
 
 def _resolve_within_prime(prime: Path, path: Path) -> Path:
@@ -183,6 +187,58 @@ def render_fontconfig(prime: Path, snap_name: str) -> Path:
     return out_path
 
 
+def verify_elf_notes_mapped(elf_path: Path) -> int:
+    """Verify every ELF64 PT_NOTE segment lies inside a mapped PT_LOAD segment.
+
+    Mesa's ``build_id_find_nhdr_callback`` iterates ``PT_NOTE`` via
+    ``dl_iterate_phdr``; ``patchelf`` can shift program headers and leave
+    ``PT_NOTE`` pointing outside any ``PT_LOAD`` mapping, causing SIGSEGV.
+    """
+    with elf_path.open("rb") as stream:
+        ehdr = stream.read(64)
+        if len(ehdr) < 64 or ehdr[:4] != b"\x7fELF" or ehdr[4] != 2 or ehdr[5] != 1:
+            raise RuntimeError(f"Expected 64-bit little-endian ELF: {elf_path}")
+        e_phoff = struct.unpack_from("<Q", ehdr, 32)[0]
+        e_phentsize, e_phnum = struct.unpack_from("<HH", ehdr, 54)
+        if e_phentsize < 56 or e_phnum == 0:
+            raise RuntimeError(f"Invalid ELF program headers in {elf_path}")
+        stream.seek(e_phoff)
+        phdrs = stream.read(e_phentsize * e_phnum)
+
+    loads: list[tuple[int, int]] = []
+    notes: list[tuple[int, int]] = []
+    for index in range(e_phnum):
+        offset = index * e_phentsize
+        p_type, _flags, _p_off, p_vaddr, _p_paddr, _p_filesz, p_memsz = struct.unpack_from(
+            "<IIQQQQQ", phdrs, offset
+        )
+        if p_type == _PT_LOAD and p_memsz > 0:
+            loads.append((p_vaddr, p_vaddr + p_memsz))
+        elif p_type == _PT_NOTE and p_memsz > 0:
+            notes.append((p_vaddr, p_vaddr + p_memsz))
+
+    if not notes:
+        raise RuntimeError(f"No PT_NOTE segments found in {elf_path}")
+    for note_start, note_end in notes:
+        if not any(load_start <= note_start and note_end <= load_end for load_start, load_end in loads):
+            raise RuntimeError(
+                f"Corrupted PT_NOTE segment [{hex(note_start)}, {hex(note_end)}) "
+                f"outside PT_LOAD mappings in {elf_path}"
+            )
+    return len(notes)
+
+
+def verify_mesa_build_ids(prime: Path, arch_triplet: str) -> list[str]:
+    """Fail the build if patchelf corrupted PT_NOTE on any staged libgallium."""
+    lib_dir = prime / "usr" / "lib" / arch_triplet
+    checked: list[str] = []
+    for candidate in sorted(lib_dir.glob("libgallium-*.so")):
+        if candidate.is_file():
+            verify_elf_notes_mapped(candidate)
+            checked.append(candidate.name)
+    return checked
+
+
 def relocate_all(
     prime: Path,
     snap_name: str,
@@ -194,11 +250,13 @@ def relocate_all(
     glycin = relocate_glycin(prime, snap_name)
     pixbuf = relocate_gdk_pixbuf(prime, snap_name, arch_triplet, query_loaders=query_loaders)
     fontconfig = render_fontconfig(prime, snap_name)
+    mesa_checked = verify_mesa_build_ids(prime, arch_triplet)
     return {
         "webkit": webkit,
         "glycin_files": glycin,
         "pixbuf_cache": str(pixbuf.relative_to(prime)),
         "fontconfig": str(fontconfig.relative_to(prime)),
+        "mesa_notes_verified": mesa_checked,
     }
 
 

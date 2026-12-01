@@ -27,6 +27,20 @@ icon: data/icons/dev.norvi.Helios.png
 platforms:
   amd64:
 
+lint:
+  ignore:
+    # Mesa's libgallium/EGL/GBM drivers inspect their own ELF PT_NOTE build-id
+    # via dl_iterate_phdr; patchelf shifts PHDR/PT_NOTE and causes SIGSEGV.
+    # They are pure shared libraries resolved via LD_LIBRARY_PATH inside core26.
+    - classic:
+        - usr/lib/*/libgallium-*.so
+        - usr/lib/*/libEGL_mesa.so*
+        - usr/lib/*/libGLX_mesa.so*
+        - usr/lib/*/libGLX_indirect.so*
+        - usr/lib/*/libgbm.so*
+        - usr/lib/*/dri/*
+        - usr/lib/*/gbm/*
+
 apps:
   helios:
     command: bin/helios-launcher
@@ -75,6 +89,37 @@ parts:
       - fontconfig
       - fonts-dejavu-core
       - ca-certificates
+    stage:
+      - -usr/lib/*/libgallium-*.so
+      - -usr/lib/*/libEGL_mesa.so*
+      - -usr/lib/*/libGLX_mesa.so*
+      - -usr/lib/*/libGLX_indirect.so*
+      - -usr/lib/*/libgbm.so*
+      - -usr/lib/*/dri
+      - -usr/lib/*/gbm
+      - -usr/share/drirc.d
+      - -usr/share/glvnd
+
+  mesa:
+    plugin: nil
+    # Intentionally omit enable-patchelf: patchelf corrupts PT_NOTE offsets on
+    # libgallium, crashing Mesa's build-id dl_iterate_phdr lookup at runtime.
+    stage-packages:
+      - libgl1
+      - libegl1
+      - libgl1-mesa-dri
+      - libegl-mesa0
+      - libgbm1
+    stage:
+      - usr/lib/*/libgallium-*.so
+      - usr/lib/*/libEGL_mesa.so*
+      - usr/lib/*/libGLX_mesa.so*
+      - usr/lib/*/libGLX_indirect.so*
+      - usr/lib/*/libgbm.so*
+      - usr/lib/*/dri
+      - usr/lib/*/gbm
+      - usr/share/drirc.d
+      - usr/share/glvnd
 
   helios:
     plugin: nil
@@ -126,6 +171,7 @@ parts:
     plugin: nil
     after:
       - runtime
+      - mesa
       - helios
     override-prime: |
       set -eu
