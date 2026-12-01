@@ -193,7 +193,9 @@ class GitError(RuntimeError):
 
 
 def _git(cwd: str | Path, *args: str, env_extra: dict | None = None) -> str:
-    env = os.environ.copy()
+    from helios.backend.process.snap_env import host_env
+
+    env = host_env()
     if env_extra:
         env.update(env_extra)
     try:

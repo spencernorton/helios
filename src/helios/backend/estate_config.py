@@ -12,11 +12,11 @@ is refused rather than silently forwarded.
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from helios.backend.process.snap_env import host_env
 from helios.paths import state_dir
 
 SELECTION_VERSION = 2
@@ -37,7 +37,7 @@ class ServerConfig:
     env: dict[str, str] = field(default_factory=dict, repr=False)
 
     def child_env(self) -> dict[str, str]:
-        return {**{k: v for k, v in os.environ.items() if k in BASE_ENV}, **self.env}
+        return {**{k: v for k, v in host_env().items() if k in BASE_ENV}, **self.env}
 
 
 def read_json(path: Path, limit: int = 4 * 1024 * 1024) -> dict:

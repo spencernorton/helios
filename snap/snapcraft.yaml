@@ -1,0 +1,144 @@
+name: helios
+base: core26
+adopt-info: helios
+grade: stable
+confinement: classic
+title: Helios
+summary: Desktop for Claude Code, OpenAI Codex, Kimi Code and OpenRouter agents
+description: |
+  Helios is a native GTK4/libadwaita desktop that keeps every coding-agent
+  session in one window: what the agent is doing right now, what it may do,
+  and what it has spent. Claude sessions drive the official claude CLI, GPT
+  sessions bind to a persistent Codex App Server, Kimi sessions speak ACP,
+  and OpenRouter sessions run Helios's own agent loop against the live catalog.
+
+  Permissions are a visible per-conversation control, every provider has a
+  spend breaker, and a Work carries an objective and a definition of done
+  that the model's plan can never rewrite.
+
+  The provider CLIs themselves are not packaged here: install and sign in to
+  claude, codex, kimi or other host CLIs separately.
+license: MIT
+website: https://norvitech.com/helios/
+source-code: https://github.com/spencernorton/helios
+issues: https://github.com/spencernorton/helios/issues
+icon: data/icons/dev.norvi.Helios.png
+
+platforms:
+  amd64:
+
+apps:
+  helios:
+    command: bin/helios-launcher
+    desktop: usr/share/applications/dev.norvi.Helios.desktop
+
+parts:
+  runtime:
+    plugin: nil
+    build-attributes:
+      - enable-patchelf
+    build-packages:
+      - libgdk-pixbuf-2.0-0
+      - libglib2.0-bin
+      - librsvg2-common
+      - shared-mime-info
+      - fontconfig
+      - ca-certificates
+    stage-packages:
+      - python3
+      - python3-gi
+      - python3-gi-cairo
+      - gir1.2-gtk-4.0
+      - gir1.2-adw-1
+      - gir1.2-gtksource-5
+      - gir1.2-webkit-6.0
+      - gir1.2-vte-3.91
+      - gir1.2-xdp-1.0
+      - gir1.2-xdpgtk4-1.0
+      - libgtk-4-1
+      - libadwaita-1-0
+      - libgtksourceview-5-0
+      - libwebkitgtk-6.0-4
+      - libjavascriptcoregtk-6.0-1
+      - libvte-2.91-gtk4-0
+      - libgl1
+      - libegl1
+      - libgl1-mesa-dri
+      - libegl-mesa0
+      - glib-networking
+      - gsettings-desktop-schemas
+      - adwaita-icon-theme
+      - hicolor-icon-theme
+      - librsvg2-common
+      - glycin-loaders
+      - shared-mime-info
+      - fontconfig
+      - fonts-dejavu-core
+      - ca-certificates
+
+  helios:
+    plugin: nil
+    after:
+      - runtime
+    source: .
+    build-attributes:
+      - enable-patchelf
+    build-packages:
+      - python3
+      - python3-pip
+      - python3-setuptools
+      - python3-wheel
+      - python3-pil
+    override-build: |
+      set -eu
+      version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py)
+      test -n "$version"
+      craftctl set version="$version"
+
+      dist_packages="$CRAFT_PART_INSTALL/usr/lib/python3/dist-packages"
+      install -d "$dist_packages"
+      python3 -m pip install \
+        --no-deps \
+        --no-build-isolation \
+        --target "$dist_packages" \
+        .
+
+      install -Dm0755 snap/local/helios-launcher "$CRAFT_PART_INSTALL/bin/helios-launcher"
+      install -Dm0755 snap/local/helios-snap-python "$CRAFT_PART_INSTALL/usr/lib/helios/helios-snap-python"
+      install -Dm0755 scripts/helios-browser-mcp "$CRAFT_PART_INSTALL/usr/lib/helios/helios-browser-mcp"
+      install -Dm0755 scripts/helios-estate-mcp "$CRAFT_PART_INSTALL/usr/lib/helios/helios-estate-mcp"
+      install -Dm0755 scripts/setup-codex-estate "$CRAFT_PART_INSTALL/usr/lib/helios/setup-codex-estate"
+      install -Dm0644 snap/local/fonts.conf "$CRAFT_PART_INSTALL/etc/fonts/helios-snap-fonts.conf.in"
+
+      install -d "$CRAFT_PART_INSTALL/usr/share/applications"
+      sed \
+        -e 's|@LAUNCHER@|helios|' \
+        -e 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/256x256/apps/dev.norvi.Helios.png|' \
+        data/dev.norvi.Helios.desktop.in \
+        > "$CRAFT_PART_INSTALL/usr/share/applications/dev.norvi.Helios.desktop"
+
+      python3 debian/render-icons.py \
+        data/icons/dev.norvi.Helios.png \
+        "$CRAFT_PART_INSTALL/usr/share/icons/hicolor" \
+        dev.norvi.Helios
+
+  relocate:
+    plugin: nil
+    after:
+      - runtime
+      - helios
+    override-prime: |
+      set -eu
+      craftctl default
+      if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+        install -Dm0644 /etc/ssl/certs/ca-certificates.crt \
+          "$CRAFT_PRIME/etc/ssl/certs/ca-certificates.crt"
+      fi
+      glib-compile-schemas "$CRAFT_PRIME/usr/share/glib-2.0/schemas"
+      if [ -d "$CRAFT_PRIME/usr/share/mime" ]; then
+        update-mime-database "$CRAFT_PRIME/usr/share/mime"
+      fi
+      python3 "$CRAFT_PROJECT_DIR/snap/local/relocate_classic_runtime.py" \
+        --prime "$CRAFT_PRIME" \
+        --snap-name "${CRAFT_PROJECT_NAME:-helios}" \
+        --arch-triplet "${CRAFT_ARCH_TRIPLET_BUILD_FOR:-x86_64-linux-gnu}"

@@ -1,0 +1,136 @@
+# Build the classic core26 Snap inside LXD, verify its squashed layout, and
+# install + launch it on Ubuntu 24.04 to prove cross-distro runtime isolation.
+# Zero secrets and zero third-party actions: GitHub-owned actions pinned by SHA.
+name: Snap
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'snap/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'data/**'
+      - 'debian/render-icons.py'
+      - 'pyproject.toml'
+      - '.github/workflows/snap.yml'
+      - '.github/workflows/release.yml'
+      - 'tests/smoke_snap.py'
+      - 'tests/test_snap_packaging.py'
+  push:
+    branches: [main]
+    paths:
+      - 'snap/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'data/**'
+      - 'debian/render-icons.py'
+      - 'pyproject.toml'
+      - '.github/workflows/snap.yml'
+      - '.github/workflows/release.yml'
+      - 'tests/smoke_snap.py'
+      - 'tests/test_snap_packaging.py'
+permissions:
+  contents: read
+concurrency:
+  group: snap-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  snap:
+    name: snap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Reclaim runner disk space for core26 LXD build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install LXD and Snapcraft 9
+        run: |
+          set -euo pipefail
+          install_snap() {
+            local attempt
+            for attempt in 1 2 3; do
+              if sudo snap install "$@"; then
+                return 0
+              fi
+              echo "snap install $* failed (attempt $attempt); retrying in 15s..."
+              sleep 15
+            done
+            return 1
+          }
+          sudo systemctl enable --now snapd.socket
+          sudo snap wait system seed.loaded
+          install_snap lxd
+          install_snap snapcraft --channel=9.x/stable --classic
+          sudo lxd waitready --timeout=120
+          sudo lxd init --auto
+          sudo usermod -a -G lxd "$USER"
+          snapcraft --version
+
+      - name: Pack classic core26 Snap
+        run: |
+          set -euo pipefail
+          mkdir -p snap-dist out
+          sg lxd -c 'snapcraft pack --use-lxd --verbosity=brief'
+          shopt -s nullglob
+          snaps=(helios_*_amd64.snap)
+          test "${#snaps[@]}" -eq 1
+          mv "${snaps[0]}" snap-dist/
+          (cd snap-dist && sha256sum -- *.snap > SHA256SUMS.txt)
+          ls -lh snap-dist/
+
+      - name: Audit packed Snap contents
+        run: |
+          set -euo pipefail
+          snap_file=(snap-dist/helios_*_amd64.snap)
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py)
+          unsquashfs -cat "${snap_file[0]}" meta/snap.yaml | tee out/snap.yaml
+          grep -qx 'name: helios' out/snap.yaml
+          grep -qx 'base: core26' out/snap.yaml
+          grep -qx 'confinement: classic' out/snap.yaml
+          grep -qx 'grade: stable' out/snap.yaml
+          grep -qx "version: '${version}'\|version: ${version}" out/snap.yaml
+          unsquashfs -l "${snap_file[0]}" > out/snap-manifest.txt
+          grep -q 'squashfs-root/bin/helios-launcher$' out/snap-manifest.txt
+          grep -q 'squashfs-root/usr/lib/helios/helios-browser-mcp$' out/snap-manifest.txt
+          grep -q 'squashfs-root/usr/lib/helios/helios-snap-python$' out/snap-manifest.txt
+          grep -q 'squashfs-root/usr/lib/helios/helios-estate-mcp$' out/snap-manifest.txt
+          grep -q 'squashfs-root/lib/wk600000000000$' out/snap-manifest.txt
+          grep -q 'squashfs-root/etc/fonts/helios-snap-fonts.conf$' out/snap-manifest.txt
+          grep -q 'squashfs-root/etc/ssl/certs/ca-certificates.crt$' out/snap-manifest.txt
+          unsquashfs -cat "${snap_file[0]}" usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache \
+            | grep -q '/snap/helios/current/usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/'
+
+      - name: Cross-distro install and launch on Ubuntu 24.04
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          GSK_RENDERER: cairo
+          # Ubuntu 24.04 restricts unprivileged user namespaces for bwrap via AppArmor.
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth dbus libglib2.0-bin
+          snap_file=(snap-dist/helios_*_amd64.snap)
+          sudo snap install --dangerous --classic "${snap_file[0]}"
+          dbus-run-session -- xvfb-run -a python3 tests/smoke_snap.py 2>&1 | tee out/snap-runtime.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helios-snap-candidate
+          path: snap-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: snap-runtime-evidence
+          path: out/
+          retention-days: 14

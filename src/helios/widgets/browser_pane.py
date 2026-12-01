@@ -253,6 +253,11 @@ class _BrowserEngine:
         # Keep Python's URI handler on a window-owned context. Reuse the
         # network session so every pane uses the same Helios browser profile.
         self.context = self.webkit.WebContext.new()
+        from helios.backend.process.snap_env import webkit_sandbox_paths
+
+        if hasattr(self.context, "add_path_to_sandbox"):
+            for sandbox_path in webkit_sandbox_paths():
+                self.context.add_path_to_sandbox(sandbox_path, True)
         self.context.register_uri_scheme(browser_target.SCHEME, _serve_project_file)
         state = paths.state_dir() / "browser"
         self.session = self.webkit.NetworkSession.new(str(state / "data"), str(state / "cache"))

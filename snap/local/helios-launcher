@@ -1,0 +1,135 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(
+    CDPATH=''
+    cd -- "$(dirname -- "$0")"
+    pwd
+)
+
+if [ -n "${SNAP:-}" ]; then
+    SNAP_ROOT="$SNAP"
+else
+    SNAP_ROOT=$(
+        CDPATH=''
+        cd -- "$script_dir/.."
+        pwd
+    )
+fi
+
+case "$(uname -m)" in
+    x86_64)  ARCH_TRIPLET="x86_64-linux-gnu" ;;
+    aarch64) ARCH_TRIPLET="aarch64-linux-gnu" ;;
+    *)       ARCH_TRIPLET="x86_64-linux-gnu" ;;
+esac
+
+save_orig() {
+    var="$1"
+    orig_var="HELIOS_SNAP_ORIG_${var}"
+    already_saved=""
+    is_set=""
+    eval "already_saved=\${${orig_var}+1}"
+    if [ -n "$already_saved" ]; then
+        return 0
+    fi
+    eval "is_set=\${${var}+1}"
+    if [ -n "$is_set" ]; then
+        eval "export ${orig_var}=\"\${${var}}\""
+    else
+        eval "export ${orig_var}='__HELIOS_SNAP_UNSET__'"
+    fi
+}
+
+# Keep in lockstep with helios.backend.process.snap_env.SNAP_MANAGED_VARS.
+for _helios_var in \
+    LD_LIBRARY_PATH \
+    PYTHONPATH \
+    PYTHONHOME \
+    PATH \
+    GI_TYPELIB_PATH \
+    GSETTINGS_SCHEMA_DIR \
+    GIO_MODULE_DIR \
+    GDK_PIXBUF_MODULE_FILE \
+    GDK_PIXBUF_MODULEDIR \
+    FONTCONFIG_PATH \
+    FONTCONFIG_FILE \
+    XDG_DATA_DIRS \
+    XDG_CONFIG_DIRS \
+    WEBKIT_INJECTED_BUNDLE_PATH \
+    GTK_PATH \
+    GTK_EXE_PREFIX \
+    GTK_DATA_PREFIX \
+    GST_PLUGIN_SYSTEM_PATH_1_0 \
+    GST_PLUGIN_SCANNER \
+    GCONV_PATH \
+    LOCPATH \
+    LIBGL_DRIVERS_PATH \
+    __EGL_VENDOR_LIBRARY_DIRS \
+    SSL_CERT_FILE \
+    SSL_CERT_DIR
+do
+    save_orig "$_helios_var"
+done
+
+export SNAP="$SNAP_ROOT"
+export HELIOS_SNAP_ACTIVE="1"
+
+export PYTHONHOME="$SNAP_ROOT/usr"
+export PYTHONPATH="$SNAP_ROOT/usr/lib/python3/dist-packages"
+
+ld_paths="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET:$SNAP_ROOT/usr/lib:$SNAP_ROOT/lib/$ARCH_TRIPLET"
+if [ -d "/snap/core26/current/usr/lib/$ARCH_TRIPLET" ]; then
+    ld_paths="$ld_paths:/snap/core26/current/usr/lib/$ARCH_TRIPLET:/snap/core26/current/lib/$ARCH_TRIPLET"
+fi
+export LD_LIBRARY_PATH="$ld_paths"
+
+# Intentionally leave PATH unchanged so host CLIs (claude, codex, git, etc.)
+# continue to resolve from the user's host PATH.
+
+export GI_TYPELIB_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/girepository-1.0:$SNAP_ROOT/usr/lib/girepository-1.0"
+export GSETTINGS_SCHEMA_DIR="$SNAP_ROOT/usr/share/glib-2.0/schemas"
+export GIO_MODULE_DIR="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gio/modules"
+export GDK_PIXBUF_MODULE_FILE="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+export GDK_PIXBUF_MODULEDIR="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gdk-pixbuf-2.0/2.10.0/loaders"
+
+export FONTCONFIG_PATH="$SNAP_ROOT/etc/fonts"
+if [ -f "$SNAP_ROOT/etc/fonts/helios-snap-fonts.conf" ]; then
+    export FONTCONFIG_FILE="$SNAP_ROOT/etc/fonts/helios-snap-fonts.conf"
+else
+    export FONTCONFIG_FILE="$SNAP_ROOT/etc/fonts/fonts.conf"
+fi
+
+export XDG_DATA_DIRS="$SNAP_ROOT/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export XDG_CONFIG_DIRS="$SNAP_ROOT/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export WEBKIT_INJECTED_BUNDLE_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/webkitgtk-6.0/injected-bundle"
+
+export GTK_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gtk-4.0"
+export GTK_EXE_PREFIX="$SNAP_ROOT/usr"
+export GTK_DATA_PREFIX="$SNAP_ROOT/usr"
+
+export GST_PLUGIN_SYSTEM_PATH_1_0="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gstreamer-1.0"
+if [ -x "$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" ]; then
+    export GST_PLUGIN_SCANNER="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+fi
+
+if [ -d "$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gconv" ]; then
+    export GCONV_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gconv"
+elif [ -d "/snap/core26/current/usr/lib/$ARCH_TRIPLET/gconv" ]; then
+    export GCONV_PATH="/snap/core26/current/usr/lib/$ARCH_TRIPLET/gconv"
+fi
+
+if [ -d "$SNAP_ROOT/usr/lib/locale" ]; then
+    export LOCPATH="$SNAP_ROOT/usr/lib/locale"
+fi
+
+export LIBGL_DRIVERS_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/dri"
+export __EGL_VENDOR_LIBRARY_DIRS="$SNAP_ROOT/usr/share/glvnd/egl_vendor.d"
+
+if [ -f "$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt" ]; then
+    export SSL_CERT_FILE="$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt"
+fi
+if [ -d "$SNAP_ROOT/etc/ssl/certs" ]; then
+    export SSL_CERT_DIR="$SNAP_ROOT/etc/ssl/certs"
+fi
+
+exec "$SNAP_ROOT/usr/bin/python3" -s -m helios "$@"

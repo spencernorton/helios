@@ -640,6 +640,7 @@ When the Claude CLI supplies `permission_suggestions` with a tool request, the a
 | `TERMINAL` | First choice of terminal emulator for the Settings sign-in button |
 | `ANTHROPIC_API_KEY`, `CODEX_API_KEY` | Force per-token billing detection (8.4) |
 | `INFISICAL_CLIENT_ID`, `INFISICAL_CLIENT_SECRET`, `INFISICAL_API_URL`, `NORVI_TRACKER_API_TOKEN` | Optional integrations, inert unless set. They are forwarded to some CLI children (9.4) and, when unset, adopted from `systemctl --user show-environment` at startup (logged as `adopted workload identity from the systemd user environment: <names>`) |
+| `HELIOS_SNAP_ACTIVE`, `HELIOS_SNAP_ORIG_*` | Set by the classic Snap launcher (`bin/helios-launcher`) to snapshot host runtime variables before activating the bundled `core26` GTK4/WebKit/Python environment. When `HELIOS_SNAP_ACTIVE=1` and `SNAP` are both set, Helios restores the host environment and strips `SNAP*` / `HELIOS_SNAP_*` variables before spawning host CLIs, `git`, `systemctl`, MCP servers and VTE shells; inert outside the Helios Snap |
 
 ## 9. Data and network inventory
 
@@ -702,7 +703,7 @@ Network activity depends on the active provider, catalogue/account checks, brows
 
 ### 9.4 Child-environment scrub
 
-Every CLI child (Claude session, title generation, archival, `claude auth status`, `claude mcp list`, Codex App Server, `codex login status`, OpenRouter Bash tool) gets a copy of Helios's environment with:
+Every CLI child (Claude session, title generation, archival, `claude auth status`, `claude mcp list`, Codex App Server, `codex login status`, OpenRouter Bash tool) gets a copy of Helios's environment (restored to the host environment first when launched from the classic Snap) with:
 
 1. `HELIOS_INTERNAL_ENV` removed: `HELIOS_DEBUG`, `HELIOS_LOG_LEVEL`, `HELIOS_CLAUDE_BINARY`, `HELIOS_CODEX_BINARY`, `HELIOS_CODEX_TRANSPORT`, `HELIOS_TANDEM_BINARY`, `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY`, `HELIOS_TITLE_API_KEY` and `HELIOS_TITLE_API_KEY_HEADER` (full list in `src/helios/backend/process/env_scrub.py`). `GPG_AGENT_INFO` is dropped. `HELIOS_STATE_DIR` and `HELIOS_SESSION_POOL` pass through.
 2. Every variable whose upper-cased name contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `_PASS`, `CREDENTIAL`, `APIKEY`, `_KEY`, `_PWD`, `_PAT`, `JWT`, `AUTH_CONFIG`, `ASKPASS` or `KEYRING` removed unless it is in that spawn's keep set. Benign names such as `TOKENIZERS_PARALLELISM` are dropped too; names without a marker (for example `DATABASE_URL`) survive.

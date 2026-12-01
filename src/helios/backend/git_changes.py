@@ -64,7 +64,9 @@ class ChangesSnapshot:
 def _git(cwd: str, *args: str, limit: int = MAX_OUTPUT) -> tuple[bytes, bool]:
     # Do not inherit another repository/index, run a pager, invoke diff/text
     # conversion helpers, or refresh the real index during this inspection.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    from helios.backend.process.snap_env import host_env
+
+    env = {key: value for key, value in host_env().items() if not key.startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
     command = [
         "git", "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false",
