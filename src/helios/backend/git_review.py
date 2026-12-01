@@ -7,7 +7,6 @@ worker thread.
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -36,7 +35,9 @@ class Hunk:
 
 
 def _env() -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    from helios.backend.process.snap_env import host_env
+
+    env = {key: value for key, value in host_env().items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
     return env
 

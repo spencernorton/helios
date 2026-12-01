@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(
+    CDPATH=''
+    cd -- "$(dirname -- "$0")"
+    pwd
+)
+
+# Installed at $SNAP/usr/lib/helios/helios-snap-python. External CLIs invoke
+# helios-browser-mcp under `env -i`, so derive SNAP_ROOT from our own path.
+SNAP_ROOT=$(
+    CDPATH=''
+    cd -- "$script_dir/../../.."
+    pwd
+)
+
+case "$(uname -m)" in
+    x86_64)  ARCH_TRIPLET="x86_64-linux-gnu" ;;
+    aarch64) ARCH_TRIPLET="aarch64-linux-gnu" ;;
+    *)       ARCH_TRIPLET="x86_64-linux-gnu" ;;
+esac
+
+export PYTHONHOME="$SNAP_ROOT/usr"
+export PYTHONPATH="$SNAP_ROOT/usr/lib/python3/dist-packages"
+
+ld_paths="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET:$SNAP_ROOT/usr/lib:$SNAP_ROOT/lib/$ARCH_TRIPLET"
+if [ -d "/snap/core26/current/usr/lib/$ARCH_TRIPLET" ]; then
+    ld_paths="$ld_paths:/snap/core26/current/usr/lib/$ARCH_TRIPLET:/snap/core26/current/lib/$ARCH_TRIPLET"
+fi
+export LD_LIBRARY_PATH="$ld_paths"
+
+export GI_TYPELIB_PATH="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/girepository-1.0:$SNAP_ROOT/usr/lib/girepository-1.0"
+export GSETTINGS_SCHEMA_DIR="$SNAP_ROOT/usr/share/glib-2.0/schemas"
+export GIO_MODULE_DIR="$SNAP_ROOT/usr/lib/$ARCH_TRIPLET/gio/modules"
+
+if [ -f "$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt" ]; then
+    export SSL_CERT_FILE="$SNAP_ROOT/etc/ssl/certs/ca-certificates.crt"
+fi
+if [ -d "$SNAP_ROOT/etc/ssl/certs" ]; then
+    export SSL_CERT_DIR="$SNAP_ROOT/etc/ssl/certs"
+fi
+
+exec "$SNAP_ROOT/usr/bin/python3" -s "$@"

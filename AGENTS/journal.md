@@ -1,5 +1,18 @@
 # Helios — Session Journal
 
+## 2026-12-01 — Classic core26 Snap packaging, host-env isolation and cross-distro CI
+
+- **Goal:** Ship a classic `core26` Snap package for Helios alongside the Debian release so users on other Linux distributions get the full Ubuntu 26.04 GTK4/libadwaita/GtkSourceView 5/WebKitGTK 6.0/VTE 3.91 stack without polluting host CLIs or interactive terminals.
+- **Packaging & runtime relocation:**
+  - Added `snap/snapcraft.yaml` (`base: core26`, `confinement: classic`, `adopt-info: helios`, `build-attributes: [enable-patchelf]`) bundling Python, PyGObject, GTK4, libadwaita, GtkSourceView 5, WebKitGTK 6.0, VTE 3.91, libportal, Mesa, Glycin loaders, Fontconfig, icons and CA certificates.
+  - Added `snap/local/relocate_classic_runtime.py` to create an exact-byte-length relative symlink (`lib/wk600000000000` → `../usr/lib/<arch>/webkitgtk-6.0`) and patch both compiled-in WebKitGTK 6.0 paths in `libwebkitgtk-6.0.so.4`, rewrite Glycin loader `Exec=` paths, generate a relocated `gdk-pixbuf` `loaders.cache`, and materialize `etc/fonts/helios-snap-fonts.conf`.
+  - Added `snap/local/helios-launcher` (snapshots 25 runtime variables into `HELIOS_SNAP_ORIG_*`, leaves host `PATH` intact, launches bundled `python3 -s -m helios`) and `snap/local/helios-snap-python` (allows `helios-browser-mcp` to run with bundled PyGObject under `env -i`).
+- **Host-environment isolation:**
+  - Added `src/helios/backend/process/snap_env.py` (gated on `HELIOS_SNAP_ACTIVE=1` and non-empty `SNAP`) and wired host-env restoration into `env_scrub` (`scrubbed_child_env`, `scrub_helios_env`, `import_workload_identity`), `terminal_pane` (`Vte.SPAWN_NO_PARENT_ENVV`), `checkpoints`, `git_changes`, `git_review`, and `estate_config`.
+  - Wired read-only `$SNAP` and `/snap/core26/current` sandbox path registration into `browser_pane._BrowserEngine`, and `$SNAP/usr/lib/helios` helper resolution into `browser_tools`, `estate_setup`, `scripts/helios-browser-mcp`, and `scripts/helios-estate-mcp`.
+- **CI & release:**
+  - Added `.github/workflows/snap.yml` (pure-shell LXD + Snapcraft 9 build, static `unsquashfs` audit, and cross-distro `ubuntu-24.04` install + `tests/smoke_snap.py` launch verification) and wired `helios-snap-candidate` into `.github/workflows/release.yml` without altering `helios-debian-candidate`.
+
 ## 2026-11-27 — Stop agents opening windows on the desktop (0.126.0)
 
 - **Symptom:** windows from an agent's builds, tests and previews appeared on the desktop, often for a moment before the test closed them.

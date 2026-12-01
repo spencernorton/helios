@@ -13,6 +13,7 @@ import secrets
 from pathlib import Path
 
 from helios import APP_ID
+from helios.backend.process.snap_env import packaged_helper
 
 MCP_SERVER_NAME = "helios_browser"
 OBJECT_PATH = "/" + APP_ID.replace(".", "/") + "/Browser"
@@ -159,9 +160,14 @@ def publish(bus_address: str) -> None:
 
 
 def launcher_path() -> Path:
-    """A source checkout's own launcher first, then the packaged one."""
+    """A source checkout's own launcher first, then the Snap or system package."""
     repo = Path(__file__).resolve().parents[3] / "scripts" / "helios-browser-mcp"
-    return repo if repo.is_file() else PACKAGED_LAUNCHER
+    if repo.is_file():
+        return repo
+    snap_launcher = packaged_helper("helios-browser-mcp")
+    if snap_launcher is not None:
+        return snap_launcher
+    return PACKAGED_LAUNCHER
 
 
 def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict | None:

@@ -91,6 +91,12 @@ import shlex
 import subprocess
 from collections.abc import Iterable
 
+from helios.backend.process.snap_env import (
+    apply_host_env_to_gio_launcher,
+    host_env,
+    restore_host_env,
+)
+
 _log = logging.getLogger("helios.env-scrub")
 
 # Layer 1 — Helios-internal config/secret vars, meaningless to the child.
@@ -281,8 +287,14 @@ def scrub_helios_env(
     harmless no-op, so the fixed internal/socket names are always cleared even
     when this process didn't have them set. Pass ``keep`` = the child's provider
     auth allow-list.
+
+    When running inside the classic Snap, the host environment is restored on
+    the launcher before applying the scrub so Snap runtime paths never leak
+    into host CLIs.
     """
-    for name in names_to_scrub(os.environ.keys(), keep=keep, desktop=desktop):
+    apply_host_env_to_gio_launcher(launcher)
+    restored = restore_host_env()
+    for name in names_to_scrub(restored.keys(), keep=keep, desktop=desktop):
         launcher.unsetenv(name)
     if not desktop:
         launcher.setenv("WAYLAND_DISPLAY", NO_DESKTOP_WAYLAND_DISPLAY, True)
@@ -323,6 +335,7 @@ def import_workload_identity(
             text=True,
             timeout=5,
             check=False,
+            env=host_env(),
         ).stdout
     except (OSError, subprocess.SubprocessError) as e:
         _log.warning("could not read the systemd user environment: %s", e)
@@ -360,7 +373,7 @@ def scrubbed_child_env(
     discovery, auth/help probes) need the same policy as the Gio launchers in
     plain ``dict`` form. Pass ``keep`` = the child's provider auth allow-list.
     """
-    env = dict(os.environ if source is None else source)
+    env = restore_host_env(os.environ if source is None else source)
     for name in names_to_scrub(env.keys(), keep=keep, desktop=desktop):
         env.pop(name, None)
     if not desktop:

@@ -3,9 +3,14 @@
 import sys
 from pathlib import Path
 
-_src = Path(__file__).resolve().parents[1] / "src"
-if (_src / "helios").is_dir():
-    sys.path.insert(0, str(_src))
+_here = Path(__file__).resolve()
+for _candidate in (
+    _here.parents[1] / "src",
+    _here.parents[1] / "python3" / "dist-packages",
+):
+    if (_candidate / "helios").is_dir():
+        sys.path.insert(0, str(_candidate))
+        break
 from helios.backend.estate_setup import proxy_main  # noqa: E402
 
 raise SystemExit(proxy_main())

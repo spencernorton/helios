@@ -1,7 +1,7 @@
-# On a vX.Y.Z tag: run CI, build the .deb on Ubuntu 26.04, and publish a GitHub
-# Release with the package, the exact tagged source (git archive) and
-# SHA256SUMS.txt. No secrets beyond the job token; GitHub-owned actions pinned
-# by commit.
+# On a vX.Y.Z tag: run CI, build the .deb on Ubuntu 26.04 and the classic
+# core26 .snap, and publish a GitHub Release with both packages, the exact
+# tagged source (git archive) and SHA256SUMS.txt. No secrets beyond the job
+# token; GitHub-owned actions pinned by commit.
 name: Release
 on:
   push:
@@ -29,6 +29,12 @@ jobs:
     steps:
       - name: Container prerequisites
         run: |
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sed -i \
+              -e 's|http://archive\.ubuntu\.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              -e 's|http://security\.ubuntu\.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list.d/ubuntu.sources
+          fi
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends git ca-certificates build-essential \
             debhelper dh-python pybuild-plugin-pyproject python3-all python3-pil python3-setuptools lintian
@@ -55,8 +61,13 @@ jobs:
           for package in dist/*.deb; do
             test "$(dpkg-deb --field "$package" Version)" = "${RELEASE_TAG#v}"
           done
+  snap:
+    needs: checks
+    uses: ./.github/workflows/snap.yml
+    permissions:
+      contents: read
   publish:
-    needs: build
+    needs: [build, snap]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -70,11 +81,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Create release asset directory
-        run: mkdir -p release-assets
+        run: mkdir -p release-assets snap-dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: helios-debian-candidate
           path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helios-snap-candidate
+          path: snap-dist
+      - name: Verify the exact Snap tested by cross-distro CI
+        run: |
+          (cd snap-dist && sha256sum --check SHA256SUMS.txt)
+          expected="snap-dist/helios_${RELEASE_TAG#v}_amd64.snap"
+          test -f "$expected"
+          cp "$expected" release-assets/
       - name: Package the exact public source and checksum everything
         run: |
           rm release-assets/SHA256SUMS.txt

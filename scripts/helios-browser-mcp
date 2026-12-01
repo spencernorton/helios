@@ -21,6 +21,12 @@ if [ -d "$repo_root/src/helios" ]; then
         PYTHONPATH="$repo_root/src" \
         /usr/bin/python3 -m helios.browser_mcp "$@"
 fi
+if [ -x "$script_dir/helios-snap-python" ]; then
+    exec /usr/bin/env -i \
+        LANG=C.UTF-8 \
+        PATH=/usr/bin:/bin \
+        "$script_dir/helios-snap-python" -m helios.browser_mcp "$@"
+fi
 exec /usr/bin/env -i \
     LANG=C.UTF-8 \
     PATH=/usr/bin:/bin \

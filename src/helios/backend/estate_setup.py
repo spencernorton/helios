@@ -21,6 +21,7 @@ from pathlib import Path
 
 from helios.backend.estate_config import (SELECTION_VERSION, EstateConfigError, load_selected,
                                           pinned_env_names, read_json, server_config)
+from helios.backend.process.snap_env import packaged_helper
 
 START = "<!-- helios-estate-v2 -->"
 END = "<!-- /helios-estate-v2 -->"
@@ -112,6 +113,9 @@ def _resolve_estate_script(repo: Path) -> Path:
     repo_script = repo / "scripts/helios-estate-mcp"
     if repo_script.is_file():
         return repo_script
+    snap_script = packaged_helper("helios-estate-mcp")
+    if snap_script is not None:
+        return snap_script
     if PACKAGED_ESTATE_MCP_LAUNCHER.is_file():
         return PACKAGED_ESTATE_MCP_LAUNCHER
     return repo_script

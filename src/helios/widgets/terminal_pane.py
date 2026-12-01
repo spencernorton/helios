@@ -102,7 +102,20 @@ class TerminalPane(Gtk.Box):
         term.set_vexpand(True)
         term.set_hexpand(True)
         term._helios_cwd = cwd  # for the title
-        shell = os.environ.get("SHELL") or "/bin/bash"
+        from helios.backend.process.snap_env import host_env, is_helios_snap
+
+        if is_helios_snap():
+            clean_env = host_env()
+            shell = clean_env.get("SHELL") or "/bin/bash"
+            envv = [f"{key}={value}" for key, value in clean_env.items()]
+            # VTE merges envv onto the parent environment unless told not to.
+            spawn_flags = GLib.SpawnFlags.DEFAULT | getattr(
+                self._vte, "SPAWN_NO_PARENT_ENVV", 0
+            )
+        else:
+            shell = os.environ.get("SHELL") or "/bin/bash"
+            envv = []
+            spawn_flags = GLib.SpawnFlags.DEFAULT
 
         def spawned(_term, pid, error, *_args) -> None:
             if error is None and command:
@@ -112,8 +125,8 @@ class TerminalPane(Gtk.Box):
         # cancellable, callback): the introspected docstring omits setup data,
         # but PyGObject rejects the call without it (measured, VTE 0.84).
         term.spawn_async(
-            self._vte.PtyFlags.DEFAULT, cwd, [shell], [],
-            GLib.SpawnFlags.DEFAULT, None, None, -1, None, spawned,
+            self._vte.PtyFlags.DEFAULT, cwd, [shell], envv,
+            spawn_flags, None, None, -1, None, spawned,
         )
         term.connect("child-exited", lambda t, _status: self._close_tab(t))
         page = self._tabs.append(term)
