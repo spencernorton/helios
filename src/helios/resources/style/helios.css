@@ -1939,3 +1939,20 @@ paned > separator:hover {
 .helios-floating-save {
     box-shadow: 0 2px 6px alpha(black, 0.22), 0 0 0 1px alpha(black, 0.06);
 }
+
+/* Right workspace drawer: compact 3-segment switcher (Changes · Terminal · Background). */
+.helios-workspace-switcher > button {
+    font-size: 0.85em;
+    font-weight: 500;
+    padding: 4px 6px;
+    min-height: 28px;
+    min-width: 0;
+}
+
+.helios-workspace-switcher > button:checked {
+    font-weight: 600;
+}
+
+.helios-plan-dialog-step {
+    padding: 10px 12px;
+}

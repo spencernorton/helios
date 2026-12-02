@@ -128,10 +128,17 @@ class GoalWorkMixin:
     def _open_execution_plan(self) -> None:
         if self._destroyed:
             return
-        self._show_context = True
-        self._outer.set_show_sidebar(True)
-        self._context_btn.set_active(True)
-        self._right_stack.set_visible_child_name("plan")
+        show_dialog = getattr(self, "_show_execution_plan_dialog", None)
+        if callable(show_dialog):
+            show_dialog()
+            return
+        # Fallback for test stubs that still mount a "plan" stack page.
+        stack = getattr(self, "_right_stack", None)
+        if stack is not None and stack.get_child_by_name("plan") is not None:
+            self._show_context = True
+            self._outer.set_show_sidebar(True)
+            self._context_btn.set_active(True)
+            stack.set_visible_child_name("plan")
 
     def _update_work_indicator(self) -> None:
         """Show the current Work's participants + lead in the header when it
@@ -167,7 +174,11 @@ class GoalWorkMixin:
                 by_provider[provider] = participant
         # Offer click-to-hand-off in the popover when a hand-off-able session
         # is open — labelled with the other model, matching the dialog default.
-        target = self._shared.get_handoff_target()
+        target = getattr(self, "_handoff_target", None)
+        if target is None:
+            shared = getattr(self, "_shared", None)
+            if shared is not None and callable(getattr(shared, "get_handoff_target", None)):
+                target = shared.get_handoff_target()
         handoff_label = None
         if target is not None:
             try:
@@ -186,11 +197,14 @@ class GoalWorkMixin:
         )
 
     def _request_handoff_from_header(self) -> None:
-        """Header Work-indicator hand-off: same flow as the Shared Context pane,
-        targeting whatever session that pane currently points at."""
+        """Header Work-indicator hand-off targeting the currently viewed session."""
         if self._destroyed:
             return
-        session = self._shared.get_handoff_target()
+        session = getattr(self, "_handoff_target", None)
+        if session is None:
+            shared = getattr(self, "_shared", None)
+            if shared is not None and callable(getattr(shared, "get_handoff_target", None)):
+                session = shared.get_handoff_target()
         if session is not None:
             self._on_handoff_requested(None, session)
 

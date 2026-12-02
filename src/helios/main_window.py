@@ -107,6 +107,7 @@ from helios.backend import title_store
 from helios.backend.ui_state import (
     DEFAULT_MODEL_KEY,
     RIGHT_PANE_TAB_KEY,
+    RIGHT_PANE_WIDTH_KEY,
     configured_default_cwd,
     default_cwd,
     migrate_effort_level,
@@ -172,13 +173,11 @@ from helios.widgets.changes_pane import ChangesPane
 from helios.widgets.background_pane import BackgroundPane
 from helios.widgets.terminal_pane import TerminalPane
 from helios.widgets.command_palette import CommandPalette
-from helios.widgets.context_pane import ContextPane
-from helios.widgets.capabilities_pane import CapabilitiesPane
 from helios.widgets.goal_strip import GoalStrip
 from helios.widgets.handoff_dialog import present_handoff_dialog
 from helios.widgets.work_indicator import WorkIndicator
 from helios.window_browser import WindowBrowserMixin
-from helios.window_workspace import WindowWorkspaceMixin
+from helios.window_workspace import WindowWorkspaceMixin, _RIGHT_PANE_DEFAULT_WIDTH
 from helios.window_checkpoints import (
     WindowCheckpointsMixin,
     _CheckpointDispatch,
@@ -194,11 +193,8 @@ from helios.window_models import (
     _PendingModelSwitch,
 )
 from helios.window_recovery import WindowRecoveryMixin
-from helios.widgets.mission_pane import MissionPane
-from helios.widgets.plan_pane import PlanPane
 from helios.widgets.plan_progress_strip import PlanProgressStrip
 from helios.widgets.session_list import SessionList
-from helios.widgets.shared_context_pane import SharedContextPane
 from helios.widgets.settings_dialog import SettingsDialog
 from helios.widgets.transcript_view import TranscriptView
 from helios.widgets.welcome import build_welcome_view
@@ -629,15 +625,9 @@ class MainWindow(
         self._agent_dock = AgentDock()
         self._chat_toolbar = ChatToolbar()
         self._composer = Composer()
-        self._plan = PlanPane()
-        self._missions = MissionPane()
-        self._context = ContextPane()
-        self._capabilities = CapabilitiesPane()
-        self._capabilities.connect("refresh-requested", self._refresh_capabilities)
         self._changes = ChangesPane()
         self._changes.connect("feedback", self._on_review_feedback)
-        self._shared = SharedContextPane()
-        self._shared.connect("handoff-requested", self._on_handoff_requested)
+        self._handoff_target = None
         self._welcome = build_welcome_view()
 
         # Reflect persisted sticky model/effort in the toolbar UI so it matches
@@ -711,10 +701,10 @@ class MainWindow(
         self._middle_paned.set_shrink_end_child(False)
         self._middle_paned.set_wide_handle(True)
 
-        # Right sidebar: Changes (git review), Terminal, Background, Plan,
-        # Claude memory, Missions, Capabilities, Shared in one hideable pane.
-        # Put Changes first — it is the highest-value everyday workspace tool —
-        # and persist whichever tab the user last selected.
+        # Right workspace drawer: Changes (git review), Terminal, Background.
+        # Focused strictly on everyday developer/agent utility tools; retired
+        # low-value panels (Plan, Missions, Capabilities, Shared, Project memory)
+        # are no longer mounted at startup and remain reachable on demand.
         self._right_stack = Adw.ViewStack()
         self._right_stack.set_vexpand(True)
         self._right_stack.add_titled_with_icon(
@@ -732,72 +722,27 @@ class MainWindow(
         self._right_stack.add_titled_with_icon(
             self._background, "background", "Background", "system-run-symbolic"
         )
-        self._right_stack.add_titled_with_icon(
-            self._plan, "plan", "Plan", "checkbox-checked-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._context, "context", "Claude memory", "text-x-generic-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._missions, "missions", "Missions", "emblem-system-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._capabilities, "capabilities", "Capabilities", "dialog-information-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._shared, "shared", "Shared", "network-workgroup-symbolic"
-        )
-        # Lazy hydration state for right-pane tabs so hidden panes never burn
-        # git subprocesses, disk scans, file monitors, or per-delta rebuilds.
+        # Lazy hydration state so hidden Changes never spawns git subprocesses.
         self._right_dirty: set[str] = set()
         self._pending_changes_project = None
         self._pending_context_project = None
-        self._pending_plan_session = None
-        self._pending_plan_live_label: str | None = None
-        self._right_stack.connect("notify::visible-child", self._on_right_stack_child_changed)
-        # Labeled tabs cannot fit the pane's 280px minimum. A native
-        # selector keeps every page named and keyboard-accessible at any width.
-        self._right_pages = (
-            "changes", "terminal", "background", "plan", "context", "missions",
-            "capabilities", "shared",
-        )
-        right_switcher = Gtk.DropDown.new_from_strings(
-            ["Changes", "Terminal", "Background", "Plan", "Claude memory",
-             "Missions", "Capabilities", "Shared"]
-        )
-        self._right_switcher = right_switcher
-        right_switcher.set_tooltip_text("Choose a workspace pane")
-        right_switcher.update_property([Gtk.AccessibleProperty.LABEL], ["Workspace pane"])
+        self._right_pages = ("changes", "terminal", "background")
         saved_tab = str(self._ui_state.get(RIGHT_PANE_TAB_KEY, "changes") or "changes")
         if saved_tab not in self._right_pages:
             saved_tab = "changes"
         self._right_stack.set_visible_child_name(saved_tab)
-        right_switcher.set_selected(self._right_pages.index(saved_tab))
-        right_switcher.connect("notify::selected", self._on_right_pane_selected)
-        right_switcher.set_margin_top(8)
-        right_switcher.set_margin_start(8)
-        right_switcher.set_margin_end(8)
+        self._right_stack.connect("notify::visible-child", self._on_right_stack_child_changed)
+        right_switcher = self._build_workspace_switcher(saved_tab)
+        self._right_switcher = right_switcher
         right_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        # The fill goes on this box, not on the individual pages. The pages are
-        # what it used to be on, and three of the four happened to carry a
-        # @sidebar_bg_color rule while the shared scratchpad did not — so under
-        # glass that one page and the view switcher above ALL of them rendered
-        # at alpha 0 straight onto the desktop. Same failure the deleted
-        # `.helios-glass-opaque` was written for: a layout Box paints nothing,
-        # so per-page rules leave whatever sits between them transparent. This
-        # box is the first node spanning the switcher and every page, present
-        # and future.
+        # The fill goes on this box, not on the individual pages — see helios.css.
         right_box.add_css_class("helios-context-column")
+        right_box.set_size_request(280, -1)
         right_box.append(right_switcher)
         right_box.append(self._right_stack)
+        self._right_box = right_box
 
-        # Outer: [Middle paned] | [right sidebar (hideable)]
-        self._outer = Adw.OverlaySplitView()
-        self._outer.set_sidebar_position(Gtk.PackType.END)
-        self._outer.set_sidebar(right_box)
         # Browser pane: agents open reports and dev servers here (Ctrl+Shift+B).
-        # A Paned rather than another sidebar page — a report needs width the
-        # 420px right column cannot give it, and the split is resizable.
         self._browser = SessionBrowser(
             on_shown=lambda shown: self._browser_btn.set_active(shown),
             attach=lambda path: self._composer.add_attachments([path]),
@@ -810,15 +755,39 @@ class MainWindow(
         self._browser_paned.set_shrink_start_child(False)
         self._browser_paned.set_shrink_end_child(False)
         self._browser_paned.set_wide_handle(True)
-        self._outer.set_content(self._browser_paned)
+
+        # Wide layout: user-resizable Gtk.Paned so Changes diffs and Terminal
+        # output can expand beyond 420px. Compact layout (<= 1000px): _right_box
+        # moves into _outer (Adw.OverlaySplitView) as an overlay drawer.
+        self._show_context = bool(self._ui_state.get("panel_context", False))
+        self._right_pane_width = self._clamp_right_pane_width(
+            self._ui_state.get(RIGHT_PANE_WIDTH_KEY, _RIGHT_PANE_DEFAULT_WIDTH)
+        )
+        self._right_box.set_visible(self._show_context)
+        self._workspace_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self._workspace_paned.set_start_child(self._browser_paned)
+        self._workspace_paned.set_end_child(self._right_box)
+        self._workspace_paned.set_resize_start_child(True)
+        self._workspace_paned.set_resize_end_child(False)
+        self._workspace_paned.set_shrink_start_child(False)
+        self._workspace_paned.set_shrink_end_child(False)
+        self._workspace_paned.set_wide_handle(True)
+        self._workspace_width_pending = self._show_context
+        self._workspace_paned.connect(
+            "notify::max-position", self._on_workspace_paned_layout_ready
+        )
+        self._workspace_paned.connect(
+            "map", lambda *_: GLib.idle_add(self._apply_workspace_paned_width)
+        )
+
+        self._outer = Adw.OverlaySplitView()
+        self._outer.set_sidebar_position(Gtk.PackType.END)
+        self._outer.set_content(self._workspace_paned)
         self._outer.set_min_sidebar_width(280)
         self._outer.set_max_sidebar_width(420)
-        self._outer.set_sidebar_width_fraction(0.22)
+        self._outer.set_sidebar_width_fraction(0.26)
         self._outer.set_collapsed(False)
-        # Context pane hidden by default — uncluttered start. Header toggle
-        # re-opens it. Persisted across restarts.
-        self._show_context = bool(self._ui_state.get("panel_context", False))
-        self._outer.set_show_sidebar(self._show_context)
+        self._outer.set_show_sidebar(False)
 
         # --- Headers ---
         # TWO header bars, one per column, which is the whole reason the session
@@ -916,9 +885,9 @@ class MainWindow(
         self._context_btn = Gtk.ToggleButton()
         self._context_btn.set_icon_name("sidebar-show-right-symbolic")
         self._context_btn.set_tooltip_text(
-            "Toggle right pane — plan, changes, missions, context and shared scratchpad (Ctrl+3)"
+            "Toggle workspace pane — Changes, Terminal, Background (Ctrl+3)"
         )
-        self._context_btn.set_active(self._show_context)  # matches restored _outer state
+        self._context_btn.set_active(self._show_context)
         self._context_btn.connect("toggled", self._on_context_toggle)
         self._outer.connect("notify::show-sidebar", self._on_right_visibility_changed)
         header.pack_end(self._context_btn)
@@ -940,6 +909,8 @@ class MainWindow(
         menu_btn.set_icon_name("open-menu-symbolic")
         menu = Gio.Menu()
         menu.append("Set a goal…", "win.goal")
+        menu.append("Project memory…", "win.project-memory")
+        menu.append("Hand off session…", "win.handoff")
         menu.append("Emergency stop all sessions", "win.stop-all")
         menu.append("Clear budget block", "win.clear-budget-block")
         menu.append("Reconcile stuck turn…", "win.reconcile-stuck-turn")
@@ -993,6 +964,14 @@ class MainWindow(
         rewind_act = Gio.SimpleAction.new("rewind", None)
         rewind_act.connect("activate", lambda *_a: self._show_rewind())
         self.add_action(rewind_act)
+
+        memory_act = Gio.SimpleAction.new("project-memory", None)
+        memory_act.connect("activate", lambda *_a: self._show_project_memory_dialog())
+        self.add_action(memory_act)
+
+        handoff_act = Gio.SimpleAction.new("handoff", None)
+        handoff_act.connect("activate", self._on_handoff_action)
+        self.add_action(handoff_act)
         self.connect("close-request", self._on_close_request)
         self.connect("notify::is-active", self._on_window_active_changed)
         GLib.idle_add(self._reconcile_startup_notifications)
@@ -2212,9 +2191,7 @@ class MainWindow(
             self._wide_sessions_visible = self._sessions_btn.get_active()
         self._layout_auto_change = True
         try:
-            visible = self._outer.get_show_sidebar()
-            self._outer.set_collapsed(compact)
-            self._outer.set_show_sidebar(visible)
+            WindowWorkspaceMixin._sync_right_layout(self, compact)
             self._sessions_btn.set_active(False if compact else self._wide_sessions_visible)
         finally:
             self._layout_auto_change = False
@@ -2222,8 +2199,11 @@ class MainWindow(
     def _on_right_visibility_changed(self, split, _pspec) -> None:
         # A narrow overlay can be dismissed by clicking its scrim or Escape.
         # Keep its header toggle in sync so one click can reopen it.
-        if not getattr(self, "_layout_auto_change", False):
-            self._context_btn.set_active(split.get_show_sidebar())
+        if getattr(self, "_layout_auto_change", False):
+            return
+        if hasattr(self, "_workspace_paned") and not getattr(self, "_compact_layout", False):
+            return
+        self._context_btn.set_active(split.get_show_sidebar())
 
     def _on_terminal_send(self, _pane, text: str) -> None:
         """Terminal output goes into the message box as a code block — not
@@ -2246,12 +2226,14 @@ class MainWindow(
     def _save_window_layout(self) -> None:
         """Persist window size + splitter positions. Cheap; called on close."""
         try:
+            right_w = self._capture_right_pane_width()
             self._ui_state.update(
                 window_width=self.get_width() or 1400,
                 window_height=self.get_height() or 900,
                 sessions_paned=self._middle_paned.get_position(),
                 **({"browser_paned": self._browser_paned.get_position()}
                    if self._browser.get_visible() else {}),
+                **({RIGHT_PANE_WIDTH_KEY: right_w} if right_w is not None else {}),
             )
         except Exception:
             pass
@@ -2291,7 +2273,10 @@ class MainWindow(
             self, session.project if session is not None else None
         )
         # Whatever is (or isn't) open is what the hand-off button targets.
-        self._shared.set_handoff_target(session)
+        self._handoff_target = session
+        shared = getattr(self, "_shared", None)
+        if shared is not None:
+            shared.set_handoff_target(session)
         # Park the outgoing draft before anything re-points the view. Must
         # precede every return below, including the `session is None` one.
         self._drafts.stash(self._draft_key, self._composer.current_text())
@@ -2309,14 +2294,9 @@ class MainWindow(
             if progress is not None:
                 progress.clear()
             self._main_stack.set_visible_child_name("welcome")
-            self._pending_plan_session = None
-            self._pending_plan_live_label = None
-            if MainWindow._is_right_page_visible(self, "plan"):
-                self._plan.clear()
-            elif hasattr(self, "_right_dirty"):
-                self._right_dirty.add("plan")
-            else:
-                self._plan.clear()
+            plan_pane = getattr(self, "_plan", None)
+            if plan_pane is not None:
+                plan_pane.clear()
             banner = getattr(self, "_stuck_attempt_banner", None)
             if banner is not None:
                 banner.set_revealed(False)
@@ -2615,14 +2595,9 @@ class MainWindow(
         else:
             self._transcript.set_session(active_session)
         self._refresh_goal_strip()
-        self._pending_plan_session = active_session
-        self._pending_plan_live_label = None
-        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
-            if hasattr(self, "_right_dirty"):
-                self._right_dirty.discard("plan")
-            self._plan.set_session(active_session)
-        else:
-            self._right_dirty.add("plan")
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.set_session(active_session)
         MainWindow._refresh_execution_plan(self)
         if live is not None:
             MainWindow._sync_visible_agent_activity(self, live)
@@ -2714,7 +2689,10 @@ class MainWindow(
         self._staged_permission_mode = ""
         self._staged_effort_key = ""
         self._staged_workflow_mode = ""
-        self._shared.set_handoff_target(None)
+        self._handoff_target = None
+        shared = getattr(self, "_shared", None)
+        if shared is not None:
+            shared.set_handoff_target(None)
         self._sessions.clear_selection()
         # Don't stop the current session — it keeps running in the background
         # (registry). Just unbind the visible UI so the next send spawns a
@@ -2735,14 +2713,9 @@ class MainWindow(
         else:
             self._draft_key = key
             self._composer.set_text(self._drafts.take(key))
-        self._pending_plan_session = None
-        self._pending_plan_live_label = self._assistant_label()
-        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
-            if hasattr(self, "_right_dirty"):
-                self._right_dirty.discard("plan")
-            self._plan.set_live_pending(self._pending_plan_live_label)
-        else:
-            self._right_dirty.add("plan")
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.set_live_pending(self._assistant_label())
         self._sync_execution_control()
         MainWindow._set_context_project_lazy(self, project)
         MainWindow._refresh_capabilities(self)
@@ -4145,7 +4118,9 @@ class MainWindow(
         user_turn.images.extend(ImageRef(media, path=path) for path, media in mentioned_images(text))
         MainWindow._stamp_turn_provenance(self, drv, user_turn)
         self._transcript.append_turn(user_turn)
-        self._plan.append_turn(user_turn)
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.append_turn(user_turn)
         self._composer.set_busy(True)
         self._chat_toolbar.set_busy(True)
         self._activity.set_activity(STATE_THINKING)
@@ -4216,7 +4191,9 @@ class MainWindow(
         user_turn.images.extend(ImageRef(media, path=path) for path, media in mentioned_images(text))
         MainWindow._stamp_turn_provenance(self, getattr(self, "_driver", None), user_turn)
         self._transcript.append_turn(user_turn)
-        self._plan.append_turn(user_turn)
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.append_turn(user_turn)
 
     def _acknowledge_accepted_send(self, drv) -> None:
         """Run the send flourish only for a live, visible, durable ACK."""
@@ -5502,10 +5479,9 @@ class MainWindow(
             self._push_background_activity(drv, *derive_state(streaming.blocks))
             return
         self._transcript.show_streaming_assistant(streaming)
-        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
-            self._plan.show_streaming(streaming)
-        else:
-            self._right_dirty.add("plan")
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.show_streaming(streaming)
         state, detail = derive_state(streaming.blocks)
         self._remember_activity(drv, state, detail)
         self._activity.set_token_estimate(estimate_streamed_tokens(streaming.blocks))
@@ -5525,10 +5501,9 @@ class MainWindow(
         if self._destroyed or not self._drv_is_current(drv):
             return
         self._transcript.append_turn(turn)
-        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
-            self._plan.append_turn(turn)
-        else:
-            self._right_dirty.add("plan")
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.append_turn(turn)
 
     def _on_turn_result(self, drv, result: dict) -> None:
         if (
@@ -6034,7 +6009,9 @@ class MainWindow(
         if self._destroyed or not self._drv_is_current(drv):
             return
         if plan is not None:
-            self._plan.show_execution_plan(plan)
+            plan_pane = getattr(self, "_plan", None)
+            if plan_pane is not None:
+                plan_pane.show_execution_plan(plan)
             self._plan_progress.set_plan(plan)
         if status == "inProgress":
             composer = getattr(self, "_composer", None)
@@ -6043,7 +6020,9 @@ class MainWindow(
             toolbar = getattr(self, "_chat_toolbar", None)
             if toolbar is not None:
                 toolbar.set_busy(True)
-            self._plan.begin_native_turn()
+            plan_pane = getattr(self, "_plan", None)
+            if plan_pane is not None:
+                plan_pane.begin_native_turn()
             MainWindow._begin_observed_agent_scope(
                 self,
                 drv,
@@ -6065,17 +6044,19 @@ class MainWindow(
         )
         if self._destroyed or not self._drv_is_current(drv):
             return
+        plan_pane = getattr(self, "_plan", None)
         if plan is not None:
-            self._plan.show_execution_plan(plan)
+            if plan_pane is not None:
+                plan_pane.show_execution_plan(plan)
             self._plan_progress.set_plan(plan)
-        else:
-            # Keep live visibility if persistence is temporarily unavailable;
-            # the durable chip remains unchanged rather than claiming progress.
-            self._plan.show_native_plan(payload)
+        elif plan_pane is not None:
+            plan_pane.show_native_plan(payload)
 
     def _on_native_diff_updated(self, drv, payload: dict) -> None:
         if not self._destroyed and self._drv_is_current(drv):
-            self._plan.show_native_diff(payload)
+            plan_pane = getattr(self, "_plan", None)
+            if plan_pane is not None:
+                plan_pane.show_native_diff(payload)
 
     def _on_context_compacted(self, drv, info: dict) -> None:
         """Surface one provider-owned compaction boundary.
@@ -6433,7 +6414,9 @@ class MainWindow(
                 else None
             )
         self._agent_dock.set_snapshot(projected)
-        self._plan.show_agent_activity(projected)
+        plan_pane = getattr(self, "_plan", None)
+        if plan_pane is not None:
+            plan_pane.show_agent_activity(projected)
 
     def _on_agent_stop_requested(self, actor_id: str) -> None:
         """Dock stop button: stop one subagent, not the session."""
@@ -7256,8 +7239,9 @@ class MainWindow(
         if self._destroyed:
             return
         self._toast(f"Handed off → {key}")
-        # Show the new entry at the top of the pane right away.
-        self._shared.refresh()
+        shared = getattr(self, "_shared", None)
+        if shared is not None:
+            shared.refresh()
 
     # --- preferences ---
 
@@ -7445,14 +7429,13 @@ class MainWindow(
             self._composer.shutdown()
         except Exception:
             pass
-        try:
-            self._context.shutdown()
-        except Exception:
-            pass
-        try:
-            self._shared.shutdown()
-        except Exception:
-            pass
+        for attr in ("_context", "_shared"):
+            pane = getattr(self, attr, None)
+            if pane is not None:
+                try:
+                    pane.shutdown()
+                except Exception:
+                    pass
         try:
             self._activity.shutdown()
         except Exception:
@@ -7471,14 +7454,13 @@ class MainWindow(
         # Panes fast-close (join=False) so several loader joins can't stack into
         # a multi-second stall on quit; delivery stops immediately either way,
         # and every late idle/callback is already guarded by _destroyed.
-        try:
-            self._plan.shutdown(join=False)
-        except Exception:
-            pass
-        try:
-            self._missions.shutdown(join=False)
-        except Exception:
-            pass
+        for attr in ("_plan", "_missions"):
+            pane = getattr(self, attr, None)
+            if pane is not None:
+                try:
+                    pane.shutdown(join=False)
+                except Exception:
+                    pass
         # GoalStrip owns no timers/threads, but a late native goal-status event
         # persists to disk and then updates it — refuse that widget update.
         try:

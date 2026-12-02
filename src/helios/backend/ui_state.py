@@ -60,8 +60,9 @@ PICKER_SHOW_MORE_KEY = "picker_show_more"
 BROWSER_PHANTOM_CURSOR_KEY = "browser_phantom_cursor"
 OS_AGENT_ENABLED_KEY = "os_agent_enabled"
 
-# Last-selected tab inside the right-hand utility sidebar.
+# Last-selected tab and persisted width (px) for the right-hand workspace pane.
 RIGHT_PANE_TAB_KEY = "right_pane_tab"
+RIGHT_PANE_WIDTH_KEY = "right_pane_width"
 
 
 def _load(path: Path) -> dict[str, Any]:
