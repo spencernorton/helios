@@ -75,7 +75,7 @@ class WorkIndicator(Gtk.MenuButton):
             row.append(role)
             box.append(row)
         # Discoverable hand-off straight from the header when a target session
-        # is open; otherwise point back to the Shared Context pane.
+        # is open; otherwise explain how to start one.
         if handoff_label and on_handoff is not None:
             self._on_handoff = on_handoff
             handoff_btn = Gtk.Button(label=f"Hand off to {handoff_label}")
@@ -88,7 +88,7 @@ class WorkIndicator(Gtk.MenuButton):
             hint = Gtk.Label(xalign=0, wrap=True)
             hint.add_css_class("caption")
             hint.add_css_class("dim-label")
-            hint.set_label("Hand off between models from the Shared Context pane.")
+            hint.set_label("Open a session to hand off between models.")
             box.append(hint)
         self._popover.set_child(box)
         self.set_visible(True)

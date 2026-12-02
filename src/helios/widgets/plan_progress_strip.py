@@ -16,7 +16,7 @@ from helios.widgets._motion import BASE_MS
 
 
 class PlanProgressStrip(Gtk.Revealer):
-    """Show durable ``X/Y tasks complete`` state and open the Plan pane."""
+    """Show durable ``X/Y tasks complete`` state and open the plan overview."""
 
     __gsignals__ = {
         "open-requested": (GObject.SignalFlags.RUN_FIRST, None, ()),

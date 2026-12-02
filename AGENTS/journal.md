@@ -1,5 +1,24 @@
 # Helios — Session Journal
 
+## 2026-12-02 — Streamlined 3-tab resizable right workspace drawer
+
+- **Focused workspace drawer (`Changes` · `Terminal` · `Background`):**
+  - Replaced the 8-tab right-pane dropdown with a 3-segment switcher (`Changes`, `Terminal`, `Background`) styled cleanly for any drawer width, with a live running-task count indicator on the `Background` tab button and the header toggle.
+  - Stopped eagerly constructing retired low-use panels (`PlanPane`, `MissionPane`, `CapabilitiesPane`, `SharedContextPane`, `ContextPane`) in `MainWindow.__init__`, eliminating their startup widget trees, background loader threads, `GFileMonitor`s, and per-turn update fan-out.
+- **User-resizable width with compact-mode overlay:**
+  - Mounted the right workspace column in a user-resizable `Gtk.Paned` (`_workspace_paned`) in wide desktop mode with persisted pixel width (`right_pane_width`, default 360 px, clamped 280–720 px, applied via `notify::max-position` so initial allocation always lands cleanly without timers).
+  - Kept narrow-window (`<= 1000 px`) responsiveness by seamlessly reparenting the column into `_outer` (`Adw.OverlaySplitView`) as a scrim overlay drawer and back when widened.
+  - Stacked `ChangesPane`'s commit message entry above its action buttons (and kept `Remove worktree` hidden until a worktree is detected) so the commit entry stays full-width and the drawer shrinks smoothly to 280 px.
+- **Preserved actions on demand:**
+  - Clicking `PlanProgressStrip` now opens a focused `Execution plan` `Adw.Dialog` showing durable task progress and step statuses.
+  - Decoupled header `WorkIndicator` session handoff from `SharedContextPane` (`_handoff_target` on `MainWindow`) and added `Project memory…` (lazy `ContextPane` dialog) and `Hand off session…` to the main window menu; `app.focus-missions` opens `MissionPane` lazily in a dialog.
+  - Removed the orphaned `Notify when a tandem mission is gated` toggle from Settings → Behavior.
+- **Validation:**
+  - `ruff check .` clean.
+  - Backend lane (`gi` hidden): `2060 passed, 0 failed`.
+  - Full native GTK4/WebKit/Xvfb lane: `3819 passed, 0 failed`.
+  - Headless Weston visual verification confirmed default 356 px drawer width, smooth resize to 496 px, clean 3-tab switcher, stacked `ChangesPane` commit bar, and the on-demand Execution plan dialog with zero GTK/Adwaita warnings.
+
 ## 2026-12-02 — UI alignment, Settings streamlining, notification hygiene, right-pane laziness, and phantom-cursor agent navigation
 
 - **Message bar & left header alignment:**

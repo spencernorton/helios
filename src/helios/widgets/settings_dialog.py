@@ -572,19 +572,6 @@ class SettingsDialog(Adw.PreferencesDialog):
         )
         behavior.add(notify_row)
 
-        mission_gate_row = Adw.SwitchRow()
-        mission_gate_row.set_title("Notify when a tandem mission is gated")
-        mission_gate_row.set_subtitle(
-            "Desktop notification when a mission run needs your approval to "
-            "continue (the engine's own notification is best-effort/fire-once)."
-        )
-        mission_gate_row.set_active(bool(ui.get("notify_on_mission_gate", True)))
-        mission_gate_row.connect(
-            "notify::active",
-            lambda r, _p: ui.set("notify_on_mission_gate", r.get_active()),
-        )
-        behavior.add(mission_gate_row)
-
         self._title_backend_row = Adw.ComboRow()
         self._title_backend_row.set_title("Title Generation Backend")
         self._title_backend_row.set_subtitle("Select the engine used to generate session titles in the sidebar.")
