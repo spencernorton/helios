@@ -1281,6 +1281,8 @@ button:hover .helios-execution-plan {
 .helios-composer-card:focus-within {
     border-color: alpha(@accent_color, 0.55);
     box-shadow: 0 2px 8px alpha(@accent_color, 0.22);
+    outline: 1px solid alpha(@accent_color, 0.35);
+    outline-offset: 1px;
 }
 
 /* A GtkTextView carries the `view` class, so its own node paints
@@ -1297,6 +1299,16 @@ button:hover .helios-execution-plan {
 
 .helios-composer-placeholder {
     font-size: 11pt;
+}
+
+/* Keep the single-line composer at 36px (matching the circular buttons) instead
+ * of Adwaita's 58px vertical scrollbar slider minimum height. */
+.helios-composer-scroller scrollbar,
+.helios-composer-scroller scrollbar trough,
+.helios-composer-scroller scrollbar slider {
+    min-height: 16px;
+    margin: 0;
+    padding: 0;
 }
 
 /* Causal send acknowledgement. The 160ms duration is the single compact
@@ -1335,11 +1347,18 @@ button:hover .helios-execution-plan {
 
 /* ── Chat toolbar ────────────────────────────────────────────── */
 
+.helios-brand-lockup {
+    padding: 0 2px;
+}
+
 .helios-chat-toolbar {
-    padding: 4px 0;
+    padding: 2px 0;
 }
 
 .helios-chat-toolbar button {
+    min-height: 28px;
+    padding: 3px 8px;
+    border-radius: 8px;
     transition:
         background-color 220ms cubic-bezier(0.4, 0, 0.2, 1),
         color 220ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -1347,6 +1366,36 @@ button:hover .helios-execution-plan {
 
 .helios-chat-toolbar button:hover {
     background-color: alpha(@accent_color, 0.08);
+}
+
+.helios-toolbar-sep {
+    min-height: 14px;
+    margin: 0 2px;
+    opacity: 0.45;
+}
+
+.helios-has-background {
+    color: @accent_color;
+}
+
+/* ── Browser pane: agent phantom-control HUD ─────────────────── */
+
+.helios-browser-agent-active {
+    box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.55);
+}
+
+.helios-agent-hud {
+    background-color: @card_bg_color;
+    color: @view_fg_color;
+    border: 1px solid alpha(@accent_color, 0.55);
+    border-radius: 999px;
+    padding: 3px 6px 3px 10px;
+    box-shadow: 0 3px 12px alpha(black, 0.18);
+}
+
+.helios-agent-hud-dot {
+    background-color: @accent_bg_color;
+    border-radius: 999px;
 }
 
 .helios-model-popover contents,
@@ -1692,13 +1741,6 @@ paned > separator:hover {
 .helios-context-row:focus-visible {
     outline: 2px solid alpha(@accent_color, 0.55);
     outline-offset: -2px;
-}
-
-.helios-composer-card:focus-within {
-    /* Already styled; this rule just makes the keyboard focus state
-       visually distinct from mouse hover. */
-    outline: 1px solid alpha(@accent_color, 0.35);
-    outline-offset: 1px;
 }
 
 

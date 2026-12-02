@@ -1,5 +1,29 @@
 # Helios — Session Journal
 
+## 2026-12-02 — UI alignment, Settings streamlining, notification hygiene, right-pane laziness, and phantom-cursor agent navigation
+
+- **Message bar & left header alignment:**
+  - Moved the Helios brand lockup to `sidebar_header.pack_start(...)` with `set_show_title(False)` and a dedicated packaged symbolic icon (`helios-brand-symbolic.svg`) so it anchors flush at the far-left corner above "Sessions".
+  - Fixed the 22 px vertical offset in `Composer` caused by Adwaita's 58 px vertical scrollbar minimum height (`.helios-composer-scroller`), matched `_placeholder` origin `(x=6, y=9)` to `Gtk.TextView`, and fixed `set_read_only()` to disable `_shot_btn`.
+  - Removed fixed `width_chars` dead voids in `ChatToolbar`, vertically centered every toolbar item, replaced the double-padded separator dot with a hairline vertical divider, aligned the context ring with the Send button, and fixed `_build_workflow_row()` to use `descriptor.label`.
+- **Settings `Providers` & `Tools` cleanup:**
+  - Consolidated `Providers` from 8 stacked groups into one compact collapsible provider list with a single refresh button and a clean `Model picker` group (tucking the OpenRouter shortlist behind an expander). Fixed `_on_muse_key_apply` blocking the GTK main thread, `_apply_codex` dropping Kimi models, `_or_icon` CSS state, and added OpenRouter key removal.
+  - Refocused `Tools` around actionable controls first (`Browser and OS automation`: phantom cursor toggle, opt-in desktop OS navigation toggle, trusted browser host revocation, and external browser CDP scanner), followed by lazy-loaded unified collapsible per-provider MCP rows and a collapsed Claude built-in tools section.
+- **Desktop notification lifecycle & stuck icon badge fix:**
+  - Added GTK-free `backend/notifications.py` (`NotificationLedger`) persisted in `ui_state` and wired automatic withdrawal of `helios-finish-*`, `helios-question-*`, and `helios-mission-gate-*` notifications on session open, window focus, message send, archive/delete, gate resolution, clean close, and startup (plus a one-time legacy sweep so stale tray notifications from prior runs clear immediately).
+- **Right-hand pane efficiency & mixin extraction:**
+  - Extracted `window_workspace.py` (`WindowWorkspaceMixin`) to gate `ChangesPane`, `ContextPane`, `PlanPane`, and `CapabilitiesPane` updates on visibility/active tab (eliminating hidden git subprocesses, disk scans, file monitors, and per-delta rebuilds), defaulted the right pane to `Changes` with tab persistence, added `TerminalPane.shutdown()`, surfaced running background tasks on the workspace toggle, and updated `CapabilitiesPane` to use `model_catalog.PROVIDER_LABELS`.
+- **Agent browser & OS navigation capabilities:**
+  - Added shared `backend/browser_scripts.py` powering a closed Shadow DOM Helios phantom cursor (animated pointer, target highlight box, click ripple, optional Set-of-Mark ref badges, reduced-motion support) plus Shadow DOM and same-origin iframe-piercing `browser_snapshot` with stable `data-helios-ref` (`e1`, `e2`, ...) refs.
+  - Upgraded `BrowserPane` with a floating GTK4 Agent HUD (with Pause/Resume human-takeover toggle), fast smart settlement replacing 500 ms sleeps, non-blocking `script-dialog` capture, `web-process-terminated` settlement, off-thread PNG downscaling, timer cleanup, token eviction on session close, and new tools (`browser_snapshot`, `browser_hover`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_wait_for`, `browser_eval`, `browser_network`, `browser_select_tab`, `browser_close_tab`, plus `full_page`/`annotate` screenshots).
+  - Added `backend/external_browser.py` (stdlib-only localhost CDP HTTP + RFC 6455 WebSocket bridge for Brave/Chrome/Chromium with shared phantom cursor & `@e` snapshots) and opt-in `backend/os_navigator.py` (AT-SPI2 inspection/semantic actions + sanctioned user input tools behind Settings opt-in and per-session consent), routed through `window_browser.py`.
+  - Allowed read-only `helios_browser` tools cleanly in Claude's `can_use_tool` gate (avoiding double-prompting while Helios enforces origin/OS consent) and lifted OpenRouter's `EstateSearchTools` cap to 16 for `helios_browser`.
+- **Validation:**
+  - `ruff check .` clean.
+  - Backend lane (`gi` hidden): `2060 passed, 151 skipped`.
+  - Full native GTK4/WebKit/Xvfb lane: `3815 passed, 0 failed`.
+  - Headless Weston visual verification screenshots confirmed zero GTK/Adwaita warnings across main window, phantom-cursor browser pane, right pane, and redesigned Settings tabs.
+
 ## 2026-12-01 — Classic core26 Snap packaging, host-env isolation and cross-distro CI
 
 - **Goal:** Ship a classic `core26` Snap package for Helios alongside the Debian release so users on other Linux distributions get the full Ubuntu 26.04 GTK4/libadwaita/GtkSourceView 5/WebKitGTK 6.0/VTE 3.91 stack without polluting host CLIs or interactive terminals.

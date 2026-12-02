@@ -186,13 +186,13 @@ class ChatToolbar(Gtk.Box):
     }
 
     def __init__(self) -> None:
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self._destroyed = False
         self.add_css_class("helios-chat-toolbar")
-        self.set_margin_start(16)
-        self.set_margin_end(16)
+        self.set_margin_start(18)
+        self.set_margin_end(24)
         self.set_margin_top(4)
-        self.set_margin_bottom(2)
+        self.set_margin_bottom(0)
 
         # --- Left: model picker ----------------------------------------
         self._model_alias = DEFAULT_MODEL
@@ -204,17 +204,22 @@ class ChatToolbar(Gtk.Box):
         ]
         self._model_btn = Gtk.MenuButton()
         self._model_btn.add_css_class("flat")
+        self._model_btn.set_valign(Gtk.Align.CENTER)
         self._model_btn.set_tooltip_text("Model")
-        model_label = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        model_label = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        model_label.set_valign(Gtk.Align.CENTER)
         icon = Gtk.Image.new_from_icon_name("emblem-system-symbolic")
         icon.set_pixel_size(14)
+        icon.set_valign(Gtk.Align.CENTER)
         icon.add_css_class("dim-label")
         self._model_label = Gtk.Label(label="Default")
         self._model_label.add_css_class("caption-heading")
+        self._model_label.set_valign(Gtk.Align.CENTER)
         model_label.append(icon)
         model_label.append(self._model_label)
         chevron = Gtk.Image.new_from_icon_name("pan-down-symbolic")
         chevron.set_pixel_size(12)
+        chevron.set_valign(Gtk.Align.CENTER)
         chevron.add_css_class("dim-label")
         model_label.append(chevron)
         self._model_btn.set_child(model_label)
@@ -223,10 +228,12 @@ class ChatToolbar(Gtk.Box):
         # Sync the button label to the default model.
         self.set_model(DEFAULT_MODEL)
 
-        # Separator dot
-        dot = Gtk.Label(label="·")
-        dot.add_css_class("dim-label")
-        self.append(dot)
+        # Hairline vertical separator keeps Model and Execution visually
+        # distinct without the wide double-padded whitespace of a bare dot.
+        sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        sep.add_css_class("helios-toolbar-sep")
+        sep.set_valign(Gtk.Align.CENTER)
+        self.append(sep)
 
         # --- Middle: one Execution control (reasoning + permissions) ---
         #
@@ -251,54 +258,60 @@ class ChatToolbar(Gtk.Box):
         self._execution_btn = Gtk.MenuButton()
         self._execution_btn.add_css_class("flat")
         self._execution_btn.add_css_class("helios-execution-button")
+        self._execution_btn.set_valign(Gtk.Align.CENTER)
 
         execution_btn_box = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL,
-            spacing=6,
+            spacing=5,
         )
+        execution_btn_box.set_valign(Gtk.Align.CENTER)
         self._workflow_label = Gtk.Label(label="Default")
         self._workflow_label.add_css_class("caption-heading")
-        self._workflow_label.set_width_chars(7)
-        self._workflow_label.set_max_width_chars(7)
+        self._workflow_label.set_valign(Gtk.Align.CENTER)
+        self._workflow_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._workflow_label.set_max_width_chars(10)
         self._workflow_label.set_xalign(0.0)
         execution_btn_box.append(self._workflow_label)
 
         workflow_divider = Gtk.Label(label="·")
+        workflow_divider.add_css_class("caption")
         workflow_divider.add_css_class("dim-label")
         workflow_divider.add_css_class("helios-execution-divider")
+        workflow_divider.set_valign(Gtk.Align.CENTER)
         execution_btn_box.append(workflow_divider)
 
         self._effort_icon = Gtk.Image.new_from_icon_name(EFFORT_ICON_NAME)
         self._effort_icon.set_pixel_size(14)
+        self._effort_icon.set_valign(Gtk.Align.CENTER)
         self._effort_icon.add_css_class("dim-label")
         execution_btn_box.append(self._effort_icon)
         self._effort_label = Gtk.Label(label="High")
         self._effort_label.add_css_class("caption-heading")
-        # Reserve constant width for the widest stop ("Medium"/"X-High", 7
-        # chars) so dragging the slider never resizes the button and reflows
-        # the whole toolbar. Left-aligned within the reserved box.
-        self._effort_label.set_width_chars(7)
-        self._effort_label.set_max_width_chars(7)
+        self._effort_label.set_valign(Gtk.Align.CENTER)
+        self._effort_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._effort_label.set_max_width_chars(10)
         self._effort_label.set_xalign(0.0)
         execution_btn_box.append(self._effort_label)
 
         execution_divider = Gtk.Label(label="·")
+        execution_divider.add_css_class("caption")
         execution_divider.add_css_class("dim-label")
         execution_divider.add_css_class("helios-execution-divider")
+        execution_divider.set_valign(Gtk.Align.CENTER)
         execution_btn_box.append(execution_divider)
 
         self._permission_icon = Gtk.Image.new_from_icon_name(
             "security-high-symbolic"
         )
         self._permission_icon.set_pixel_size(14)
+        self._permission_icon.set_valign(Gtk.Align.CENTER)
         self._permission_icon.add_css_class("dim-label")
         execution_btn_box.append(self._permission_icon)
         self._permission_label = Gtk.Label(label="Ask")
         self._permission_label.add_css_class("caption-heading")
-        # "Accept edits" is the widest current permission label. Reserving its
-        # width keeps mode changes from shifting the context meter/composer.
-        self._permission_label.set_width_chars(12)
-        self._permission_label.set_max_width_chars(12)
+        self._permission_label.set_valign(Gtk.Align.CENTER)
+        self._permission_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._permission_label.set_max_width_chars(16)
         self._permission_label.set_xalign(0.0)
         execution_btn_box.append(self._permission_label)
         self._execution_value_widgets = (
@@ -314,16 +327,19 @@ class ChatToolbar(Gtk.Box):
         self._execution_state_label = Gtk.Label(label="View only")
         self._execution_state_label.add_css_class("caption-heading")
         self._execution_state_label.add_css_class("dim-label")
+        self._execution_state_label.set_valign(Gtk.Align.CENTER)
         self._execution_state_label.set_visible(False)
         execution_btn_box.append(self._execution_state_label)
 
         self._execution_spinner = Gtk.Spinner()
         self._execution_spinner.set_size_request(14, 14)
+        self._execution_spinner.set_valign(Gtk.Align.CENTER)
         self._execution_spinner.set_visible(False)
         execution_btn_box.append(self._execution_spinner)
 
         execution_chevron = Gtk.Image.new_from_icon_name("pan-down-symbolic")
         execution_chevron.set_pixel_size(12)
+        execution_chevron.set_valign(Gtk.Align.CENTER)
         execution_chevron.add_css_class("dim-label")
         execution_btn_box.append(execution_chevron)
         self._execution_btn.set_child(execution_btn_box)
@@ -347,11 +363,14 @@ class ChatToolbar(Gtk.Box):
         self._usage_caption.add_css_class("caption")
         self._usage_caption.add_css_class("dim-label")
         self._usage_caption.add_css_class("numeric")
+        self._usage_caption.set_valign(Gtk.Align.CENTER)
+        self._usage_caption.set_margin_end(4)
         self._usage_caption.set_visible(False)
         self.append(self._usage_caption)
         self._caption_used = 0
         self._caption_window = 0
         self._context_meter = _ContextMeter()
+        self._context_meter.set_valign(Gtk.Align.CENTER)
         self.append(self._context_meter)
 
         # The hover popover sits over the meter when the mouse enters.
@@ -1213,11 +1232,12 @@ class ChatToolbar(Gtk.Box):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
         indicator = Gtk.Image.new_from_icon_name("object-select-symbolic")
         indicator.set_pixel_size(14)
+        indicator.set_valign(Gtk.Align.CENTER)
         indicator.set_opacity(0.0)
         row.append(indicator)
         copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         copy.set_hexpand(True)
-        title = Gtk.Label(label=permission_label(descriptor.key, provider=self._provider_filter), xalign=0)
+        title = Gtk.Label(label=descriptor.label, xalign=0)
         button._permission_title = title
         title.add_css_class("caption-heading")
         copy.append(title)

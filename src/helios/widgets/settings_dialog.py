@@ -1,18 +1,19 @@
 """Helios settings — a multi-page Adw.PreferencesDialog.
 
-Three surfaces, opened from the header's gear button:
+Four surfaces, opened from the header's gear button:
 
-  * **Account** — who's signed in (live `claude auth status`), with buttons to
-    sign in / switch account and sign out. The sign-in flow is the official
-    `claude auth login`, opened in a terminal.
-  * **Defaults** — the default model plus the permission fallback used only
-    for workspaces that do not have their own saved permission choice.
-  * **Tools** — every MCP server (live `claude mcp list`, with health) plus the
-    built-in Claude Code tools captured from the last session's init event.
+  * **Accounts** — who's signed in across providers, with sign-in/switch/out
+    flows opened in each provider's own CLI.
+  * **Settings** — default model, fallback permissions for unconfigured
+    workspaces, appearance, notifications, title generation, and session list.
+  * **Providers** — compact per-provider catalog & optional API-key controls,
+    plus model picker curation and the OpenRouter shortlist.
+  * **Tools** — browser & OS agent automation controls, trusted browser hosts,
+    unified per-provider MCP inventory (loaded lazily), and Claude built-in
+    tools.
 
-Network/subprocess work (`claude auth status`, `claude mcp list`) runs on a
-worker thread; results are marshalled back with GLib.idle_add and guarded so a
-late callback can't touch a closed dialog.
+Network/subprocess work runs on a worker thread; results are marshalled back
+with GLib.idle_add and guarded so a late callback can't touch a closed dialog.
 """
 
 from __future__ import annotations
@@ -39,9 +40,11 @@ from helios.backend.project_perms import (
     is_home_cwd,
 )
 from helios.backend.ui_state import (
+    BROWSER_PHANTOM_CURSOR_KEY,
     DEFAULT_CWD_KEY,
     HIDDEN_MODELS_KEY,
     OPENROUTER_PICKER_KEY,
+    OS_AGENT_ENABLED_KEY,
     PICKER_SHOW_MORE_KEY,
     default_cwd,
     store as ui_state_store,
@@ -138,23 +141,21 @@ class SettingsDialog(Adw.PreferencesDialog):
             self._selected_model_id, self._model_choices
         )
 
+        self._tools_loaded = False
         self._build_accounts_page()
         self._build_settings_page(permission_mode, self._selected_model_id)
         self._build_providers_page()
         self._build_tools_page()
         self._install_floating_save()
 
-        # Kick off the live loads as soon as we're shown.
+        # Kick off Accounts and Providers catalog loads so the default-model
+        # combo stays current; Tools MCP probes load lazily on first visit to
+        # the Tools tab so opening Settings never stalls on `claude mcp list`.
         self._reload_accounts()
-        self._reload_mcp()
-        self._reload_codex_mcp()
         self._reload_codex()
         self._reload_google()
         self._reload_muse()
         self._reload_kimi()
-        self._reload_google_mcp()
-        self._reload_muse_mcp()
-        self._reload_kimi_mcp()
         self._reload_openrouter()
 
     @staticmethod
@@ -351,7 +352,13 @@ class SettingsDialog(Adw.PreferencesDialog):
             ))
         provider = account.provider
         if provider not in accounts.TERMINAL_PROVIDERS:
-            actions = (("Manage key…", "", lambda *_: self.set_visible_page(self._providers_page)),)
+            def _open_openrouter(*_args) -> None:
+                self.set_visible_page(self._providers_page)
+                exp = getattr(self, "_or_expander", None)
+                if exp is not None:
+                    exp.set_expanded(True)
+
+            actions = (("Manage key…", "", _open_openrouter),)
         elif account.signed_in:
             actions = (
                 ("Switch account…", "", lambda *_: self._on_account_action(provider, "switch")),
@@ -832,22 +839,32 @@ class SettingsDialog(Adw.PreferencesDialog):
 
     def _build_providers_page(self) -> None:
         page = Adw.PreferencesPage()
+        page.set_name("providers")
         page.set_title("Providers")
         page.set_icon_name("network-server-symbolic")
         self.add(page)
         self._providers_page = page
 
-        claude_group = Adw.PreferencesGroup()
-        claude_group.set_title("Anthropic · Claude")
-        claude_group.set_description(
-            "Helios drives the `claude` CLI with its own sign-in (see Accounts)."
+        providers_group = Adw.PreferencesGroup()
+        providers_group.set_title("Providers")
+        providers_group.set_description(
+            "Model catalogs and optional API keys. Manage CLI sign-in on Accounts."
         )
-        page.add(claude_group)
-        # Which claude binary Helios actually drives. Version skew between the
-        # standalone install and IDE-bundled copies is silent otherwise (the
-        # app once ran the VSCode extension's binary for weeks unnoticed).
-        binary_row = Adw.ActionRow()
-        binary_row.set_title("Claude binary")
+        page.add(providers_group)
+
+        refresh_all = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        refresh_all.add_css_class("flat")
+        refresh_all.set_tooltip_text("Refresh all provider statuses and model catalogs")
+        refresh_all.set_valign(Gtk.Align.CENTER)
+        refresh_all.connect("clicked", lambda *_: self._refresh_all_providers())
+        providers_group.set_header_suffix(refresh_all)
+
+        # 1. Claude
+        self._claude_expander = Adw.ExpanderRow(title="Claude")
+        self._claude_icon = Gtk.Image.new_from_icon_name("object-select-symbolic")
+        self._claude_icon.add_css_class("dim-label")
+        self._claude_expander.add_prefix(self._claude_icon)
+        binary_row = Adw.ActionRow(title="CLI binary")
         bin_icon = Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
         bin_icon.add_css_class("dim-label")
         binary_row.add_prefix(bin_icon)
@@ -861,214 +878,165 @@ class SettingsDialog(Adw.PreferencesDialog):
             source_badge.add_css_class("dim-label")
             source_badge.set_valign(Gtk.Align.CENTER)
             source_badge.set_tooltip_text(
-                "Where this binary was found: env override, PATH, the "
-                "standalone install, or an IDE bundle."
+                "Binary source: env override, PATH, standalone install, or IDE bundle."
             )
             binary_row.add_suffix(source_badge)
+            self._claude_expander.set_subtitle("Loading models…")
+            self._set_icon_state(self._claude_icon, "object-select-symbolic", "success")
         except Exception:
             binary_row.set_subtitle("Not found — set $HELIOS_CLAUDE_BINARY")
+            self._claude_expander.set_subtitle("CLI not found")
+            self._set_icon_state(self._claude_icon, "dialog-warning-symbolic", "warning")
         binary_row.set_subtitle_selectable(True)
-        claude_group.add(binary_row)
+        self._claude_expander.add_row(binary_row)
 
         self._claude_catalog_row = Adw.ActionRow(title="Model catalog")
         self._claude_catalog_row.set_subtitle("Loading Claude models…")
-        claude_group.add(self._claude_catalog_row)
+        claude_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        claude_cat_icon.add_css_class("dim-label")
+        self._claude_catalog_row.add_prefix(claude_cat_icon)
+        self._claude_expander.add_row(self._claude_catalog_row)
+        providers_group.add(self._claude_expander)
 
-        # ── OpenRouter · Chat provider ──
-        self._or_group = Adw.PreferencesGroup()
-        self._or_group.set_title("OpenRouter · Chat")
-        self._or_group.set_description(
-            "OpenRouter as a direct chat provider with tool use. "
-            "Enter an API key (sk-or-…) to enable the OpenRouter toggle."
-        )
-        page.add(self._or_group)
-
-        self._or_key_row = Adw.PasswordEntryRow()
-        self._or_key_row.set_title("OpenRouter API key")
-        self._or_key_row.set_show_apply_button(True)
-        self._or_key_row.connect("apply", self._on_or_key_apply)
-        self._or_group.add(self._or_key_row)
-
-        self._or_status_row = Adw.ActionRow()
-        self._or_status_row.set_title("Key not set")
-        self._or_status_row.set_subtitle("Add an API key to enable OpenRouter chat.")
-        self._or_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
-        self._or_icon.add_css_class("dim-label")
-        self._or_status_row.add_prefix(self._or_icon)
-        self._or_group.add(self._or_status_row)
-
-        self._or_catalog_row = Adw.ActionRow()
-        self._or_catalog_row.set_title("Model catalog")
-        self._or_catalog_row.set_subtitle("Not loaded yet.")
-        cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
-        cat_icon.add_css_class("dim-label")
-        self._or_catalog_row.add_prefix(cat_icon)
-        self._or_group.add(self._or_catalog_row)
-
-        or_refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        or_refresh.add_css_class("flat")
-        or_refresh.set_tooltip_text("Re-check OpenRouter key and refresh models")
-        or_refresh.set_valign(Gtk.Align.CENTER)
-        or_refresh.connect("clicked", lambda *_: self._reload_openrouter())
-        self._or_group.set_header_suffix(or_refresh)
-
-        self._build_or_picker_group(page)
-        self._build_model_picker_group(page)
-
-        self._codex_group = Adw.PreferencesGroup()
-        self._codex_group.set_title("OpenAI · Codex")
-        self._codex_group.set_description(
-            "Helios asks Codex App Server for the models and reasoning modes "
-            "your current ChatGPT or API-key account can actually use. New "
-            "model families appear from that live capability catalog."
-        )
-        page.add(self._codex_group)
-
-        refresh_codex = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_codex.add_css_class("flat")
-        refresh_codex.set_tooltip_text("Re-check Codex status and refresh the model list")
-        refresh_codex.set_valign(Gtk.Align.CENTER)
-        refresh_codex.connect("clicked", lambda *_: self._reload_codex(force_models=True))
-        self._codex_group.set_header_suffix(refresh_codex)
-
-        self._codex_status_row = Adw.ActionRow()
-        self._codex_status_row.set_title("Checking…")
+        # 2. GPT (Codex)
+        self._codex_expander = Adw.ExpanderRow(title="GPT (Codex)", subtitle="Checking…")
         self._codex_icon = Gtk.Image.new_from_icon_name("content-loading-symbolic")
         self._codex_icon.add_css_class("dim-label")
-        self._codex_status_row.add_prefix(self._codex_icon)
-        self._codex_group.add(self._codex_status_row)
+        self._codex_expander.add_prefix(self._codex_icon)
 
-        self._codex_catalog_row = Adw.ActionRow()
-        self._codex_catalog_row.set_title("Model catalog")
+        self._codex_status_row = Adw.ActionRow(title="Checking…")
+        self._codex_expander.add_row(self._codex_status_row)
+
+        self._codex_catalog_row = Adw.ActionRow(title="Model catalog")
         self._codex_catalog_row.set_subtitle("Loading Codex capabilities…")
-        catalog_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
-        catalog_icon.add_css_class("dim-label")
-        self._codex_catalog_row.add_prefix(catalog_icon)
-        self._codex_group.add(self._codex_catalog_row)
+        codex_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        codex_cat_icon.add_css_class("dim-label")
+        self._codex_catalog_row.add_prefix(codex_cat_icon)
+        self._codex_expander.add_row(self._codex_catalog_row)
 
         self._key_row = Adw.PasswordEntryRow()
-        self._key_row.set_title("Use or replace an OpenAI API key")
+        self._key_row.set_title("OpenAI API key (optional)")
+        self._key_row.set_tooltip_text(
+            "Stored directly by `codex login`; Helios keeps no copy. ChatGPT sign-in works without a key."
+        )
         self._key_row.set_show_apply_button(True)
         self._key_row.connect("apply", self._on_key_apply)
-        self._codex_group.add(self._key_row)
+        self._codex_expander.add_row(self._key_row)
+        providers_group.add(self._codex_expander)
 
-        self._key_hint = Adw.ActionRow()
-        self._key_hint.set_title("How this is stored")
-        self._key_hint.set_subtitle(
-            "The key goes to `codex login` and is stored by Codex (file, "
-            "keyring, or your configured credential backend) — Helios keeps "
-            "no copy. Existing ChatGPT-account sign-in works directly; an API "
-            "key is optional."
-        )
-        self._key_hint.add_css_class("dim-label")
-        self._codex_group.add(self._key_hint)
-
-        self._google_group = Adw.PreferencesGroup()
-        self._google_group.set_title("Google · Gemini")
-        self._google_group.set_description(
-            "Helios uses Antigravity CLI (`agy`) with your Google account. "
-            "Models come from its live catalog; API-key billing is not used."
-        )
-        page.add(self._google_group)
-
-        refresh_google = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_google.add_css_class("flat")
-        refresh_google.set_tooltip_text("Re-check Google subscription status")
-        refresh_google.set_valign(Gtk.Align.CENTER)
-        refresh_google.connect("clicked", lambda *_: self._reload_google(force=True))
-        self._google_group.set_header_suffix(refresh_google)
-
-        self._google_status_row = Adw.ActionRow()
-        self._google_status_row.set_title("Checking…")
+        # 3. Gemini
+        self._google_expander = Adw.ExpanderRow(title="Gemini", subtitle="Checking…")
         self._google_icon = Gtk.Image.new_from_icon_name("content-loading-symbolic")
         self._google_icon.add_css_class("dim-label")
-        self._google_status_row.add_prefix(self._google_icon)
-        self._google_group.add(self._google_status_row)
+        self._google_expander.add_prefix(self._google_icon)
 
-        self._google_catalog_row = Adw.ActionRow()
-        self._google_catalog_row.set_title("Model catalog")
-        self._google_catalog_row.set_subtitle("Loading Google subscription models…")
+        self._google_status_row = Adw.ActionRow(title="Checking…")
+        self._google_expander.add_row(self._google_status_row)
+
+        self._google_catalog_row = Adw.ActionRow(title="Model catalog")
+        self._google_catalog_row.set_subtitle("Loading Google models…")
         google_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
         google_cat_icon.add_css_class("dim-label")
         self._google_catalog_row.add_prefix(google_cat_icon)
-        self._google_group.add(self._google_catalog_row)
+        self._google_expander.add_row(self._google_catalog_row)
+        providers_group.add(self._google_expander)
 
-        self._muse_group = Adw.PreferencesGroup()
-        self._muse_group.set_title("Meta · Muse")
-        self._muse_group.set_description(
-            "Helios drives Muse Code (`muse serve`) with your Meta "
-            "account or API key. Models come from its live catalog; install "
-            "the CLI and sign in with it — Helios keeps no copy of credentials."
-        )
-        page.add(self._muse_group)
-
-        refresh_muse = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_muse.add_css_class("flat")
-        refresh_muse.set_tooltip_text("Re-check Muse status and refresh the model list")
-        refresh_muse.set_valign(Gtk.Align.CENTER)
-        refresh_muse.connect("clicked", lambda *_: self._reload_muse(force=True))
-        self._muse_group.set_header_suffix(refresh_muse)
-
-        self._muse_status_row = Adw.ActionRow()
-        self._muse_status_row.set_title("Checking…")
+        # 4. Muse
+        self._muse_expander = Adw.ExpanderRow(title="Muse", subtitle="Checking…")
         self._muse_icon = Gtk.Image.new_from_icon_name("content-loading-symbolic")
         self._muse_icon.add_css_class("dim-label")
-        self._muse_status_row.add_prefix(self._muse_icon)
-        self._muse_group.add(self._muse_status_row)
+        self._muse_expander.add_prefix(self._muse_icon)
 
-        self._muse_catalog_row = Adw.ActionRow()
-        self._muse_catalog_row.set_title("Model catalog")
+        self._muse_status_row = Adw.ActionRow(title="Checking…")
+        self._muse_expander.add_row(self._muse_status_row)
+
+        self._muse_catalog_row = Adw.ActionRow(title="Model catalog")
         self._muse_catalog_row.set_subtitle("Loading Muse models…")
         muse_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
         muse_cat_icon.add_css_class("dim-label")
         self._muse_catalog_row.add_prefix(muse_cat_icon)
-        self._muse_group.add(self._muse_catalog_row)
+        self._muse_expander.add_row(self._muse_catalog_row)
 
         self._muse_key_row = Adw.PasswordEntryRow()
-        self._muse_key_row.set_title("Use or replace a Meta API key")
+        self._muse_key_row.set_title("Meta API key (optional)")
+        self._muse_key_row.set_tooltip_text(
+            "Stored by `muse auth set`; Helios keeps no copy. META_API_KEY in the environment takes precedence."
+        )
         self._muse_key_row.set_show_apply_button(True)
         self._muse_key_row.connect("apply", self._on_muse_key_apply)
-        self._muse_group.add(self._muse_key_row)
+        self._muse_expander.add_row(self._muse_key_row)
+        providers_group.add(self._muse_expander)
 
-        muse_key_hint = Adw.ActionRow()
-        muse_key_hint.set_title("How this is stored")
-        muse_key_hint.set_subtitle(
-            "The key goes to `muse auth set` on stdin and is stored by the "
-            "Muse CLI — Helios keeps no copy. A Meta-account sign-in works "
-            "directly; an API key is optional. `META_API_KEY` in the "
-            "environment always takes precedence."
-        )
-        muse_key_hint.add_css_class("dim-label")
-        self._muse_group.add(muse_key_hint)
-
-        self._kimi_group = Adw.PreferencesGroup()
-        self._kimi_group.set_title("Kimi · Kimi Code")
-        self._kimi_group.set_description(
-            "Helios drives `kimi acp` with your Kimi Code membership. "
-            "Models and thinking levels come from the live ACP catalog; "
-            "credentials stay in Kimi's own store and no API-key fallback is used."
-        )
-        page.add(self._kimi_group)
-        refresh_kimi = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_kimi.add_css_class("flat")
-        refresh_kimi.set_tooltip_text("Re-check Kimi subscription and models")
-        refresh_kimi.set_valign(Gtk.Align.CENTER)
-        refresh_kimi.connect("clicked", lambda *_: self._reload_kimi(force=True))
-        self._kimi_group.set_header_suffix(refresh_kimi)
-        self._kimi_status_row = Adw.ActionRow()
-        self._kimi_status_row.set_title("Checking…")
+        # 5. Kimi
+        self._kimi_expander = Adw.ExpanderRow(title="Kimi", subtitle="Checking…")
         self._kimi_icon = Gtk.Image.new_from_icon_name("content-loading-symbolic")
         self._kimi_icon.add_css_class("dim-label")
-        self._kimi_status_row.add_prefix(self._kimi_icon)
-        self._kimi_group.add(self._kimi_status_row)
-        self._kimi_catalog_row = Adw.ActionRow()
-        self._kimi_catalog_row.set_title("Model catalog")
+        self._kimi_expander.add_prefix(self._kimi_icon)
+
+        self._kimi_status_row = Adw.ActionRow(title="Checking…")
+        self._kimi_expander.add_row(self._kimi_status_row)
+
+        self._kimi_catalog_row = Adw.ActionRow(title="Model catalog")
         self._kimi_catalog_row.set_subtitle("Loading Kimi models…")
-        self._kimi_group.add(self._kimi_catalog_row)
+        kimi_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        kimi_cat_icon.add_css_class("dim-label")
+        self._kimi_catalog_row.add_prefix(kimi_cat_icon)
+        self._kimi_expander.add_row(self._kimi_catalog_row)
+        providers_group.add(self._kimi_expander)
+
+        # 6. OpenRouter
+        self._or_expander = Adw.ExpanderRow(title="OpenRouter", subtitle="No API key")
+        self._or_icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        self._or_icon.add_css_class("dim-label")
+        self._or_expander.add_prefix(self._or_icon)
+
+        self._or_key_row = Adw.PasswordEntryRow()
+        self._or_key_row.set_title("OpenRouter API key (sk-or-…)")
+        self._or_key_row.set_show_apply_button(True)
+        self._or_key_row.connect("apply", self._on_or_key_apply)
+        self._or_expander.add_row(self._or_key_row)
+
+        self._or_status_row = Adw.ActionRow(title="Key not set")
+        self._or_status_row.set_subtitle("Add an API key to enable OpenRouter models.")
+        self._or_remove_btn = Gtk.Button(label="Remove key")
+        self._or_remove_btn.add_css_class("flat")
+        self._or_remove_btn.set_valign(Gtk.Align.CENTER)
+        self._or_remove_btn.set_visible(False)
+        self._or_remove_btn.connect("clicked", lambda *_: self._on_or_key_remove())
+        self._or_status_row.add_suffix(self._or_remove_btn)
+        self._or_expander.add_row(self._or_status_row)
+
+        self._or_catalog_row = Adw.ActionRow(title="Model catalog")
+        self._or_catalog_row.set_subtitle("Not loaded yet.")
+        or_cat_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        or_cat_icon.add_css_class("dim-label")
+        self._or_catalog_row.add_prefix(or_cat_icon)
+        self._or_expander.add_row(self._or_catalog_row)
+        providers_group.add(self._or_expander)
+
+        # Compact Model Picker group (includes collapsible OpenRouter shortlist)
+        self._build_model_picker_group(page)
+
+    @staticmethod
+    def _set_icon_state(image: Gtk.Image, icon_name: str, css: str) -> None:
+        image.set_from_icon_name(icon_name)
+        for c in ("success", "warning", "error", "dim-label"):
+            image.remove_css_class(c)
+        image.add_css_class(css)
+
+    def _refresh_all_providers(self) -> None:
+        self._reload_codex(force_models=True)
+        self._reload_google(force=True)
+        self._reload_muse(force=True)
+        self._reload_kimi(force=True)
+        self._reload_openrouter()
 
     def _reload_kimi(self, *, force: bool = False) -> None:
         self._kimi_status_row.set_title("Checking…")
         self._kimi_status_row.set_subtitle("")
+        if hasattr(self, "_kimi_expander"):
+            self._kimi_expander.set_subtitle("Checking…")
+        self._set_kimi_icon("content-loading-symbolic", "dim-label")
 
         def work():
             from helios.backend import kimi_env
@@ -1085,12 +1053,16 @@ class SettingsDialog(Adw.PreferencesDialog):
                 self._kimi_status_row.set_title("Kimi Code membership verified")
                 self._kimi_status_row.set_subtitle(f"CLI {version}" if version else "Managed subscription")
                 self._set_kimi_icon("object-select-symbolic", "success")
+                summary = f"Signed in · {len(models)} models" if models else "Signed in"
             else:
                 self._kimi_status_row.set_title("Kimi unavailable")
-                self._kimi_status_row.set_subtitle(auth.error or "Sign in with `kimi login`, then refresh.")
+                self._kimi_status_row.set_subtitle(auth.error or "Sign in on Accounts, then refresh.")
                 self._set_kimi_icon("dialog-warning-symbolic", "warning")
+                summary = "Not signed in"
+            if hasattr(self, "_kimi_expander"):
+                self._kimi_expander.set_subtitle(summary)
             self._kimi_catalog_row.set_subtitle(
-                f"{len(models)} models discovered by kimi acp ({', '.join(m.id for m in models[:3])})"
+                f"{len(models)} models ({', '.join(m.id for m in models[:3])})"
                 if models else "No verified model catalog available."
             )
             other_choices = [choice for choice in getattr(self, "_all_model_choices", self._model_choices)
@@ -1100,14 +1072,13 @@ class SettingsDialog(Adw.PreferencesDialog):
         self._run_async(work, on_done)
 
     def _set_kimi_icon(self, icon_name: str, css: str) -> None:
-        self._kimi_icon.set_from_icon_name(icon_name)
-        for c in ("success", "warning", "error", "dim-label"):
-            self._kimi_icon.remove_css_class(c)
-        self._kimi_icon.add_css_class(css)
+        self._set_icon_state(self._kimi_icon, icon_name, css)
 
     def _reload_google(self, *, force: bool = False) -> None:
         self._google_status_row.set_title("Checking…")
         self._google_status_row.set_subtitle("")
+        if hasattr(self, "_google_expander"):
+            self._google_expander.set_subtitle("Checking…")
         self._set_google_icon("content-loading-symbolic", "dim-label")
 
         def work():
@@ -1128,20 +1099,25 @@ class SettingsDialog(Adw.PreferencesDialog):
                     f"Plan: {auth.plan_name or 'Not reported'} · CLI: {auth.binary_path or 'agy'}"
                 )
                 self._set_google_icon("object-select-symbolic", "success")
+                summary = f"Signed in · {len(models)} models" if models else "Signed in"
             elif auth.ok and models:
                 self._google_status_row.set_title("Sign-in not verified")
                 self._google_status_row.set_subtitle(auth.auth_warning)
                 self._set_google_icon("dialog-warning-symbolic", "warning")
+                summary = f"Unverified · {len(models)} models"
             else:
                 self._google_status_row.set_title("Google unavailable")
                 self._google_status_row.set_subtitle(
-                    auth.error or "Open `agy` in a terminal to check account sign-in."
+                    auth.error or "Sign in on Accounts or check `agy` in a terminal."
                 )
                 self._set_google_icon("dialog-warning-symbolic", "warning")
+                summary = "Unavailable"
+            if hasattr(self, "_google_expander"):
+                self._google_expander.set_subtitle(summary)
 
             if models:
                 self._google_catalog_row.set_subtitle(
-                    f"{len(models)} models discovered by agy ({', '.join(m.id for m in models[:3])})"
+                    f"{len(models)} models ({', '.join(m.id for m in models[:3])})"
                 )
             else:
                 self._google_catalog_row.set_subtitle("No verified model catalog available.")
@@ -1156,6 +1132,8 @@ class SettingsDialog(Adw.PreferencesDialog):
     def _reload_muse(self, *, force: bool = False) -> None:
         self._muse_status_row.set_title("Checking…")
         self._muse_status_row.set_subtitle("")
+        if hasattr(self, "_muse_expander"):
+            self._muse_expander.set_subtitle("Checking…")
         self._set_muse_icon("content-loading-symbolic", "dim-label")
 
         def work():
@@ -1181,20 +1159,24 @@ class SettingsDialog(Adw.PreferencesDialog):
                     bits.append(f"CLI {version}")
                 self._muse_status_row.set_subtitle(" · ".join(bits) or "Signed in")
                 self._set_muse_icon("object-select-symbolic", "success")
+                summary = f"Signed in · {len(selectable)} models" if selectable else "Signed in"
             elif auth.ok:
                 self._muse_status_row.set_title("Not signed in")
                 self._muse_status_row.set_subtitle(
-                    "Sign in on the Accounts page, or paste a Meta API key.")
+                    "Sign in on Accounts, or enter a Meta API key below.")
                 self._set_muse_icon("dialog-warning-symbolic", "warning")
+                summary = "Not signed in"
             else:
                 self._muse_status_row.set_title("Muse unavailable")
                 self._muse_status_row.set_subtitle(
-                    auth.error or "Install Muse Code, then tap refresh.")
+                    auth.error or "Install Muse Code, then refresh.")
                 self._set_muse_icon("dialog-warning-symbolic", "warning")
+                summary = "Unavailable"
+            if hasattr(self, "_muse_expander"):
+                self._muse_expander.set_subtitle(summary)
             if selectable:
                 self._muse_catalog_row.set_subtitle(
-                    f"{len(selectable)} models discovered by muse serve "
-                    f"({', '.join(m.id for m in selectable[:3])})")
+                    f"{len(selectable)} models ({', '.join(m.id for m in selectable[:3])})")
             else:
                 self._muse_catalog_row.set_subtitle("No verified model catalog available.")
             other_choices = [
@@ -1206,25 +1188,47 @@ class SettingsDialog(Adw.PreferencesDialog):
         self._run_async(work, on_done)
 
     def _set_muse_icon(self, icon_name: str, css: str) -> None:
-        self._muse_icon.set_from_icon_name(icon_name)
-        for c in ("success", "warning", "error", "dim-label"):
-            self._muse_icon.remove_css_class(c)
-        self._muse_icon.add_css_class(css)
+        self._set_icon_state(self._muse_icon, icon_name, css)
 
     def _on_muse_key_apply(self, *_args) -> None:
-        from helios.backend import muse_env
-        key = self._muse_key_row.get_text()
+        key = (self._muse_key_row.get_text() or "").strip()
+        if not key:
+            return
         self._muse_key_row.set_text("")
-        ok, msg = muse_env.set_api_key(key)
-        self._muse_status_row.set_subtitle(msg)
-        if ok:
-            self._reload_muse(force=True)
+        self._muse_key_row.set_sensitive(False)
+        self._muse_status_row.set_title("Saving key…")
+        self._set_muse_icon("content-loading-symbolic", "dim-label")
+
+        def work():
+            from helios.backend import muse_env
+            return muse_env.set_api_key(key)
+
+        def on_done(result):
+            if self._closed:
+                return
+            self._muse_key_row.set_sensitive(True)
+            if isinstance(result, Exception):
+                self._muse_status_row.set_title("Key save failed")
+                self._muse_status_row.set_subtitle(str(result))
+                self._set_muse_icon("dialog-error-symbolic", "error")
+                return
+            ok, msg = result
+            self._muse_status_row.set_subtitle(msg)
+            if ok:
+                self._reload_muse(force=True)
+                if self._codex_credentials_changed is not None:
+                    try:
+                        self._codex_credentials_changed()
+                    except Exception:
+                        pass
+            else:
+                self._muse_status_row.set_title("Key save failed")
+                self._set_muse_icon("dialog-error-symbolic", "error")
+
+        self._run_async(work, on_done)
 
     def _set_google_icon(self, icon_name: str, css: str) -> None:
-        self._google_icon.set_from_icon_name(icon_name)
-        for c in ("success", "warning", "error", "dim-label"):
-            self._google_icon.remove_css_class(c)
-        self._google_icon.add_css_class(css)
+        self._set_icon_state(self._google_icon, icon_name, css)
 
     def _reload_codex(self, *, force_models: bool = False) -> None:
         if self._codex_update_running:
@@ -1233,6 +1237,8 @@ class SettingsDialog(Adw.PreferencesDialog):
         generation = self._codex_generation
         self._codex_status_row.set_title("Checking…")
         self._codex_status_row.set_subtitle("")
+        if hasattr(self, "_codex_expander"):
+            self._codex_expander.set_subtitle("Checking…")
         self._set_codex_icon("content-loading-symbolic", "dim-label")
 
         def work() -> tuple:
@@ -1266,24 +1272,39 @@ class SettingsDialog(Adw.PreferencesDialog):
         if catalog_row is not None:
             families = [entry.label for entry in anthropic if entry.group == "Latest"]
             catalog_row.set_subtitle(" · ".join(families) or "No Claude models found")
+            claude_exp = getattr(self, "_claude_expander", None)
+            if claude_exp is not None and families:
+                claude_exp.set_subtitle(f"{len(families)} current families")
         selectable_models = SettingsDialog._selectable_openai_models(models, status)
         google, _ = model_catalog.google_entries(cached_only=True)
         muse_rows, muse_status = model_catalog.muse_entries(cached_only=True)
         muse_selectable = muse_rows if muse_status == "muse-serve" else []
-        self._set_model_choices(self._entry_pairs(anthropic + selectable_models + google + muse_selectable))
+        kimi_choices = [
+            choice for choice in getattr(self, "_all_model_choices", getattr(self, "_model_choices", []))
+            if model_catalog.provider_for(choice[0]) == model_catalog.PROVIDER_KIMI
+        ]
+        self._set_model_choices(
+            self._entry_pairs(anthropic + selectable_models + google + muse_selectable)
+            + kimi_choices
+        )
+        codex_exp = getattr(self, "_codex_expander", None)
         if not auth.ok and not auth.logged_in:
             self._codex_status_row.set_title("Codex CLI not available")
             self._codex_status_row.set_subtitle(auth.detail)
             self._set_codex_icon("dialog-error-symbolic", "error")
             self._codex_catalog_row.set_subtitle("Unavailable until Codex starts")
+            if codex_exp is not None:
+                codex_exp.set_subtitle("CLI unavailable")
             return
         if not auth.logged_in:
             self._codex_status_row.set_title("Not signed in")
             self._codex_status_row.set_subtitle(
-                "Paste an API key below to enable OpenAI models."
+                "Sign in on Accounts, or enter an OpenAI API key below."
             )
             self._set_codex_icon("dialog-warning-symbolic", "warning")
             self._codex_catalog_row.set_subtitle("Sign in to discover models")
+            if codex_exp is not None:
+                codex_exp.set_subtitle("Not signed in")
             return
         bits = [version or "codex"]
         if selectable_models:
@@ -1295,6 +1316,11 @@ class SettingsDialog(Adw.PreferencesDialog):
         self._codex_status_row.set_title(auth.detail)
         self._codex_status_row.set_subtitle(" · ".join(bits))
         self._set_codex_icon("object-select-symbolic", "success")
+        if codex_exp is not None:
+            codex_exp.set_subtitle(
+                f"Signed in · {len(selectable_models)} models"
+                if selectable_models else "Signed in"
+            )
 
         source_label = {
             "app-server": "Live from Codex App Server",
@@ -1322,10 +1348,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         self._codex_catalog_row.set_subtitle(detail)
 
     def _set_codex_icon(self, icon_name: str, css: str) -> None:
-        self._codex_icon.set_from_icon_name(icon_name)
-        for c in ("success", "warning", "error", "dim-label"):
-            self._codex_icon.remove_css_class(c)
-        self._codex_icon.add_css_class(css)
+        self._set_icon_state(self._codex_icon, icon_name, css)
 
     def _on_key_apply(self, row: Adw.PasswordEntryRow) -> None:
         key = (row.get_text() or "").strip()
@@ -1384,12 +1407,27 @@ class SettingsDialog(Adw.PreferencesDialog):
 
         threading.Thread(target=runner, daemon=True).start()
 
+    def _on_or_key_remove(self) -> None:
+        from helios.backend.openrouter import key as or_key
+
+        try:
+            or_key.delete_key()
+        except Exception:
+            pass
+        self._reload_openrouter()
+        if self._openrouter_credentials_changed is not None:
+            try:
+                self._openrouter_credentials_changed()
+            except Exception:  # noqa: BLE001
+                pass
+
     def _finish_or_key_save(self, ok: bool) -> bool:
         self._or_key_row.set_sensitive(True)
         self._or_key_row.set_text("")
         if not ok:
             self._or_status_row.set_title("Invalid key")
             self._or_status_row.set_subtitle("The key was too short or malformed.")
+            self._set_icon_state(self._or_icon, "dialog-error-symbolic", "error")
             return False
         self._reload_openrouter()
         if self._openrouter_credentials_changed is not None:
@@ -1399,38 +1437,28 @@ class SettingsDialog(Adw.PreferencesDialog):
                 pass
         return False
 
-    # ── OpenRouter picker shortlist ──────────────────────────────────────
+    # ── Model picker + collapsible OpenRouter shortlist ──────────────────
 
-    def _build_or_picker_group(self, page: Adw.PreferencesPage) -> None:
-        """Choose which OpenRouter models the chat picker offers up front.
-
-        OpenRouter routes several hundred models. Nobody picks from that list;
-        they pick from the five they use. Ticked models become OpenRouter's list
-        in the picker — the rest stay reachable behind "More" and search, so
-        this narrows the default view without hiding the catalog.
-        """
-        group = Adw.PreferencesGroup()
-        group.set_title("OpenRouter · Models in the picker")
-        group.set_description(
-            "Tick the models you actually use: they are OpenRouter's list in "
-            "the chat picker. The rest of the catalog stays under More and in "
-            "the picker's search."
-        )
-        page.add(group)
-        self._or_picker_group = group
+    def _build_or_picker_expander(self) -> Adw.ExpanderRow:
+        exp = Adw.ExpanderRow(title="OpenRouter shortlist")
+        exp.set_subtitle("0 models pinned")
+        icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        icon.add_css_class("dim-label")
+        exp.add_prefix(icon)
+        self._or_picker_expander = exp
 
         self._or_picker_count = Adw.ActionRow()
         self._or_picker_count.set_title("No models selected")
-        self._or_picker_count.set_subtitle("The picker keeps the catalog under More.")
+        self._or_picker_count.set_subtitle("Tick models to pin them up front in the chat picker.")
         clear = Gtk.Button(label="Clear")
         clear.add_css_class("flat")
         clear.set_valign(Gtk.Align.CENTER)
         clear.connect("clicked", lambda *_: self._set_or_picked(set()))
         self._or_picker_count.add_suffix(clear)
-        group.add(self._or_picker_count)
+        exp.add_row(self._or_picker_count)
 
         search = Gtk.SearchEntry()
-        search.set_placeholder_text("Filter models…")
+        search.set_placeholder_text("Filter OpenRouter models…")
         search.connect("search-changed", lambda e: self._fill_or_picker(e.get_text()))
         search_row = Adw.PreferencesRow()
         search_row.set_activatable(False)
@@ -1439,24 +1467,25 @@ class SettingsDialog(Adw.PreferencesDialog):
         search.set_margin_start(6)
         search.set_margin_end(6)
         search_row.set_child(search)
-        group.add(search_row)
+        exp.add_row(search_row)
 
         self._or_picker_list = Gtk.ListBox()
         self._or_picker_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self._or_picker_list.add_css_class("boxed-list")
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_min_content_height(220)
-        scroller.set_max_content_height(320)
+        scroller.set_min_content_height(180)
+        scroller.set_max_content_height(260)
         scroller.set_child(self._or_picker_list)
         list_row = Adw.PreferencesRow()
         list_row.set_activatable(False)
         list_row.set_child(scroller)
-        group.add(list_row)
+        exp.add_row(list_row)
 
         self._or_picker_entries: list = []
         self._fill_or_picker("")
         self._refresh_or_picker_count()
+        return exp
 
     def _or_picked(self) -> set[str]:
         stored = ui_state_store().get(OPENROUTER_PICKER_KEY, []) or []
@@ -1475,15 +1504,18 @@ class SettingsDialog(Adw.PreferencesDialog):
     def _refresh_or_picker_count(self) -> None:
         picked = self._or_picked()
         if picked:
-            self._or_picker_count.set_title(
-                f"{len(picked)} model{'s' if len(picked) != 1 else ''} selected"
-            )
+            label = f"{len(picked)} model{'s' if len(picked) != 1 else ''} pinned"
+            self._or_picker_count.set_title(label)
             self._or_picker_count.set_subtitle(
-                "These are OpenRouter's list in the chat model picker."
+                "Shown up front in OpenRouter's chat picker list."
             )
         else:
+            label = "No models pinned"
             self._or_picker_count.set_title("No models selected")
-            self._or_picker_count.set_subtitle("The picker keeps the catalog under More.")
+            self._or_picker_count.set_subtitle("Tick models to pin them up front in the chat picker.")
+        exp = getattr(self, "_or_picker_expander", None)
+        if exp is not None:
+            exp.set_subtitle(label)
 
     def _fill_or_picker(self, query: str) -> None:
         if not self._or_picker_entries:
@@ -1506,12 +1538,10 @@ class SettingsDialog(Adw.PreferencesDialog):
                 "No models match" if needle else "Catalog not loaded yet"
             )
             empty.set_subtitle(
-                "" if needle else "Add a key, then use the refresh button above."
+                "" if needle else "Add an OpenRouter API key above, then refresh."
             )
             self._or_picker_list.append(empty)
             return
-        # Selected first: the list is long, and what you already chose is what
-        # you want to review.
         matches.sort(key=lambda e: (e.id not in picked, e.group, e.label.lower()))
         for entry in matches[:_OR_PICKER_ROW_CAP]:
             self._or_picker_list.append(self._or_picker_row(entry, picked))
@@ -1534,32 +1564,17 @@ class SettingsDialog(Adw.PreferencesDialog):
         return row
 
     def _build_model_picker_group(self, page: Adw.PreferencesPage) -> None:
-        """Explain what the chat picker lists, and undo its customization.
-
-        Curation happens in the picker itself (hover a model to hide or add
-        it; the pencil button reorders), so this group only says how the
-        lists are chosen and offers the way back to the defaults.
-        """
         group = Adw.PreferencesGroup()
         group.set_title("Model picker")
         group.set_description(
-            "Each provider in the chat picker starts with its current models: "
-            "the newest of every Claude family, every model Codex, Gemini, "
-            "Muse and Kimi offer (the first eight of a longer catalog), and "
-            "your OpenRouter shortlist. "
-            "Older versions and anything you hide go under More (shown only "
-            "when the switch below is on), and the filter box searches "
-            "everything. Hover a model in the picker to hide or add it; the "
-            "pencil button reorders. Hidden models also stay out of the "
-            "default-model list above."
+            "Curate models directly in the chat picker, or reset custom order and hidden models here."
         )
         page.add(group)
 
         self._picker_more_row = Adw.SwitchRow()
         self._picker_more_row.set_title("Show older models")
         self._picker_more_row.set_subtitle(
-            "Adds a folded “More … models” list under each provider in the "
-            "picker. Off: only your list, plus the model a chat is running on."
+            "Include a folded “More” section under each provider in the picker."
         )
         self._picker_more_row.set_active(
             bool(ui_state_store().get(PICKER_SHOW_MORE_KEY, False))
@@ -1583,6 +1598,8 @@ class SettingsDialog(Adw.PreferencesDialog):
         self._picker_summary_row.add_suffix(self._picker_reset_btn)
         group.add(self._picker_summary_row)
         self._refresh_picker_summary()
+
+        group.add(self._build_or_picker_expander())
 
     def _refresh_picker_summary(self) -> None:
         hidden, placed = model_picker.customization_counts()
@@ -1621,14 +1638,18 @@ class SettingsDialog(Adw.PreferencesDialog):
         if has_key:
             self._or_status_row.set_title("Key saved")
             self._or_status_row.set_subtitle("OpenRouter chat is enabled.")
-            self._or_icon.set_from_icon_name("object-select-symbolic")
+            self._set_icon_state(self._or_icon, "object-select-symbolic", "success")
+            if hasattr(self, "_or_expander"):
+                self._or_expander.set_subtitle("Key saved · loading models…")
         else:
             self._or_status_row.set_title("Key not set")
-            self._or_status_row.set_subtitle("Add an API key to enable OpenRouter chat.")
-            self._or_icon.set_from_icon_name("dialog-warning-symbolic")
-        for c in ("success", "warning", "error", "dim-label"):
-            self._or_icon.remove_css_class(c)
-        self._or_icon.add_css_class("dim-label")
+            self._or_status_row.set_subtitle("Add an API key to enable OpenRouter models.")
+            self._set_icon_state(self._or_icon, "dialog-warning-symbolic", "warning")
+            if hasattr(self, "_or_expander"):
+                self._or_expander.set_subtitle("No API key")
+        remove_btn = getattr(self, "_or_remove_btn", None)
+        if remove_btn is not None:
+            remove_btn.set_visible(has_key)
         self._or_catalog_row.set_subtitle("Loading…" if has_key else "Not loaded.")
         if not has_key:
             return
@@ -1647,13 +1668,15 @@ class SettingsDialog(Adw.PreferencesDialog):
             self._or_catalog_row.set_subtitle(
                 f"{len(entries)} models available ({status})."
             )
+            if hasattr(self, "_or_expander"):
+                self._or_expander.set_subtitle(f"Key saved · {len(entries)} models")
         else:
             self._or_catalog_row.set_subtitle(
                 f"No models loaded ({status}). Check your connection."
             )
+            if hasattr(self, "_or_expander"):
+                self._or_expander.set_subtitle("Key saved · catalog unavailable")
         if entries:
-            # The shortlist picker reads the same catalog — refill it from the
-            # rows that just landed rather than the stale cache it started on.
             self._or_picker_entries = list(entries)
             self._fill_or_picker("")
         return False
@@ -1773,125 +1796,252 @@ class SettingsDialog(Adw.PreferencesDialog):
 
     # ── page 3: tools ────────────────────────────────────────────────────
 
+    @staticmethod
+    def _add_container_row(container, row: Gtk.Widget) -> None:
+        add_row = getattr(container, "add_row", None)
+        if callable(add_row):
+            add_row(row)
+        else:
+            container.add(row)
+
     def _build_tools_page(self) -> None:
         page = Adw.PreferencesPage()
+        page.set_name("tools")
         page.set_title("Tools")
         page.set_icon_name("applications-utilities-symbolic")
         self.add(page)
+        self._tools_page = page
+        page.connect("map", lambda *_: self._ensure_tools_loaded())
 
-        # --- MCP servers -------------------------------------------------
-        self._mcp_group = Adw.PreferencesGroup()
-        self._mcp_group.set_title("Claude MCP servers")
-        self._mcp_group.set_description(
-            "External tool servers available to Claude (via `claude mcp list`)."
+        # --- Group 1: Browser & OS automation (actionable controls) ------
+        auto_group = Adw.PreferencesGroup()
+        auto_group.set_title("Browser and OS automation")
+        auto_group.set_description(
+            "Control visual cursor feedback, saved browser host permissions, and desktop navigation."
         )
-        page.add(self._mcp_group)
+        page.add(auto_group)
 
-        refresh_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_mcp.add_css_class("flat")
-        refresh_mcp.set_tooltip_text("Re-check MCP servers")
-        refresh_mcp.set_valign(Gtk.Align.CENTER)
-        refresh_mcp.connect("clicked", lambda *_: self._reload_mcp())
-        self._mcp_group.set_header_suffix(refresh_mcp)
+        self._phantom_cursor_row = Adw.SwitchRow()
+        self._phantom_cursor_row.set_title("Agent phantom cursor")
+        self._phantom_cursor_row.set_subtitle(
+            "Show an animated pointer, element highlight, and click ripple while an agent drives pages or apps."
+        )
+        self._phantom_cursor_row.set_active(
+            bool(ui_state_store().get(BROWSER_PHANTOM_CURSOR_KEY, True))
+        )
+        self._phantom_cursor_row.connect(
+            "notify::active",
+            lambda row, _p: ui_state_store().set(BROWSER_PHANTOM_CURSOR_KEY, row.get_active()),
+        )
+        auto_group.add(self._phantom_cursor_row)
 
+        self._os_agent_row = Adw.SwitchRow()
+        self._os_agent_row.set_title("Desktop OS navigation")
+        self._os_agent_row.set_subtitle(
+            "Allow agents to inspect desktop windows and perform approved clicks, typing, and app switches."
+        )
+        self._os_agent_row.set_active(
+            bool(ui_state_store().get(OS_AGENT_ENABLED_KEY, False))
+        )
+        self._os_agent_row.connect(
+            "notify::active",
+            lambda row, _p: ui_state_store().set(OS_AGENT_ENABLED_KEY, row.get_active()),
+        )
+        auto_group.add(self._os_agent_row)
+
+        self._trusted_hosts_expander = Adw.ExpanderRow(title="Trusted browser hosts")
+        hosts_icon = Gtk.Image.new_from_icon_name("security-high-symbolic")
+        hosts_icon.add_css_class("dim-label")
+        self._trusted_hosts_expander.add_prefix(hosts_icon)
+        self._trusted_host_rows: list[Gtk.Widget] = []
+        auto_group.add(self._trusted_hosts_expander)
+        self._reload_trusted_hosts()
+
+        self._ext_browser_row = Adw.ActionRow(title="External web browsers")
+        self._ext_browser_row.set_subtitle("Click Scan to check local Chromium/Brave CDP endpoints.")
+        ext_icon = Gtk.Image.new_from_icon_name("web-browser-symbolic")
+        ext_icon.add_css_class("dim-label")
+        self._ext_browser_row.add_prefix(ext_icon)
+        scan_btn = Gtk.Button(label="Scan")
+        scan_btn.add_css_class("flat")
+        scan_btn.set_valign(Gtk.Align.CENTER)
+        scan_btn.connect("clicked", lambda *_: self._reload_external_browsers())
+        self._ext_browser_row.add_suffix(scan_btn)
+        auto_group.add(self._ext_browser_row)
+
+        # --- Group 2: Unified MCP servers --------------------------------
+        mcp_overview = Adw.PreferencesGroup()
+        mcp_overview.set_title("MCP servers")
+        mcp_overview.set_description(
+            "Connected and configured external tool servers per provider."
+        )
+        page.add(mcp_overview)
+
+        refresh_all_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        refresh_all_mcp.add_css_class("flat")
+        refresh_all_mcp.set_tooltip_text("Refresh all MCP server lists")
+        refresh_all_mcp.set_valign(Gtk.Align.CENTER)
+        refresh_all_mcp.connect("clicked", lambda *_: self._refresh_all_mcp())
+        mcp_overview.set_header_suffix(refresh_all_mcp)
+
+        self._mcp_group = Adw.ExpanderRow(title="Claude", subtitle="Click to inspect")
         self._mcp_rows: list[Gtk.Widget] = []
+        mcp_overview.add(self._mcp_group)
 
-        self._codex_mcp_group = Adw.PreferencesGroup()
-        self._codex_mcp_group.set_title("Codex MCP servers")
-        self._codex_mcp_group.set_description(
-            "Live inventory from Helios's shared Codex App Server connection."
-        )
-        page.add(self._codex_mcp_group)
-        refresh_codex_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_codex_mcp.add_css_class("flat")
-        refresh_codex_mcp.set_tooltip_text("Reload the latest Codex MCP inventory")
-        refresh_codex_mcp.set_valign(Gtk.Align.CENTER)
-        refresh_codex_mcp.connect("clicked", lambda *_: self._reload_codex_mcp())
-        self._codex_mcp_group.set_header_suffix(refresh_codex_mcp)
+        self._codex_mcp_group = Adw.ExpanderRow(title="Codex", subtitle="Cached session snapshot")
         self._codex_mcp_rows: list[Gtk.Widget] = []
+        mcp_overview.add(self._codex_mcp_group)
 
-        self._gemini_mcp_group = Adw.PreferencesGroup()
-        self._gemini_mcp_group.set_title("Gemini MCP servers")
-        self._gemini_mcp_group.set_description(
-            "External MCP tool servers available to Google Gemini (`~/.gemini/config/mcp_config.json`)."
-        )
-        page.add(self._gemini_mcp_group)
-        refresh_gemini_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_gemini_mcp.add_css_class("flat")
-        refresh_gemini_mcp.set_tooltip_text("Reload Gemini MCP servers")
-        refresh_gemini_mcp.set_valign(Gtk.Align.CENTER)
-        refresh_gemini_mcp.connect("clicked", lambda *_: self._reload_google_mcp())
-        self._gemini_mcp_group.set_header_suffix(refresh_gemini_mcp)
+        self._gemini_mcp_group = Adw.ExpanderRow(title="Gemini", subtitle="From ~/.gemini/config/mcp_config.json")
         self._gemini_mcp_rows: list[Gtk.Widget] = []
+        mcp_overview.add(self._gemini_mcp_group)
 
-        self._muse_mcp_group = Adw.PreferencesGroup()
-        self._muse_mcp_group.set_title("Muse MCP servers")
-        self._muse_mcp_group.set_description(
-            "External MCP tool servers available to Meta Muse (`~/.config/muse/settings.json`)."
-        )
-        page.add(self._muse_mcp_group)
-        refresh_muse_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_muse_mcp.add_css_class("flat")
-        refresh_muse_mcp.set_tooltip_text("Reload Muse MCP servers")
-        refresh_muse_mcp.set_valign(Gtk.Align.CENTER)
-        refresh_muse_mcp.connect("clicked", lambda *_: self._reload_muse_mcp())
-        self._muse_mcp_group.set_header_suffix(refresh_muse_mcp)
+        self._muse_mcp_group = Adw.ExpanderRow(title="Muse", subtitle="From ~/.config/muse/settings.json")
         self._muse_mcp_rows: list[Gtk.Widget] = []
+        mcp_overview.add(self._muse_mcp_group)
 
-        self._kimi_mcp_group = Adw.PreferencesGroup()
-        self._kimi_mcp_group.set_title("Kimi MCP servers")
-        self._kimi_mcp_group.set_description(
-            "Kimi's configured servers plus reviewed Helios estate and browser MCP forwarding."
-        )
-        page.add(self._kimi_mcp_group)
-        refresh_kimi_mcp = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_kimi_mcp.add_css_class("flat")
-        refresh_kimi_mcp.set_valign(Gtk.Align.CENTER)
-        refresh_kimi_mcp.connect("clicked", lambda *_: self._reload_kimi_mcp())
-        self._kimi_mcp_group.set_header_suffix(refresh_kimi_mcp)
+        self._kimi_mcp_group = Adw.ExpanderRow(title="Kimi", subtitle="From ~/.kimi-code/config.toml")
         self._kimi_mcp_rows: list[Gtk.Widget] = []
+        mcp_overview.add(self._kimi_mcp_group)
 
-        # --- Built-in tools ----------------------------------------------
+        # --- Group 3: Built-in tools (collapsed by default) --------------
         self._builtin_group = Adw.PreferencesGroup()
         self._builtin_group.set_title("Built-in tools")
         page.add(self._builtin_group)
+        self._builtin_expander = Adw.ExpanderRow(title="Claude built-in tools")
+        self._builtin_group.add(self._builtin_expander)
         self._reload_builtin()
+
+    def _ensure_tools_loaded(self) -> None:
+        if self._tools_loaded:
+            return
+        self._tools_loaded = True
+        self._refresh_all_mcp()
+        self._reload_external_browsers()
+
+    def _refresh_all_mcp(self) -> None:
+        self._reload_trusted_hosts()
+        self._reload_mcp()
+        self._reload_codex_mcp()
+        self._reload_google_mcp()
+        self._reload_muse_mcp()
+        self._reload_kimi_mcp()
+
+    def _reload_trusted_hosts(self) -> None:
+        for row in self._trusted_host_rows:
+            self._trusted_hosts_expander.remove(row)
+        self._trusted_host_rows = []
+        raw = ui_state_store().get("browser_allowed_hosts", []) or []
+        hosts = sorted({str(h) for h in raw if isinstance(h, str) and h})
+        if not hosts:
+            self._trusted_hosts_expander.set_subtitle("No remote hosts permanently allowed")
+            empty = Adw.ActionRow(
+                title="No saved host approvals",
+                subtitle="Hosts you allow permanently from browser consent prompts appear here.",
+            )
+            self._trusted_hosts_expander.add_row(empty)
+            self._trusted_host_rows.append(empty)
+            return
+        self._trusted_hosts_expander.set_subtitle(
+            f"{len(hosts)} host{'s' if len(hosts) != 1 else ''} allowed"
+        )
+        clear_row = Adw.ActionRow(title="Revoke all trusted hosts")
+        clear_btn = Gtk.Button(label="Clear all")
+        clear_btn.add_css_class("flat")
+        clear_btn.set_valign(Gtk.Align.CENTER)
+        clear_btn.connect("clicked", lambda *_: self._clear_trusted_hosts())
+        clear_row.add_suffix(clear_btn)
+        self._trusted_hosts_expander.add_row(clear_row)
+        self._trusted_host_rows.append(clear_row)
+        for host in hosts:
+            row = Adw.ActionRow(title=host)
+            rm = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+            rm.add_css_class("flat")
+            rm.set_valign(Gtk.Align.CENTER)
+            rm.set_tooltip_text(f"Revoke {host}")
+            rm.connect("clicked", lambda _b, h=host: self._revoke_trusted_host(h))
+            row.add_suffix(rm)
+            self._trusted_hosts_expander.add_row(row)
+            self._trusted_host_rows.append(row)
+
+    def _revoke_trusted_host(self, host: str) -> None:
+        raw = ui_state_store().get("browser_allowed_hosts", []) or []
+        remaining = sorted({str(h) for h in raw if isinstance(h, str) and h and h != host})
+        ui_state_store().set("browser_allowed_hosts", remaining)
+        self._reload_trusted_hosts()
+
+    def _clear_trusted_hosts(self) -> None:
+        ui_state_store().set("browser_allowed_hosts", [])
+        self._reload_trusted_hosts()
+
+    def _reload_external_browsers(self) -> None:
+        self._ext_browser_row.set_subtitle("Scanning local browsers and CDP ports…")
+
+        def work() -> str:
+            try:
+                from helios.backend import external_browser
+                return external_browser.discover_summary()
+            except Exception:
+                import shutil
+                found = [
+                    label for binary, label in (
+                        ("brave-browser", "Brave"),
+                        ("google-chrome", "Chrome"),
+                        ("chromium", "Chromium"),
+                        ("firefox", "Firefox"),
+                    )
+                    if shutil.which(binary)
+                ]
+                return (
+                    f"Installed: {', '.join(found)}"
+                    if found else "No supported external web browser found on PATH."
+                )
+
+        def on_done(summary):
+            if self._closed or isinstance(summary, Exception):
+                return
+            self._ext_browser_row.set_subtitle(str(summary))
+
+        self._run_async(work, on_done)
 
     def _reload_builtin(self) -> None:
         names, source = claude_env.builtin_tools()
         if source == "session":
-            self._builtin_group.set_description(
-                f"{len(names)} tools active in your last session."
+            self._builtin_expander.set_subtitle(
+                f"{len(names)} tools captured from your last Claude session"
             )
         else:
-            self._builtin_group.set_description(
-                "Standard Claude Code tools — start a chat to capture the exact "
-                "set for your config."
-            )
+            self._builtin_expander.set_subtitle(f"{len(names)} standard Claude tools")
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
         flow.set_max_children_per_line(30)
         flow.set_column_spacing(6)
         flow.set_row_spacing(6)
         flow.set_margin_top(8)
-        flow.set_margin_bottom(4)
+        flow.set_margin_bottom(8)
+        flow.set_margin_start(12)
+        flow.set_margin_end(12)
         flow.set_homogeneous(False)
         for name in names:
             chip = Gtk.Label(label=name)
             chip.add_css_class("helios-tool-chip")
             flow.append(chip)
-        self._builtin_group.add(flow)
+        holder = Adw.PreferencesRow()
+        holder.set_activatable(False)
+        holder.set_child(flow)
+        self._builtin_expander.add_row(holder)
 
     # ── live loads (threaded) ────────────────────────────────────────────
 
     def _reload_mcp(self) -> None:
         self._clear_mcp_rows()
-        spinner_row = Adw.ActionRow()
-        spinner_row.set_title("Checking MCP servers…")
+        if hasattr(self._mcp_group, "set_subtitle"):
+            self._mcp_group.set_subtitle("Checking `claude mcp list`…")
+        spinner_row = Adw.ActionRow(title="Checking MCP servers…")
         spin = Gtk.Spinner()
         spin.start()
         spinner_row.add_prefix(spin)
-        self._mcp_group.add(spinner_row)
+        self._add_container_row(self._mcp_group, spinner_row)
         self._mcp_rows.append(spinner_row)
         self._run_async(claude_env.fetch_mcp_servers, self._apply_mcp)
 
@@ -1901,24 +2051,32 @@ class SettingsDialog(Adw.PreferencesDialog):
         servers, error = result
         self._clear_mcp_rows()
         if error:
-            row = Adw.ActionRow()
-            row.set_title("Couldn't list MCP servers")
-            row.set_subtitle(error)
+            if hasattr(self._mcp_group, "set_subtitle"):
+                self._mcp_group.set_subtitle("Check failed")
+            row = Adw.ActionRow(title="Couldn't list MCP servers", subtitle=error)
             icon = Gtk.Image.new_from_icon_name("dialog-error-symbolic")
             icon.add_css_class("error")
             row.add_prefix(icon)
-            self._mcp_group.add(row)
+            self._add_container_row(self._mcp_group, row)
             self._mcp_rows.append(row)
             return
         if not servers:
-            row = Adw.ActionRow()
-            row.set_title("No MCP servers configured")
-            row.set_subtitle("Add one with `claude mcp add …`.")
-            self._mcp_group.add(row)
+            if hasattr(self._mcp_group, "set_subtitle"):
+                self._mcp_group.set_subtitle("None configured")
+            row = Adw.ActionRow(
+                title="No MCP servers configured",
+                subtitle="Add one with `claude mcp add …`.",
+            )
+            self._add_container_row(self._mcp_group, row)
             self._mcp_rows.append(row)
             return
+        connected = sum(1 for s in servers if getattr(s, "health", "") == "connected")
+        if hasattr(self._mcp_group, "set_subtitle"):
+            self._mcp_group.set_subtitle(
+                f"{len(servers)} server{'s' if len(servers) != 1 else ''} · {connected} connected"
+            )
         for srv in servers:
-            self._mcp_group.add(self._make_mcp_row(srv))
+            self._add_container_row(self._mcp_group, self._make_mcp_row(srv))
 
     def _make_mcp_row(self, srv: claude_env.McpServer) -> Adw.ActionRow:
         row = Adw.ActionRow()
@@ -1971,15 +2129,21 @@ class SettingsDialog(Adw.PreferencesDialog):
             else []
         )
         if not servers:
+            if hasattr(self._codex_mcp_group, "set_subtitle"):
+                self._codex_mcp_group.set_subtitle("No snapshot yet")
             row = Adw.ActionRow()
-            row.set_title("No live Codex MCP snapshot yet")
-            row.set_subtitle("Start a GPT chat to load its native tool inventory.")
-            self._codex_mcp_group.add(row)
+            row.set_title("No Codex MCP snapshot yet")
+            row.set_subtitle("Start a GPT chat to capture its tool inventory.")
+            self._add_container_row(self._codex_mcp_group, row)
             self._codex_mcp_rows.append(row)
             return
+        if hasattr(self._codex_mcp_group, "set_subtitle"):
+            self._codex_mcp_group.set_subtitle(
+                f"{len(servers)} server{'s' if len(servers) != 1 else ''} (last session snapshot)"
+            )
         for server in servers:
             row = self._make_codex_mcp_row(server)
-            self._codex_mcp_group.add(row)
+            self._add_container_row(self._codex_mcp_group, row)
             self._codex_mcp_rows.append(row)
 
     def _make_codex_mcp_row(self, server: dict) -> Adw.ActionRow:
@@ -2005,6 +2169,7 @@ class SettingsDialog(Adw.PreferencesDialog):
                 else failure
             )
         row.set_subtitle(" · ".join(bits) or status)
+        row.set_subtitle_lines(1)
         health = "connected" if status == "ready" else (
             "needs_auth" if failure == "reauthenticationRequired" else (
                 "failed" if status in {"failed", "cancelled"} else "unknown"
@@ -2016,11 +2181,48 @@ class SettingsDialog(Adw.PreferencesDialog):
         row.add_suffix(icon)
         return row
 
-    def _reload_google_mcp(self) -> None:
-        for row in self._gemini_mcp_rows:
-            self._gemini_mcp_group.remove(row)
-        self._gemini_mcp_rows = []
+    def _populate_config_mcp_rows(
+        self,
+        group,
+        rows_attr: str,
+        servers: list,
+        *,
+        empty_title: str,
+        empty_subtitle: str,
+    ) -> None:
+        existing = getattr(self, rows_attr)
+        for row in existing:
+            group.remove(row)
+        new_rows: list[Gtk.Widget] = []
+        if not servers:
+            if hasattr(group, "set_subtitle"):
+                group.set_subtitle("None configured")
+            row = Adw.ActionRow(title=empty_title, subtitle=empty_subtitle)
+            self._add_container_row(group, row)
+            new_rows.append(row)
+        else:
+            if hasattr(group, "set_subtitle"):
+                group.set_subtitle(
+                    f"{len(servers)} configured server{'s' if len(servers) != 1 else ''}"
+                )
+            for server in servers:
+                row = Adw.ActionRow(title=str(server.get("name") or "MCP server"))
+                cmd = str(server.get("command") or server.get("url") or "")
+                args = " ".join(str(a) for a in server.get("args") or [])
+                sub = f"{cmd} {args}".strip()
+                row.set_subtitle(sub or "Configured")
+                row.set_subtitle_lines(1)
+                is_http = sub.startswith(("http://", "https://"))
+                icon = Gtk.Image.new_from_icon_name(
+                    "network-server-symbolic" if is_http else "utilities-terminal-symbolic"
+                )
+                icon.add_css_class("dim-label")
+                row.add_prefix(icon)
+                self._add_container_row(group, row)
+                new_rows.append(row)
+        setattr(self, rows_attr, new_rows)
 
+    def _reload_google_mcp(self) -> None:
         def work():
             from helios.backend import google_env
             return google_env.list_mcp_servers()
@@ -2028,36 +2230,17 @@ class SettingsDialog(Adw.PreferencesDialog):
         def on_done(servers):
             if self._closed or isinstance(servers, Exception):
                 return
-            for row in self._gemini_mcp_rows:
-                self._gemini_mcp_group.remove(row)
-            self._gemini_mcp_rows = []
-            if not servers:
-                row = Adw.ActionRow()
-                row.set_title("No Gemini MCP servers configured")
-                row.set_subtitle("Add servers to ~/.gemini/config/mcp_config.json.")
-                self._gemini_mcp_group.add(row)
-                self._gemini_mcp_rows.append(row)
-                return
-            for s in servers:
-                row = Adw.ActionRow()
-                row.set_title(str(s.get("name") or "MCP server"))
-                cmd = str(s.get("command") or "")
-                args = " ".join(str(a) for a in s.get("args") or [])
-                sub = f"{cmd} {args}".strip()
-                row.set_subtitle(sub or "Configured")
-                icon = Gtk.Image.new_from_icon_name("utilities-terminal-symbolic")
-                icon.add_css_class("dim-label")
-                row.add_prefix(icon)
-                self._gemini_mcp_group.add(row)
-                self._gemini_mcp_rows.append(row)
+            self._populate_config_mcp_rows(
+                self._gemini_mcp_group,
+                "_gemini_mcp_rows",
+                servers or [],
+                empty_title="No Gemini MCP servers configured",
+                empty_subtitle="Configured in ~/.gemini/config/mcp_config.json.",
+            )
 
         self._run_async(work, on_done)
 
     def _reload_muse_mcp(self) -> None:
-        for row in self._muse_mcp_rows:
-            self._muse_mcp_group.remove(row)
-        self._muse_mcp_rows = []
-
         def work():
             from helios.backend import muse_env
             return muse_env.list_mcp_servers()
@@ -2065,28 +2248,13 @@ class SettingsDialog(Adw.PreferencesDialog):
         def on_done(servers):
             if self._closed or isinstance(servers, Exception):
                 return
-            for row in self._muse_mcp_rows:
-                self._muse_mcp_group.remove(row)
-            self._muse_mcp_rows = []
-            if not servers:
-                row = Adw.ActionRow()
-                row.set_title("No Muse MCP servers configured")
-                row.set_subtitle("Add servers to ~/.config/muse/settings.json.")
-                self._muse_mcp_group.add(row)
-                self._muse_mcp_rows.append(row)
-                return
-            for s in servers:
-                row = Adw.ActionRow()
-                row.set_title(str(s.get("name") or "MCP server"))
-                cmd = str(s.get("command") or "")
-                args = " ".join(str(a) for a in s.get("args") or [])
-                sub = f"{cmd} {args}".strip()
-                row.set_subtitle(sub or "Configured")
-                icon = Gtk.Image.new_from_icon_name("utilities-terminal-symbolic")
-                icon.add_css_class("dim-label")
-                row.add_prefix(icon)
-                self._muse_mcp_group.add(row)
-                self._muse_mcp_rows.append(row)
+            self._populate_config_mcp_rows(
+                self._muse_mcp_group,
+                "_muse_mcp_rows",
+                servers or [],
+                empty_title="No Muse MCP servers configured",
+                empty_subtitle="Configured in ~/.config/muse/settings.json.",
+            )
 
         self._run_async(work, on_done)
 
@@ -2098,22 +2266,13 @@ class SettingsDialog(Adw.PreferencesDialog):
         def on_done(servers):
             if self._closed or isinstance(servers, Exception):
                 return
-            for row in self._kimi_mcp_rows:
-                self._kimi_mcp_group.remove(row)
-            self._kimi_mcp_rows = []
-            if not servers:
-                row = Adw.ActionRow()
-                row.set_title("No Kimi MCP servers configured")
-                row.set_subtitle("Add servers to ~/.kimi-code/config.toml; Helios estate forwarding is automatic.")
-                self._kimi_mcp_group.add(row)
-                self._kimi_mcp_rows.append(row)
-            else:
-                for server in servers:
-                    row = Adw.ActionRow()
-                    row.set_title(str(server.get("name") or "MCP server"))
-                    row.set_subtitle(str(server.get("command") or "Configured"))
-                    self._kimi_mcp_group.add(row)
-                    self._kimi_mcp_rows.append(row)
+            self._populate_config_mcp_rows(
+                self._kimi_mcp_group,
+                "_kimi_mcp_rows",
+                servers or [],
+                empty_title="No Kimi MCP servers configured",
+                empty_subtitle="Configured in ~/.kimi-code/config.toml.",
+            )
 
         self._run_async(work, on_done)
 

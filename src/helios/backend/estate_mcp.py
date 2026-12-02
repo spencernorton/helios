@@ -395,7 +395,8 @@ class EstateMcp:
                 if score:
                     ranked.append((score, fn["name"], schema))
             picked, size = [], 0
-            for _, _, schema in sorted(ranked, key=lambda x: (-x[0], x[1]))[:6]:
+            result_cap = 16 if server == "helios_browser" else 6
+            for _, _, schema in sorted(ranked, key=lambda x: (-x[0], x[1]))[:result_cap]:
                 encoded = json.dumps(schema)
                 if size + len(encoded) > 24_000:
                     continue

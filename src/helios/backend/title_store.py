@@ -71,6 +71,10 @@ class TitleStore:
         with _CACHE_LOCK:
             return self._data.get(session_id) or None
 
+    def keys(self) -> tuple[str, ...]:
+        with _CACHE_LOCK:
+            return tuple(self._data.keys())
+
     def set(self, session_id: str, title: str) -> None:
         title = title.strip()
         if not title:

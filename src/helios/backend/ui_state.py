@@ -52,6 +52,17 @@ DEFAULT_MODEL_KEY = "default_model"
 # default) keeps the picker to your list; search still covers everything.
 PICKER_SHOW_MORE_KEY = "picker_show_more"
 
+# Settings → Tools → Browser & OS automation:
+# - BROWSER_PHANTOM_CURSOR_KEY: show animated phantom cursor & target highlight
+#   overlay when an agent drives pages or apps (default True).
+# - OS_AGENT_ENABLED_KEY: opt-in gate for agent OS/desktop navigation tools
+#   (default False; requires explicit user opt-in plus session consent).
+BROWSER_PHANTOM_CURSOR_KEY = "browser_phantom_cursor"
+OS_AGENT_ENABLED_KEY = "os_agent_enabled"
+
+# Last-selected tab inside the right-hand utility sidebar.
+RIGHT_PANE_TAB_KEY = "right_pane_tab"
+
 
 def _load(path: Path) -> dict[str, Any]:
     if not path.is_file():

@@ -1,23 +1,39 @@
-"""Per-chat browser pane and D-Bus tool-broker mixin, split out of main_window.
+"""Per-chat browser pane, external CDP browser, OS navigation & D-Bus broker mixin.
 
 Behaviour-preserving mixin: every method runs on the composed MainWindow
 instance so widget handles and session-target state resolve identically while
-giving the browser-pane surface clear module ownership.
+giving the browser-pane and agent-navigation surfaces clear module ownership.
 """
 
 from __future__ import annotations
 
 import json
+import threading
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from helios.backend import browser_target, browser_tools
+from helios.backend import (
+    browser_target,
+    browser_tools,
+    external_browser,
+    os_navigator,
+    ui_state,
+)
 from helios.log import get_logger
 
 _log = get_logger("window")
+
+_SESSION_CONSENT_TIMEOUT_MS = 170_000
+
+
+def _load_atspi():
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+    return Atspi
 
 
 class WindowBrowserMixin:
@@ -63,7 +79,7 @@ class WindowBrowserMixin:
         if browser is not None and work_id:
             browser.bind_work(work_id)
 
-    def _select_browser_session(self, target = None) -> None:
+    def _select_browser_session(self, target=None) -> None:
         browser = getattr(self, "_browser", None)
         if browser is None:
             return
@@ -72,6 +88,9 @@ class WindowBrowserMixin:
 
     def _register_browser_bus(self) -> None:
         """Export the pane on the session bus and tell drivers how to reach it."""
+        os_navigator.register_atspi_loader(_load_atspi)
+        self._desktop_consented_scopes: set[object] = set()
+        self._external_consented_scopes: set[object] = set()
         app = self.get_application()
         connection = app.get_dbus_connection() if app is not None else None
         self._browser_bus_id = 0
@@ -97,6 +116,72 @@ class WindowBrowserMixin:
             return
         self._browser_bus = connection
         browser_tools.publish(address)
+
+    def _confirm_scope_capability(
+        self,
+        scope: object,
+        cache: set[object],
+        *,
+        heading: str,
+        body: str,
+        proceed,
+        reply,
+    ) -> None:
+        if scope in cache:
+            proceed()
+            return
+        if getattr(self, "_destroyed", False):
+            reply({"ok": False, "error": "Helios is closing."})
+            return
+        dialog = Adw.AlertDialog(heading=heading, body=body)
+        dialog.add_response("deny", "Deny")
+        dialog.add_response("allow", "Allow for this chat")
+        dialog.set_response_appearance("allow", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("deny")
+        dialog.set_close_response("deny")
+
+        expired: list[bool] = []
+
+        def answered(_dlg, response: str) -> None:
+            if expired:
+                return
+            try:
+                GLib.source_remove(timer)
+            except Exception:
+                pass
+            if response != "allow":
+                reply({"ok": False, "error": "The person declined this request."})
+                return
+            cache.add(scope)
+            proceed()
+
+        def expire() -> bool:
+            expired.append(True)
+            dialog.force_close()
+            reply({"ok": False, "error": "The person did not answer in time; ask again."})
+            return False
+
+        timer = GLib.timeout_add(_SESSION_CONSENT_TIMEOUT_MS, expire)
+        dialog.connect("response", answered)
+        dialog.present(self)
+
+    def _run_tool_async(self, work, reply) -> None:
+        def runner() -> None:
+            try:
+                result = work()
+            except Exception as exc:
+                result = {"ok": False, "error": str(exc)}
+            GLib.idle_add(lambda: (reply(result), False)[1])
+
+        threading.Thread(target=runner, daemon=True, name="helios-agent-nav").start()
+
+    def _on_desktop_phantom_action(self, verb: str, x: int, y: int, label: str) -> None:
+        if not ui_state.store().get(ui_state.BROWSER_PHANTOM_CURSOR_KEY, True):
+            return
+        if getattr(self, "_destroyed", False):
+            return
+        summary = f"OS Agent · {verb} {label} ({x}, {y})"
+        GLib.idle_add(lambda: (self._toast(summary, timeout=2), False)[1])
 
     def _on_browser_bus_call(
         self, _conn, _sender, _path, _iface, _method, params, invocation
@@ -126,4 +211,53 @@ class WindowBrowserMixin:
                 reply({"ok": False, "error": "Unknown Helios browser session."})
                 return
             args["_cwd"], args["_agent"], scope = session
+            agent = " ".join(str(args.get("_agent") or "The agent").split())[:40]
+
+            if tool.startswith("external_browser_"):
+                if tool == "external_browser_status":
+                    self._run_tool_async(
+                        lambda: external_browser.handle_tool(tool, args), reply,
+                    )
+                    return
+                cache = getattr(self, "_external_consented_scopes", set())
+                self._external_consented_scopes = cache
+                self._confirm_scope_capability(
+                    scope,
+                    cache,
+                    heading=f"Let {agent} drive your external web browser?",
+                    body="It can open tabs, inspect elements, click, type, and take screenshots in your local CDP-connected browser for this chat.",
+                    proceed=lambda: self._run_tool_async(
+                        lambda: external_browser.handle_tool(tool, args), reply,
+                    ),
+                    reply=reply,
+                )
+                return
+
+            if tool.startswith("desktop_"):
+                if not os_navigator.is_enabled():
+                    reply({
+                        "ok": False,
+                        "error": (
+                            "Desktop OS navigation is disabled. Enable Settings -> Tools -> "
+                            "Desktop OS navigation to let agents inspect and drive native apps."
+                        ),
+                    })
+                    return
+                cache = getattr(self, "_desktop_consented_scopes", set())
+                self._desktop_consented_scopes = cache
+                self._confirm_scope_capability(
+                    scope,
+                    cache,
+                    heading=f"Let {agent} navigate desktop apps in this chat?",
+                    body="It can inspect open windows, launch apps, click buttons, type text, and capture desktop screenshots for this chat.",
+                    proceed=lambda: self._run_tool_async(
+                        lambda: os_navigator.handle_tool(
+                            tool, args, on_phantom=self._on_desktop_phantom_action,
+                        ),
+                        reply,
+                    ),
+                    reply=reply,
+                )
+                return
+
             self._browser.handle_call(scope, tool, args, reply)

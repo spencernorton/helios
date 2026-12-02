@@ -65,8 +65,8 @@ class Composer(Gtk.Box):
         self.add_css_class("helios-composer-wrapper")
         self.set_margin_start(16)
         self.set_margin_end(16)
-        self.set_margin_top(8)
-        self.set_margin_bottom(16)
+        self.set_margin_top(4)
+        self.set_margin_bottom(14)
 
         # Above the card, so it is never hidden by buffer state the way the
         # placeholder is (the placeholder disappears the moment you type).
@@ -95,35 +95,41 @@ class Composer(Gtk.Box):
         card.set_child(card_box)
 
         # Multi-line TextView in a scroller (capped at ~6 rows then scrolls).
+        # 36px minimum height matches the 36x36 circular buttons; 8px top/bottom
+        # margins optically center a single 11pt line (~20px) with the buttons.
         scroller = Gtk.ScrolledWindow()
+        scroller.add_css_class("helios-composer-scroller")
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroller.set_hexpand(True)
-        scroller.set_min_content_height(40)
+        scroller.set_min_content_height(36)
         scroller.set_max_content_height(180)
         scroller.set_propagate_natural_height(True)
 
         self._textview = Gtk.TextView()
         self._textview.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self._textview.set_top_margin(6)
-        self._textview.set_bottom_margin(6)
+        self._textview.set_top_margin(9)
+        self._textview.set_bottom_margin(9)
         self._textview.set_left_margin(6)
         self._textview.set_right_margin(6)
         self._textview.add_css_class("helios-composer-text")
         scroller.set_child(self._textview)
 
         # Placeholder, overlaid (GTK4 has no built-in placeholder for TextView).
+        # Identical origin (x=6, y=9) to the TextView text/caret so focusing or
+        # typing never jumps the text line.
         self._assistant_label = "Claude"
         self._placeholder = Gtk.Label(label=self._default_placeholder_text())
-        self._placeholder.set_xalign(0)
+        self._placeholder.set_xalign(0.0)
         # The busy hint is long; in a narrow window it ran on under the
         # spinner and Stop button instead of stopping at the text area.
         self._placeholder.set_ellipsize(Pango.EllipsizeMode.END)
         self._placeholder.add_css_class("helios-composer-placeholder")
         self._placeholder.add_css_class("dim-label")
-        self._placeholder.set_halign(Gtk.Align.START)
+        self._placeholder.set_halign(Gtk.Align.FILL)
         self._placeholder.set_valign(Gtk.Align.START)
-        self._placeholder.set_margin_top(12)
-        self._placeholder.set_margin_start(14)
+        self._placeholder.set_margin_top(9)
+        self._placeholder.set_margin_start(6)
+        self._placeholder.set_margin_end(6)
         self._placeholder.set_can_target(False)
 
         overlay = Gtk.Overlay()
@@ -179,24 +185,20 @@ class Composer(Gtk.Box):
         btn_box.append(self._send_slot)
         row.append(btn_box)
 
-        # Leading command and attachment controls. Commands open a
-        # capability-driven launcher; they never insert pretend protocol
-        # commands into the user's prompt.
-        self._commands_btn = Gtk.Button.new_from_icon_name("system-run-symbolic")
-        self._commands_btn.set_tooltip_text("Agent commands (Ctrl+Shift+P)")
-        self._commands_btn.add_css_class("flat")
-        self._commands_btn.add_css_class("circular")
-        self._commands_btn.set_size_request(36, 36)
-        self._commands_btn.set_valign(Gtk.Align.END)
-        self._commands_btn.connect(
-            "clicked",
-            lambda *_: self.emit("commands-requested"),
-        )
-        self._commands_btn.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            ["Open agent commands"],
-        )
-        row.prepend(self._commands_btn)
+        # Leading command and attachment controls grouped symmetrically with
+        # the trailing Send/Stop cluster.
+        leading_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        leading_box.set_valign(Gtk.Align.END)
+
+        self._shot_btn = Gtk.Button.new_from_icon_name("camera-photo-symbolic")
+        self._shot_btn.set_tooltip_text("Attach a screenshot")
+        self._shot_btn.add_css_class("flat")
+        self._shot_btn.add_css_class("circular")
+        self._shot_btn.set_size_request(36, 36)
+        self._shot_btn.set_valign(Gtk.Align.CENTER)
+        self._shot_btn.connect("clicked", self._on_screenshot_clicked)
+        self._portal = None  # pin across the async portal call
+        leading_box.append(self._shot_btn)
 
         # "+" inserts @path references the backend reads. Drag-and-drop of
         # files onto the composer does the same.
@@ -205,20 +207,29 @@ class Composer(Gtk.Box):
         self._attach_btn.add_css_class("flat")
         self._attach_btn.add_css_class("circular")
         self._attach_btn.set_size_request(36, 36)
-        self._attach_btn.set_valign(Gtk.Align.END)
+        self._attach_btn.set_valign(Gtk.Align.CENTER)
         self._attach_btn.connect("clicked", self._on_attach_clicked)
         self._attach_dialog: Gtk.FileDialog | None = None  # pin across async
-        row.prepend(self._attach_btn)
+        leading_box.append(self._attach_btn)
 
-        self._shot_btn = Gtk.Button.new_from_icon_name("camera-photo-symbolic")
-        self._shot_btn.set_tooltip_text("Attach a screenshot")
-        self._shot_btn.add_css_class("flat")
-        self._shot_btn.add_css_class("circular")
-        self._shot_btn.set_size_request(36, 36)
-        self._shot_btn.set_valign(Gtk.Align.END)
-        self._shot_btn.connect("clicked", self._on_screenshot_clicked)
-        self._portal = None  # pin across the async portal call
-        row.prepend(self._shot_btn)
+        # Commands open a capability-driven launcher; they never insert pretend
+        # protocol commands into the user's prompt.
+        self._commands_btn = Gtk.Button.new_from_icon_name("system-run-symbolic")
+        self._commands_btn.set_tooltip_text("Agent commands (Ctrl+Shift+P)")
+        self._commands_btn.add_css_class("flat")
+        self._commands_btn.add_css_class("circular")
+        self._commands_btn.set_size_request(36, 36)
+        self._commands_btn.set_valign(Gtk.Align.CENTER)
+        self._commands_btn.connect(
+            "clicked",
+            lambda *_: self.emit("commands-requested"),
+        )
+        self._commands_btn.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Open agent commands"],
+        )
+        leading_box.append(self._commands_btn)
+        row.prepend(leading_box)
 
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._on_drop)
@@ -277,6 +288,7 @@ class Composer(Gtk.Box):
         self._ro_banner.set_title(note or "Read-only session.")
         self._ro_banner.set_revealed(read_only)
         self._textview.set_editable(not read_only)
+        self._shot_btn.set_sensitive(not read_only)
         self._attach_btn.set_sensitive(not read_only)
         self._commands_btn.set_sensitive(not read_only)
         self._refresh_placeholder()

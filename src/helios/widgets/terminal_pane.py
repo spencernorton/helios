@@ -40,6 +40,8 @@ class TerminalPane(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("helios-terminal-pane")
         self._cwd = cwd
+        self._destroyed = False
+        self._poll_timers: set[int] = set()
         self._vte = _load_vte()
         self.available = self._vte is not None
         if not self.available:
@@ -144,15 +146,35 @@ class TerminalPane(Gtk.Box):
         if not config.port:
             return
         tries = [0]
+        tid_box: list[int] = [0]
 
         def poll() -> bool:
+            if self._destroyed:
+                self._poll_timers.discard(tid_box[0])
+                return False
             tries[0] += 1
             if run_configs.port_open(config.port):
+                self._poll_timers.discard(tid_box[0])
                 self.emit("preview", f"localhost:{config.port}")
                 return False
-            return tries[0] < 240  # 2 minutes, then stop waiting
+            keep = tries[0] < 240  # 2 minutes, then stop waiting
+            if not keep:
+                self._poll_timers.discard(tid_box[0])
+            return keep
 
-        GLib.timeout_add(500, poll)
+        tid = GLib.timeout_add(500, poll)
+        tid_box[0] = tid
+        self._poll_timers.add(tid)
+
+    def shutdown(self) -> None:
+        """Cancel active port-polling timers on window close."""
+        self._destroyed = True
+        for tid in list(self._poll_timers):
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+        self._poll_timers.clear()
 
     def _fill_run_menu(self) -> None:
         while (child := self._run_box.get_first_child()) is not None:
