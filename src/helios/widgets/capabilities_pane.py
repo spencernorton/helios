@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk, Pango
 
+from helios.backend import model_catalog
 from helios.backend.capabilities import CapabilitySnapshot, build_snapshot
 
 
@@ -64,8 +65,11 @@ class CapabilitiesPane(Gtk.Box):
         self._body.append(_label(description, dim=True))
 
         session = self._group("Session")
-        provider_names = {"openai": "Codex", "anthropic": "Claude", "openrouter": "OpenRouter"}
-        self._row(session, "Provider", provider_names.get(snapshot.provider, snapshot.provider))
+        self._row(
+            session,
+            "Provider",
+            model_catalog.PROVIDER_LABELS.get(snapshot.provider, snapshot.provider),
+        )
         self._row(session, "Model", snapshot.model)
         self._row(session, "App and tool host", snapshot.execution_host)
         self._row(session, "Driver workspace" if snapshot.cwd_reported else "Selected workspace", snapshot.cwd)

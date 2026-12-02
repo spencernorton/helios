@@ -19,6 +19,7 @@ from helios.backend import (
     codex_env,
     context_breakdown,
     model_catalog,
+    notifications,
     session_archiver,
     session_goals,
     session_providers,
@@ -105,6 +106,7 @@ from helios.backend.project_perms import (
 from helios.backend import title_store
 from helios.backend.ui_state import (
     DEFAULT_MODEL_KEY,
+    RIGHT_PANE_TAB_KEY,
     configured_default_cwd,
     default_cwd,
     migrate_effort_level,
@@ -176,6 +178,7 @@ from helios.widgets.goal_strip import GoalStrip
 from helios.widgets.handoff_dialog import present_handoff_dialog
 from helios.widgets.work_indicator import WorkIndicator
 from helios.window_browser import WindowBrowserMixin
+from helios.window_workspace import WindowWorkspaceMixin
 from helios.window_checkpoints import (
     WindowCheckpointsMixin,
     _CheckpointDispatch,
@@ -262,6 +265,7 @@ class MainWindow(
     WindowModelsMixin,
     WindowExecutionMixin,
     WindowBrowserMixin,
+    WindowWorkspaceMixin,
     WindowRecoveryMixin,
     WindowCheckpointsMixin,
     Adw.ApplicationWindow,
@@ -413,6 +417,7 @@ class MainWindow(
         # Sessions with an outstanding 'needs your answer' desktop notification,
         # so it can be withdrawn once the question leaves the queue.
         self._notified_question_sids: set[str] = set()
+        self._notifications = notifications.NotificationLedger(self._ui_state)
         self._settings_dialog: SettingsDialog | None = None
         self._command_palette: CommandPalette | None = None
         # Direct GPT prompts become visible only after native turn acceptance.
@@ -706,27 +711,14 @@ class MainWindow(
         self._middle_paned.set_shrink_end_child(False)
         self._middle_paned.set_wide_handle(True)
 
-        # Right sidebar: Plan (live work phases), Context (CLAUDE.md + memory),
-        # and Shared (the scratchpad) as switchable tabs in one hideable pane.
+        # Right sidebar: Changes (git review), Terminal, Background, Plan,
+        # Claude memory, Missions, Capabilities, Shared in one hideable pane.
+        # Put Changes first — it is the highest-value everyday workspace tool —
+        # and persist whichever tab the user last selected.
         self._right_stack = Adw.ViewStack()
         self._right_stack.set_vexpand(True)
         self._right_stack.add_titled_with_icon(
-            self._plan, "plan", "Plan", "checkbox-checked-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
             self._changes, "changes", "Changes", "document-edit-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._missions, "missions", "Missions", "emblem-system-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._context, "context", "Claude memory", "text-x-generic-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._capabilities, "capabilities", "Capabilities", "dialog-information-symbolic"
-        )
-        self._right_stack.add_titled_with_icon(
-            self._shared, "shared", "Shared", "network-workgroup-symbolic"
         )
         self._terminal = TerminalPane(
             cwd=lambda: self._current_project_cwd() or str(getattr(self._driver, "_cwd", "") or ""),
@@ -740,22 +732,47 @@ class MainWindow(
         self._right_stack.add_titled_with_icon(
             self._background, "background", "Background", "system-run-symbolic"
         )
-        # Fallback full re-scan when the Missions tab becomes visible — covers
-        # any file-monitor misses. No periodic poll while it's hidden.
+        self._right_stack.add_titled_with_icon(
+            self._plan, "plan", "Plan", "checkbox-checked-symbolic"
+        )
+        self._right_stack.add_titled_with_icon(
+            self._context, "context", "Claude memory", "text-x-generic-symbolic"
+        )
+        self._right_stack.add_titled_with_icon(
+            self._missions, "missions", "Missions", "emblem-system-symbolic"
+        )
+        self._right_stack.add_titled_with_icon(
+            self._capabilities, "capabilities", "Capabilities", "dialog-information-symbolic"
+        )
+        self._right_stack.add_titled_with_icon(
+            self._shared, "shared", "Shared", "network-workgroup-symbolic"
+        )
+        # Lazy hydration state for right-pane tabs so hidden panes never burn
+        # git subprocesses, disk scans, file monitors, or per-delta rebuilds.
+        self._right_dirty: set[str] = set()
+        self._pending_changes_project = None
+        self._pending_context_project = None
+        self._pending_plan_session = None
+        self._pending_plan_live_label: str | None = None
         self._right_stack.connect("notify::visible-child", self._on_right_stack_child_changed)
         # Labeled tabs cannot fit the pane's 280px minimum. A native
         # selector keeps every page named and keyboard-accessible at any width.
         self._right_pages = (
-            "plan", "changes", "missions", "context", "capabilities", "shared", "terminal",
-            "background",
+            "changes", "terminal", "background", "plan", "context", "missions",
+            "capabilities", "shared",
         )
         right_switcher = Gtk.DropDown.new_from_strings(
-            ["Plan", "Changes", "Missions", "Claude memory", "Capabilities", "Shared", "Terminal",
-             "Background"]
+            ["Changes", "Terminal", "Background", "Plan", "Claude memory",
+             "Missions", "Capabilities", "Shared"]
         )
         self._right_switcher = right_switcher
         right_switcher.set_tooltip_text("Choose a workspace pane")
         right_switcher.update_property([Gtk.AccessibleProperty.LABEL], ["Workspace pane"])
+        saved_tab = str(self._ui_state.get(RIGHT_PANE_TAB_KEY, "changes") or "changes")
+        if saved_tab not in self._right_pages:
+            saved_tab = "changes"
+        self._right_stack.set_visible_child_name(saved_tab)
+        right_switcher.set_selected(self._right_pages.index(saved_tab))
         right_switcher.connect("notify::selected", self._on_right_pane_selected)
         right_switcher.set_margin_top(8)
         right_switcher.set_margin_start(8)
@@ -811,25 +828,33 @@ class MainWindow(
         # header gives up the start.
         sidebar_header = Adw.HeaderBar()
         sidebar_header.set_show_end_title_buttons(False)
+        # Keep the center title slot empty so the brand lockup sits flush at
+        # the far-left corner aligned with the "Sessions" heading below,
+        # without Adw.HeaderBar drawing the window title a second time.
+        sidebar_header.set_show_title(False)
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_show_start_title_buttons(False)
         # show-title stays on: the title slot hosts the provider toggle.
 
-        title_widget = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title_widget.set_margin_start(4)
-        icon = Gtk.Image.new_from_icon_name("network-workgroup-symbolic")
+        from helios.resources.icons import BRAND_ICON_NAME
+
+        title_widget = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        title_widget.add_css_class("helios-brand-lockup")
+        title_widget.set_halign(Gtk.Align.START)
+        title_widget.set_valign(Gtk.Align.CENTER)
+        title_widget.set_margin_start(6)
+        icon = Gtk.Image.new_from_icon_name(BRAND_ICON_NAME)
         icon.set_pixel_size(18)
+        icon.set_valign(Gtk.Align.CENTER)
         title_widget.append(icon)
         title_label = Gtk.Label(label="Helios")
         title_label.add_css_class("title-4")
+        title_label.set_valign(Gtk.Align.CENTER)
         title_widget.append(title_label)
-        # set_title_widget, NOT pack_start: an Adw.HeaderBar renders the window
-        # title in its centre slot unless something else occupies it, so packing
-        # the identity at the start left "Helios" drawn twice. Centring it is
-        # also what the reference does with "Settings".
-        sidebar_header.set_title_widget(title_widget)
+        self._sidebar_brand = title_widget
+        sidebar_header.pack_start(title_widget)
 
         # Panel toggles. Sessions is the left column; Context/Shared is the
         # right pane (its toggle is packed at the end).
@@ -969,6 +994,8 @@ class MainWindow(
         rewind_act.connect("activate", lambda *_a: self._show_rewind())
         self.add_action(rewind_act)
         self.connect("close-request", self._on_close_request)
+        self.connect("notify::is-active", self._on_window_active_changed)
+        GLib.idle_add(self._reconcile_startup_notifications)
 
         # App-level action so a "session finished" notification can deep-link
         # back to the right session when clicked. Must be on the application
@@ -2198,20 +2225,6 @@ class MainWindow(
         if not getattr(self, "_layout_auto_change", False):
             self._context_btn.set_active(split.get_show_sidebar())
 
-    def _on_context_toggle(self, btn: Gtk.ToggleButton) -> None:
-        active = btn.get_active()
-        self._show_context = active
-        self._outer.set_show_sidebar(active)
-        self._ui_state.set("panel_context", active)
-        if active and self._right_stack.get_visible_child_name() == "changes":
-            self._changes.refresh()
-        if active:
-            MainWindow._refresh_capabilities(self)
-
-    def _on_background_tasks(self, drv, rows) -> None:
-        if not self._destroyed and self._drv_is_current(drv):
-            self._background.show_tasks(drv, rows)
-
     def _on_terminal_send(self, _pane, text: str) -> None:
         """Terminal output goes into the message box as a code block — not
         sent, so you can add what you want the agent to do with it."""
@@ -2243,45 +2256,6 @@ class MainWindow(
         except Exception:
             pass
 
-    # --- missions tab ---
-
-    def _on_right_pane_selected(self, selector, _pspec) -> None:
-        index = selector.get_selected()
-        if index < len(self._right_pages):
-            self._right_stack.set_visible_child_name(self._right_pages[index])
-
-    def _on_right_stack_child_changed(self, _stack, _pspec) -> None:
-        page = self._right_stack.get_visible_child_name()
-        selector = getattr(self, "_right_switcher", None)
-        if selector is not None and page in self._right_pages:
-            selector.set_selected(self._right_pages.index(page))
-        if page == "missions":
-            self._missions.on_tab_visible()
-        elif page == "changes":
-            self._changes.refresh()
-        elif page == "capabilities":
-            MainWindow._refresh_capabilities(self)
-
-    def _refresh_capabilities(self, *_args) -> None:
-        """Copy only the selected driver's reports; never initiate discovery."""
-        pane = getattr(self, "_capabilities", None)
-        if pane is None or getattr(self, "_destroyed", False):
-            return
-        driver = self._driver
-        if driver is not None and (
-            not self._driver_matches_selected_provider(driver)
-            or not self._driver_matches_target_binding(driver)
-        ):
-            driver = None
-        pane.set_driver(driver, self._selected_provider(), self._current_project_cwd())
-
-    def _on_focus_missions_action(self, _action, _param) -> None:
-        self.present()
-        self._show_context = True
-        self._outer.set_show_sidebar(True)
-        self._context_btn.set_active(True)
-        self._right_stack.set_visible_child_name("missions")
-
     # --- session selection ---
 
     def _rekey_visible_draft(self, key: str) -> None:
@@ -2312,9 +2286,10 @@ class MainWindow(
         # (if any) no longer describes what's on screen.
         if session is not None:
             MainWindow._sidebar_clear_staged(self)
-        changes = getattr(self, "_changes", None)
-        if changes is not None:
-            changes.set_project(session.project if session is not None else None)
+            MainWindow._clear_session_notifications(self, session.session_id)
+        MainWindow._set_changes_project_lazy(
+            self, session.project if session is not None else None
+        )
         # Whatever is (or isn't) open is what the hand-off button targets.
         self._shared.set_handoff_target(session)
         # Park the outgoing draft before anything re-points the view. Must
@@ -2334,7 +2309,14 @@ class MainWindow(
             if progress is not None:
                 progress.clear()
             self._main_stack.set_visible_child_name("welcome")
-            self._plan.clear()
+            self._pending_plan_session = None
+            self._pending_plan_live_label = None
+            if MainWindow._is_right_page_visible(self, "plan"):
+                self._plan.clear()
+            elif hasattr(self, "_right_dirty"):
+                self._right_dirty.add("plan")
+            else:
+                self._plan.clear()
             banner = getattr(self, "_stuck_attempt_banner", None)
             if banner is not None:
                 banner.set_revealed(False)
@@ -2565,8 +2547,8 @@ class MainWindow(
         # pool sessions reference a cwd that doesn't exist locally — hide the
         # editor for those.
         self._sync_execution_control()
-        self._context.set_project(
-            None if session.project.read_only else session.project
+        MainWindow._set_context_project_lazy(
+            self, None if session.project.read_only else session.project
         )
         MainWindow._refresh_capabilities(self)
 
@@ -2633,7 +2615,14 @@ class MainWindow(
         else:
             self._transcript.set_session(active_session)
         self._refresh_goal_strip()
-        self._plan.set_session(active_session)
+        self._pending_plan_session = active_session
+        self._pending_plan_live_label = None
+        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
+            if hasattr(self, "_right_dirty"):
+                self._right_dirty.discard("plan")
+            self._plan.set_session(active_session)
+        else:
+            self._right_dirty.add("plan")
         MainWindow._refresh_execution_plan(self)
         if live is not None:
             MainWindow._sync_visible_agent_activity(self, live)
@@ -2746,13 +2735,18 @@ class MainWindow(
         else:
             self._draft_key = key
             self._composer.set_text(self._drafts.take(key))
-        self._plan.set_live_pending(self._assistant_label())
+        self._pending_plan_session = None
+        self._pending_plan_live_label = self._assistant_label()
+        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
+            if hasattr(self, "_right_dirty"):
+                self._right_dirty.discard("plan")
+            self._plan.set_live_pending(self._pending_plan_live_label)
+        else:
+            self._right_dirty.add("plan")
         self._sync_execution_control()
-        self._context.set_project(project)
+        MainWindow._set_context_project_lazy(self, project)
         MainWindow._refresh_capabilities(self)
-        changes = getattr(self, "_changes", None)
-        if changes is not None:
-            changes.set_project(project)
+        MainWindow._set_changes_project_lazy(self, project)
         self._chat_toolbar.set_context_usage(0, 0)
         self._chat_toolbar.set_session_tokens(0, 0)
         self._chat_toolbar.set_context_model(self._model)
@@ -3786,6 +3780,13 @@ class MainWindow(
         plan.show_agent_activity(snapshot)
 
     def _on_composer_send(self, _composer, text: str) -> None:
+        current_sid = str(
+            getattr(self._driver, "session_id", "")
+            or getattr(getattr(self, "_next_chat", None), "resume_id", "")
+            or ""
+        )
+        if current_sid:
+            MainWindow._clear_session_notifications(self, current_sid)
         # Registered commands are control-plane actions. Resolve them before
         # checkpoints, execution admission, transcript insertion, and prompt
         # wrapping so GPT can never receive `/compact` as ordinary prose.
@@ -5501,7 +5502,10 @@ class MainWindow(
             self._push_background_activity(drv, *derive_state(streaming.blocks))
             return
         self._transcript.show_streaming_assistant(streaming)
-        self._plan.show_streaming(streaming)
+        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
+            self._plan.show_streaming(streaming)
+        else:
+            self._right_dirty.add("plan")
         state, detail = derive_state(streaming.blocks)
         self._remember_activity(drv, state, detail)
         self._activity.set_token_estimate(estimate_streamed_tokens(streaming.blocks))
@@ -5521,7 +5525,10 @@ class MainWindow(
         if self._destroyed or not self._drv_is_current(drv):
             return
         self._transcript.append_turn(turn)
-        self._plan.append_turn(turn)
+        if MainWindow._is_right_page_visible(self, "plan") or not hasattr(self, "_right_dirty"):
+            self._plan.append_turn(turn)
+        else:
+            self._right_dirty.add("plan")
 
     def _on_turn_result(self, drv, result: dict) -> None:
         if (
@@ -5538,9 +5545,18 @@ class MainWindow(
             return
         # The pane describes the whole worktree, so a background conversation
         # in this same folder can change what the operator is inspecting too.
+        # Only spawn git subprocesses when Changes is actually visible.
         changes = getattr(self, "_changes", None)
-        if changes is not None and changes.cwd == str(getattr(drv, "_cwd", "") or ""):
-            changes.refresh()
+        if changes is not None and (
+            MainWindow._is_right_page_visible(self, "changes")
+            or not hasattr(self, "_right_dirty")
+        ):
+            if changes.cwd == str(getattr(drv, "_cwd", "") or ""):
+                changes.refresh()
+        else:
+            dirty = getattr(self, "_right_dirty", None)
+            if dirty is not None:
+                dirty.add("changes")
         tokens = terminal_tokens(result)
         if tokens is not None:
             spent = getattr(drv, "_helios_session_tokens", (0, 0))
@@ -5855,79 +5871,6 @@ class MainWindow(
         hit is hidden by the current one."""
         if not self._sessions.reveal_session(session_id):
             self._toast("That session isn't in the list anymore.")
-
-    # --- background-session finish notifications ---
-
-    def _notify_session_finished(self, drv: ClaudeCliDriver) -> None:
-        """Post a desktop notification that a background session finished its
-        turn. Respects the `notify_on_finish` preference (default on); clicking
-        the notification deep-links back to that session."""
-        if not self._ui_state.get("notify_on_finish", True):
-            return
-        app = self.get_application()
-        sid = drv.session_id
-        if app is None or not sid:
-            return
-        # Best-effort friendly label from the shared title cache.
-        title = ""
-        try:
-            from helios.backend.process.title_generator import store as title_store
-            title = title_store().get(sid) or ""
-        except Exception:
-            pass
-        label = title or f"Session {sid[:8]}"
-        provider_label = model_catalog.PROVIDER_LABELS.get(self._driver_provider(drv), "Assistant")
-        note = Gio.Notification.new(f"{provider_label} finished")
-        note.set_body(f"{label} is ready for your next message.")
-        try:
-            note.set_default_action_and_target_value(
-                "app.focus-session", GLib.Variant("s", sid)
-            )
-        except Exception:
-            pass
-        app.send_notification(f"helios-finish-{sid}", note)
-
-    def _notify_pending_question(self, drv) -> None:
-        """Desktop notification that a background session is waiting on your
-        answer — the reliable channel when its sidebar row is filtered out of
-        view. Clicking reveals the session. Respects the notifications toggle;
-        the per-session id coalesces repeats so it never stacks."""
-        if self._destroyed or not self._ui_state.get("notify_on_finish", True):
-            return
-        app = self.get_application()
-        sid = getattr(drv, "session_id", "")
-        if app is None or not sid:
-            return
-        title = ""
-        try:
-            from helios.backend.process.title_generator import store as title_store
-            title = title_store().get(sid) or ""
-        except Exception:
-            pass
-        label = title or f"Session {sid[:8]}"
-        provider_label = model_catalog.PROVIDER_LABELS.get(self._driver_provider(drv), "Assistant")
-        note = Gio.Notification.new(f"{provider_label} needs your answer")
-        note.set_body(f"{label} asked you a question.")
-        try:
-            note.set_default_action_and_target_value(
-                "app.focus-session", GLib.Variant("s", sid)
-            )
-        except Exception:
-            pass
-        app.send_notification(f"helios-question-{sid}", note)
-        # Remember it so it can be withdrawn once the question is gone.
-        self._notified_question_sids.add(sid)
-
-    def _on_focus_session_action(self, _action, param) -> None:
-        sid = param.get_string() if param is not None else ""
-        if not sid:
-            return
-        self.present()
-        # reveal_session (not select_session) so a row hidden by the active
-        # filter is still surfaced — clicking a notification must always land
-        # on its session, even a temporary or otherwise filtered-out one.
-        if not self._sessions.reveal_session(sid):
-            self._toast("That session is no longer available.")
 
     # --- live-follow of driver-less transcripts ---
 
@@ -6816,10 +6759,16 @@ class MainWindow(
         # notification never outlives the question it announced.
         stale = self._notified_question_sids - pending
         if stale:
-            app = self.get_application()
+            app_fn = getattr(self, "get_application", None)
+            app = app_fn() if callable(app_fn) else None
+            ledger = getattr(self, "_notifications", None)
             if app is not None:
                 for sid in stale:
-                    app.withdraw_notification(f"helios-question-{sid}")
+                    nid = notifications.question_id(sid)
+                    if ledger is not None:
+                        ledger.withdraw(app.withdraw_notification, (nid,))
+                    else:
+                        app.withdraw_notification(nid)
             self._notified_question_sids -= stale
 
     def _on_interaction_resolved(self, drv, tool_use_id: str) -> None:
@@ -6921,6 +6870,7 @@ class MainWindow(
             close_fn = getattr(browser, "close_session", None)
             if callable(close_fn):
                 close_fn(sid, work_id=detached_work_id)
+            self._clear_session_notifications(sid, include_question=True)
         checkpoints.forget_many_async(deleted_ids)
         try:
             title_store.store().delete_many(deleted_ids)
@@ -6942,6 +6892,8 @@ class MainWindow(
         if callable(close_fn):
             for sid in archived_ids:
                 close_fn(sid)
+        for sid in archived_ids:
+            self._clear_session_notifications(sid, include_question=True)
         # The transcript survives in the archive, so its execution settings
         # and Work binding stay; only a staged resume against it is now dead.
         self._next_chat = clear_deleted_resume(self._next_chat, set(archived_ids))
@@ -7406,9 +7358,17 @@ class MainWindow(
             return False
         MainWindow._cancel_capacity_retry_send(self, restore_draft=False)
         self._destroyed = True
+        app_fn = getattr(self, "get_application", None)
+        app = app_fn() if callable(app_fn) else None
+        ledger = getattr(self, "_notifications", None)
+        if app is not None and ledger is not None:
+            ledger.withdraw_all(app.withdraw_notification)
         changes = getattr(self, "_changes", None)
         if changes is not None:
             changes.close()
+        terminal = getattr(self, "_terminal", None)
+        if terminal is not None and callable(getattr(terminal, "shutdown", None)):
+            terminal.shutdown()
         if getattr(self, "_browser_bus_id", 0):
             browser_tools.publish("")
             self._browser_bus.unregister_object(self._browser_bus_id)
@@ -7417,6 +7377,11 @@ class MainWindow(
         shutdown_browser = getattr(browser, "shutdown", None)
         if callable(shutdown_browser):
             shutdown_browser()
+        try:
+            from helios.backend import external_browser
+            external_browser.shutdown_managed_browser()
+        except Exception:
+            pass
         checkpoints.flush(timeout=2.0)
         # Invalidate every pre-provider dispatch before any worker/deadline idle
         # can land. Closing is not consent to send; the unsent text stays in the

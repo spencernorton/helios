@@ -14,6 +14,8 @@ import json
 import mimetypes
 import os
 import stat
+import threading
+import time
 from urllib.parse import unquote, urlsplit
 from typing import Callable
 from uuid import uuid4
@@ -25,8 +27,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from helios import paths  # noqa: E402
-from helios.backend import ui_state  # noqa: E402
-from helios.backend import browser_target  # noqa: E402
+from helios.backend import browser_scripts, browser_target, browser_tools, ui_state  # noqa: E402
 from helios.backend.browser_target import (  # noqa: E402
     TargetError,
     consent_scope,
@@ -50,79 +51,12 @@ _MAX_PNG_BYTES = 600_000
 _CONSENT_DEADLINE_MS = 170_000
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 _DEFAULT_READ_CHARS = 20_000
-# An isolated script world: the page's own JS cannot shadow what we call.
-_READ_SCRIPT = (
-    "JSON.stringify({title: document.title, url: location.href,"
-    " text: document.body ? document.body.innerText : ''})"
-)
+# Fast settlement window for DOM interactions (replaces the old 500ms blind sleep).
+_INTERACTION_SETTLE_MS = 90
+_PHANTOM_SETTLE_MS = 150
 
-# Installed at document start in the page's own world so it sees the page's
-# console. Its buffer is page-controlled data, like any page text.
-_CONSOLE_CAPTURE = r"""(() => {
-  if (window.__heliosConsole) return;
-  const log = window.__heliosConsole = [];
-  const push = (level, args) => {
-    try {
-      const text = Array.from(args).map(a => {
-        if (typeof a === "string") return a;
-        try { return JSON.stringify(a); } catch (e) { return String(a); }
-      }).join(" ").slice(0, 2000);
-      log.push({level, text, time: Date.now()});
-      if (log.length > 200) log.shift();
-    } catch (e) {}
-  };
-  for (const level of ["log", "info", "warn", "error", "debug"]) {
-    const original = console[level];
-    console[level] = function (...args) { push(level, args); return original.apply(this, args); };
-  }
-  addEventListener("error", e => push("error", [`${e.message} (${e.filename || ""}:${e.lineno || 0})`]));
-  addEventListener("unhandledrejection", e => push("error", ["Unhandled rejection: " + ((e.reason && e.reason.message) || e.reason)]));
-})();"""
-
-_CLICK_SCRIPT = r"""(() => {
-  const selector = %s, wanted = %s;
-  let el = null;
-  if (selector) {
-    try { el = document.querySelector(selector); }
-    catch (e) { return JSON.stringify({ok: false, error: "Bad selector: " + e.message}); }
-  } else if (wanted) {
-    const needle = wanted.toLowerCase();
-    el = Array.from(document.querySelectorAll(
-      "a,button,input[type=submit],input[type=button],[role=button],summary,label"
-    )).find(e => ((e.innerText || e.value || "").toLowerCase().includes(needle)));
-  }
-  if (!el) return JSON.stringify({ok: false, error: "No element matched."});
-  el.scrollIntoView({block: "center"});
-  el.click();
-  return JSON.stringify({ok: true, element: el.tagName.toLowerCase() + (el.id ? "#" + el.id : ""),
-                         text: (el.innerText || el.value || "").slice(0, 80)});
-})()"""
-
-# React and friends track the value property on the element; the prototype's
-# native setter plus input/change events is what makes them see the change.
-_TYPE_SCRIPT = r"""(() => {
-  const selector = %s, value = %s, submit = %s;
-  let el;
-  try { el = selector ? document.querySelector(selector) : document.activeElement; }
-  catch (e) { return JSON.stringify({ok: false, error: "Bad selector: " + e.message}); }
-  if (!el || el === document.body) return JSON.stringify({ok: false, error: "No element matched."});
-  el.focus();
-  if (el.isContentEditable) {
-    el.textContent = value;
-  } else {
-    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
-    if (descriptor && descriptor.set) descriptor.set.call(el, value); else el.value = value;
-  }
-  el.dispatchEvent(new Event("input", {bubbles: true}));
-  el.dispatchEvent(new Event("change", {bubbles: true}));
-  if (submit) {
-    if (el.form && el.form.requestSubmit) el.form.requestSubmit();
-    else for (const type of ["keydown", "keypress", "keyup"])
-      el.dispatchEvent(new KeyboardEvent(type, {key: "Enter", code: "Enter", keyCode: 13, bubbles: true}));
-  }
-  return JSON.stringify({ok: true, element: el.tagName.toLowerCase() + (el.id ? "#" + el.id : "")});
-})()"""
+_READ_SCRIPT = browser_scripts.read_script()
+_CONSOLE_CAPTURE = browser_scripts.CONSOLE_AND_NETWORK_CAPTURE
 
 Reply = Callable[[dict], None]
 
@@ -147,12 +81,30 @@ def _guarded(reply: Reply, fn: Callable, *args) -> None:
         reply({"ok": False, "error": str(exc)})
 
 
-def _deadline(reply: Reply) -> None:
+def _deadline(reply: Reply) -> Callable[[], None]:
+    """Arm a bounded call deadline and return an idempotent cancel closure."""
+    timer_id = [0]
+
     def expire() -> bool:
+        timer_id[0] = 0
         reply({"ok": False, "error": "The page did not answer in time."})
         return False
 
-    GLib.timeout_add(_CALL_DEADLINE_MS, expire)
+    def cancel() -> None:
+        tid = timer_id[0]
+        if tid:
+            timer_id[0] = 0
+            try:
+                GLib.source_remove(tid)
+            except Exception:
+                pass
+
+    timer_id[0] = GLib.timeout_add(_CALL_DEADLINE_MS, expire)
+    return cancel
+
+
+def _phantom_enabled() -> bool:
+    return bool(ui_state.store().get(ui_state.BROWSER_PHANTOM_CURSOR_KEY, True))
 
 
 def _serve_project_file(request) -> None:
@@ -479,6 +431,7 @@ class SessionBrowser(Gtk.Stack):
             self._scopes.pop(key, None)
         closed = False
         for scope in targets:
+            browser_tools.unregister_scope(scope)
             self._scope_cwds.pop(scope, None)
             if self._destroy_pane(scope):
                 closed = True
@@ -525,6 +478,9 @@ class BrowserPane(Gtk.Box):
         self._is_current = is_current
         self._views: dict[str, object] = {}
         self._waiters: dict[object, list[Callable[[str], None]]] = {}
+        self._active_calls = 0
+        self._agent_paused = False
+        self._hud_hide_timer = 0
         engine = engine or _BrowserEngine()
         self._webkit = engine.webkit
         self.available = self._webkit is not None
@@ -573,14 +529,91 @@ class BrowserPane(Gtk.Box):
             "empty",
         )
         self._stack.add_named(self._tab_view, "tabs")
-        self.append(self._stack)
+
+        # Floating top-right Agent Control HUD shown while an agent actively
+        # drives the pane (with a Pause / Take over button for the user).
+        self._view_overlay = Gtk.Overlay()
+        self._view_overlay.set_vexpand(True)
+        self._view_overlay.set_child(self._stack)
+
+        self._agent_hud = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._agent_hud.add_css_class("helios-agent-hud")
+        self._agent_hud.set_halign(Gtk.Align.END)
+        self._agent_hud.set_valign(Gtk.Align.START)
+        self._agent_hud.set_margin_top(10)
+        self._agent_hud.set_margin_end(12)
+        self._agent_hud.set_visible(False)
+
+        hud_dot = Gtk.Box()
+        hud_dot.add_css_class("helios-agent-hud-dot")
+        hud_dot.set_size_request(8, 8)
+        hud_dot.set_valign(Gtk.Align.CENTER)
+        self._agent_hud.append(hud_dot)
+
+        self._agent_hud_label = Gtk.Label(label="Agent active")
+        self._agent_hud_label.add_css_class("caption-heading")
+        self._agent_hud_label.set_valign(Gtk.Align.CENTER)
+        self._agent_hud.append(self._agent_hud_label)
+
+        self._agent_pause_btn = Gtk.ToggleButton(label="Pause")
+        self._agent_pause_btn.add_css_class("flat")
+        self._agent_pause_btn.add_css_class("caption")
+        self._agent_pause_btn.set_valign(Gtk.Align.CENTER)
+        self._agent_pause_btn.set_tooltip_text("Pause agent browser actions so you can take over")
+        self._agent_pause_btn.connect("toggled", self._on_agent_pause_toggled)
+        self._agent_hud.append(self._agent_pause_btn)
+
+        self._view_overlay.add_overlay(self._agent_hud)
+        self.append(self._view_overlay)
         self._sync_toolbar()
 
     # ── public ──────────────────────────────────────────────────────────
 
     @property
     def has_pending_waiters(self) -> bool:
-        return any(bool(waiters) for waiters in self._waiters.values())
+        return self._active_calls > 0 or any(bool(waiters) for waiters in self._waiters.values())
+
+    def _on_agent_pause_toggled(self, btn: Gtk.ToggleButton) -> None:
+        self._agent_paused = btn.get_active()
+        btn.set_label("Resume" if self._agent_paused else "Pause")
+        if self._agent_paused:
+            self._agent_hud_label.set_label("Agent paused — you have control")
+            self._agent_hud.set_visible(True)
+        elif self._active_calls == 0:
+            self._agent_hud.set_visible(False)
+            self.remove_css_class("helios-browser-agent-active")
+
+    def _begin_agent_activity(self, summary: str) -> None:
+        self._active_calls += 1
+        if self._hud_hide_timer:
+            try:
+                GLib.source_remove(self._hud_hide_timer)
+            except Exception:
+                pass
+            self._hud_hide_timer = 0
+        if hasattr(self, "_agent_hud"):
+            self._agent_hud_label.set_label(summary)
+            self._agent_hud.set_visible(True)
+            self.add_css_class("helios-browser-agent-active")
+
+    def _end_agent_activity(self) -> None:
+        self._active_calls = max(0, self._active_calls - 1)
+        if self._active_calls > 0 or self._agent_paused:
+            return
+        if self._hud_hide_timer:
+            try:
+                GLib.source_remove(self._hud_hide_timer)
+            except Exception:
+                pass
+
+        def hide() -> bool:
+            self._hud_hide_timer = 0
+            if self._active_calls == 0 and not self._agent_paused and hasattr(self, "_agent_hud"):
+                self._agent_hud.set_visible(False)
+                self.remove_css_class("helios-browser-agent-active")
+            return False
+
+        self._hud_hide_timer = GLib.timeout_add(1600, hide)
 
     def close_all_tabs(self) -> None:
         """Close all tabs and terminate their WebKit web processes."""
@@ -634,15 +667,25 @@ class BrowserPane(Gtk.Box):
 
     def handle_call(self, tool: str, args: dict, reply: Reply) -> None:
         """One agent tool call. Always replies exactly once."""
-        reply = _once(reply)
         if not self.available:
-            reply({"ok": False, "error": "The Helios browser pane needs gir1.2-webkit-6.0."})
+            _once(reply)({"ok": False, "error": "The Helios browser pane needs gir1.2-webkit-6.0."})
+            return
+        if self._agent_paused and tool not in {"browser_tabs", "browser_read", "browser_console", "browser_network"}:
+            _once(reply)({"ok": False, "error": "Agent browser control is paused by the user. Resume in the browser pane HUD to continue."})
             return
         handler = getattr(self, f"_tool_{tool.removeprefix('browser_')}", None)
         if handler is None:
-            reply({"ok": False, "error": f"Unknown browser tool: {tool}"})
+            _once(reply)({"ok": False, "error": f"Unknown browser tool: {tool}"})
             return
-        _guarded(reply, handler, args, reply)
+        verb = tool.removeprefix("browser_").replace("_", " ").capitalize()
+        self._begin_agent_activity(f"Agent · {verb}")
+        raw_once = _once(reply)
+
+        def wrapped_reply(result: dict) -> None:
+            self._end_agent_activity()
+            raw_once(result)
+
+        _guarded(wrapped_reply, handler, args, wrapped_reply)
 
     # ── agent tools ─────────────────────────────────────────────────────
 
@@ -710,8 +753,11 @@ class BrowserPane(Gtk.Box):
         cwd = self._call_cwd(args)
         limit = args.get("max_chars")
         limit = limit if isinstance(limit, int) and limit > 0 else _DEFAULT_READ_CHARS
+        cancel_deadline: list[Callable[[], None]] = []
 
         def finished(source, result) -> None:
+            if cancel_deadline:
+                cancel_deadline[0]()
             try:
                 page = json.loads(source.evaluate_javascript_finish(result).to_string())
             except Exception as exc:
@@ -726,10 +772,20 @@ class BrowserPane(Gtk.Box):
 
         def run() -> None:
             if self._alive(view, reply):
-                _deadline(reply)
+                cancel_deadline.append(_deadline(reply))
                 view.evaluate_javascript(_READ_SCRIPT, -1, "helios", None, None, finished)
 
         self._consent_for_view(view, args, "read", run, reply)
+
+    def _tool_snapshot(self, args: dict, reply: Reply) -> None:
+        max_el = args.get("max_elements")
+        max_el = max_el if isinstance(max_el, int) and 1 <= max_el <= 300 else 120
+        script = browser_scripts.snapshot_script(
+            max_elements=max_el,
+            include_text=bool(args.get("include_text")),
+            annotate=bool(args.get("annotate")),
+        )
+        self._run_page_script(args, reply, "read", script, "helios")
 
     def _tool_screenshot(self, args: dict, reply: Reply) -> None:
         view = self._view_for(args, reply)
@@ -737,26 +793,61 @@ class BrowserPane(Gtk.Box):
             return
         cwd = self._call_cwd(args)
         WebKit = self._webkit
+        full_page = bool(args.get("full_page"))
+        annotate = bool(args.get("annotate"))
         shown: list[str] = []
+        cancel_deadline: list[Callable[[], None]] = []
+
+        def _cleanup_marks() -> None:
+            if annotate and self._views.get(getattr(view, "_helios_tab_id", "")) is view:
+                try:
+                    view.evaluate_javascript(browser_scripts.clear_marks_script(), -1, "helios", None, None, None)
+                except Exception:
+                    pass
 
         def finished(source, result) -> None:
+            if cancel_deadline:
+                cancel_deadline[0]()
             try:
-                png = _bounded_png(source.get_snapshot_finish(result).save_to_png_bytes().get_data())
+                raw_png = source.get_snapshot_finish(result).save_to_png_bytes().get_data()
             except Exception as exc:
+                _cleanup_marks()
                 reply({"ok": False, "error": f"Could not capture the page: {exc}"})
                 return
+            _cleanup_marks()
             if (view.get_uri() or "") != shown[0]:
                 reply({"ok": False, "error": "The page changed during the screenshot; try again."})
                 return
-            reply({**self._describe(view, "loaded", cwd), "png_base64": base64.b64encode(png).decode()})
+            desc = self._describe(view, "loaded", cwd)
+            if len(raw_png) <= _MAX_PNG_BYTES:
+                reply({**desc, "png_base64": base64.b64encode(raw_png).decode()})
+                return
+
+            # Downscale large PNGs off the GTK main thread so the UI never freezes.
+            def downscale() -> None:
+                try:
+                    bounded = _bounded_png(raw_png)
+                    b64 = base64.b64encode(bounded).decode()
+                    GLib.idle_add(lambda: (reply({**desc, "png_base64": b64}), False)[1])
+                except Exception as exc:
+                    msg = f"Could not scale screenshot: {exc}"
+                    GLib.idle_add(lambda: (reply({"ok": False, "error": msg}), False)[1])
+
+            threading.Thread(target=downscale, daemon=True, name="helios-png-scale").start()
 
         def snap() -> bool:
             if not self._is_current():
+                if cancel_deadline:
+                    cancel_deadline[0]()
                 reply({"ok": False, "error": "Switch to the chat that owns this tab to capture it."})
                 return False
             if self._alive(view, reply) and self._shareable(view, view.get_uri() or "", cwd, reply):
                 shown.append(view.get_uri() or "")
-                view.get_snapshot(WebKit.SnapshotRegion.VISIBLE, WebKit.SnapshotOptions.NONE, None, finished)
+                region = (
+                    WebKit.SnapshotRegion.FULL_DOCUMENT
+                    if full_page else WebKit.SnapshotRegion.VISIBLE
+                )
+                view.get_snapshot(region, WebKit.SnapshotOptions.NONE, None, finished)
             return False
 
         def capture() -> None:
@@ -768,21 +859,32 @@ class BrowserPane(Gtk.Box):
             # Only a mapped view paints, so show the pane and this tab first.
             self._on_reveal()
             self._tab_view.set_selected_page(self._tab_view.get_page(view))
-            _deadline(reply)
-            GLib.timeout_add(150, lambda: _guarded(reply, snap) or False)
+            cancel_deadline.append(_deadline(reply))
+            if annotate:
+                view.evaluate_javascript(
+                    browser_scripts.snapshot_script(max_elements=80, annotate=True),
+                    -1, "helios", None, None,
+                    lambda *_a: GLib.timeout_add(90, lambda: _guarded(reply, snap) or False),
+                )
+            else:
+                GLib.timeout_add(120, lambda: _guarded(reply, snap) or False)
 
         self._consent_for_view(view, args, "see", capture, reply)
 
     def _run_page_script(self, args: dict, reply: Reply, verb: str, script: str,
-                         world: str | None, after_ms: int = 0) -> None:
+                         world: str | None, after_ms: int = 0,
+                         watch_nav: bool = False) -> None:
         """Run ``script`` (which returns JSON) in a tab after consent; reply
         with its result merged into the page description."""
         view = self._view_for(args, reply)
         if view is None:
             return
         cwd = self._call_cwd(args)
+        cancel_deadline: list[Callable[[], None]] = []
 
         def finished(source, result) -> None:
+            if cancel_deadline:
+                cancel_deadline[0]()
             try:
                 outcome = json.loads(source.evaluate_javascript_finish(result).to_string())
             except Exception as exc:
@@ -791,42 +893,212 @@ class BrowserPane(Gtk.Box):
             if not isinstance(outcome, dict) or outcome.get("ok") is False:
                 reply(outcome if isinstance(outcome, dict) else {"ok": False, "error": "Unexpected page result."})
                 return
+            dialogs = getattr(view, "_helios_dialogs", None)
+            if dialogs:
+                outcome["dialogs"] = list(dialogs)
+                dialogs.clear()
 
             def answer() -> bool:
-                if self._alive(view, reply):
-                    reply({**self._describe(view, "loading" if view.is_loading() else "loaded", cwd), **outcome})
+                if not self._alive(view, reply):
+                    return False
+                if watch_nav and view.is_loading():
+                    # Click/submit started a navigation — wait for load finish
+                    # instead of returning half-loaded state.
+                    self._load(
+                        view,
+                        lambda: None,
+                        lambda status: reply({**self._describe(view, status, cwd), **outcome}),
+                    )
+                    return False
+                reply({**self._describe(view, "loading" if view.is_loading() else "loaded", cwd), **outcome})
                 return False
 
             GLib.timeout_add(after_ms, answer) if after_ms else answer()
 
         def run() -> None:
             if self._alive(view, reply):
-                _deadline(reply)
+                cancel_deadline.append(_deadline(reply))
                 view.evaluate_javascript(script, -1, world, None, None, finished)
 
         self._consent_for_view(view, args, verb, run, reply)
 
     def _tool_click(self, args: dict, reply: Reply) -> None:
-        selector, text = str(args.get("selector") or ""), str(args.get("text") or "")
-        if not selector and not text:
-            reply({"ok": False, "error": 'browser_click needs "selector" or "text".'})
+        ref = str(args.get("ref") or "")
+        selector = str(args.get("selector") or "")
+        text = str(args.get("text") or "")
+        x = args.get("x")
+        y = args.get("y")
+        has_xy = isinstance(x, (int, float)) and isinstance(y, (int, float))
+        if not ref and not selector and not text and not has_xy:
+            reply({"ok": False, "error": 'browser_click needs "ref", "selector", "text", or ("x", "y").'})
             return
-        script = _CLICK_SCRIPT % (json.dumps(selector), json.dumps(text))
-        self._run_page_script(args, reply, "use", script, "helios", after_ms=500)
+        phantom = _phantom_enabled()
+        script = browser_scripts.click_script(
+            ref=ref,
+            selector=selector,
+            text=text,
+            x=float(x) if has_xy else None,
+            y=float(y) if has_xy else None,
+            button=str(args.get("button") or "left"),
+            double_click=bool(args.get("double_click")),
+            phantom=phantom,
+        )
+        settle = _PHANTOM_SETTLE_MS if phantom else _INTERACTION_SETTLE_MS
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=settle, watch_nav=True)
+
+    def _tool_hover(self, args: dict, reply: Reply) -> None:
+        ref = str(args.get("ref") or "")
+        selector = str(args.get("selector") or "")
+        text = str(args.get("text") or "")
+        x = args.get("x")
+        y = args.get("y")
+        has_xy = isinstance(x, (int, float)) and isinstance(y, (int, float))
+        if not ref and not selector and not text and not has_xy:
+            reply({"ok": False, "error": 'browser_hover needs "ref", "selector", "text", or ("x", "y").'})
+            return
+        phantom = _phantom_enabled()
+        script = browser_scripts.hover_script(
+            ref=ref, selector=selector, text=text,
+            x=float(x) if has_xy else None,
+            y=float(y) if has_xy else None,
+            phantom=phantom,
+        )
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=90 if phantom else 30)
 
     def _tool_type(self, args: dict, reply: Reply) -> None:
         if not isinstance(args.get("text"), str):
             reply({"ok": False, "error": 'browser_type needs "text".'})
             return
-        script = _TYPE_SCRIPT % (json.dumps(str(args.get("selector") or "")), json.dumps(args["text"]),
-                                 json.dumps(bool(args.get("submit"))))
-        self._run_page_script(args, reply, "use", script, "helios", after_ms=500 if args.get("submit") else 0)
+        phantom = _phantom_enabled()
+        submit = bool(args.get("submit"))
+        script = browser_scripts.type_script(
+            ref=str(args.get("ref") or ""),
+            selector=str(args.get("selector") or ""),
+            text=args["text"],
+            clear=args.get("clear", True) is not False,
+            submit=submit,
+            phantom=phantom,
+        )
+        settle = (_PHANTOM_SETTLE_MS if phantom else _INTERACTION_SETTLE_MS) if submit else (60 if phantom else 0)
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=settle, watch_nav=submit)
+
+    def _tool_select(self, args: dict, reply: Reply) -> None:
+        ref = str(args.get("ref") or "")
+        selector = str(args.get("selector") or "")
+        if not ref and not selector:
+            reply({"ok": False, "error": 'browser_select needs "ref" or "selector".'})
+            return
+        val = args.get("value")
+        lbl = args.get("label")
+        if val is None and lbl is None:
+            reply({"ok": False, "error": 'browser_select needs "value" or "label".'})
+            return
+        script = browser_scripts.select_script(
+            ref=ref, selector=selector,
+            value=str(val) if val is not None else None,
+            label=str(lbl) if lbl is not None else None,
+            phantom=_phantom_enabled(),
+        )
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=60)
+
+    def _tool_scroll(self, args: dict, reply: Reply) -> None:
+        script = browser_scripts.scroll_script(
+            ref=str(args.get("ref") or ""),
+            selector=str(args.get("selector") or ""),
+            direction=str(args.get("direction") or ("down" if not args.get("ref") and not args.get("selector") and not args.get("to") else "")),
+            amount=int(args.get("amount") or 500),
+            to=str(args.get("to") or ""),
+            phantom=_phantom_enabled(),
+        )
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=50)
+
+    def _tool_press_key(self, args: dict, reply: Reply) -> None:
+        key = str(args.get("key") or "").strip()
+        if not key:
+            reply({"ok": False, "error": 'browser_press_key needs "key".'})
+            return
+        mods = args.get("modifiers") if isinstance(args.get("modifiers"), list) else None
+        script = browser_scripts.press_key_script(
+            key=key,
+            ref=str(args.get("ref") or ""),
+            selector=str(args.get("selector") or ""),
+            modifiers=mods,
+        )
+        self._run_page_script(args, reply, "use", script, "helios", after_ms=60, watch_nav=(key.lower() == "enter"))
+
+    def _tool_wait_for(self, args: dict, reply: Reply) -> None:
+        view = self._view_for(args, reply)
+        if view is None:
+            return
+        cwd = self._call_cwd(args)
+        selector = str(args.get("selector") or "")
+        text = str(args.get("text") or "")
+        text_gone = str(args.get("text_gone") or "")
+        url_contains = str(args.get("url_contains") or "")
+        if not (selector or text or text_gone or url_contains):
+            reply({"ok": False, "error": 'browser_wait_for needs "selector", "text", "text_gone", or "url_contains".'})
+            return
+        timeout_ms = args.get("timeout_ms")
+        timeout_ms = max(100, min(20_000, int(timeout_ms))) if isinstance(timeout_ms, int) else 10_000
+        script = browser_scripts.wait_check_script(
+            selector=selector, text=text, text_gone=text_gone, url_contains=url_contains,
+        )
+
+        def start() -> None:
+            deadline = time.monotonic() + (timeout_ms / 1000.0)
+
+            def probe() -> bool:
+                if not self._alive(view, reply):
+                    return False
+                if not self._shareable(view, view.get_uri() or "", cwd, reply):
+                    return False
+
+                def on_res(source, result) -> None:
+                    try:
+                        data = json.loads(source.evaluate_javascript_finish(result).to_string())
+                    except Exception:
+                        data = {"matched": False}
+                    if data.get("matched"):
+                        reply({**self._describe(view, "loaded", cwd), "matched": True})
+                        return
+                    if time.monotonic() >= deadline:
+                        reply({"ok": False, "error": "Timed out waiting for condition on page."})
+                        return
+                    GLib.timeout_add(75, probe)
+
+                view.evaluate_javascript(script, -1, "helios", None, None, on_res)
+                return False
+
+            probe()
+
+        self._consent_for_view(view, args, "read", start, reply)
+
+    def _tool_eval(self, args: dict, reply: Reply) -> None:
+        expr = str(args.get("expression") or "").strip()
+        if not expr:
+            reply({"ok": False, "error": 'browser_eval needs "expression".'})
+            return
+        script = browser_scripts.eval_script(expr)
+        self._run_page_script(args, reply, "use", script, None)
 
     def _tool_console(self, args: dict, reply: Reply) -> None:
-        script = ("JSON.stringify({ok: true, messages: (window.__heliosConsole || []).slice()})"
-                  if not args.get("clear") else
-                  "JSON.stringify({ok: true, messages: (window.__heliosConsole || []).splice(0)})")
+        clear = bool(args.get("clear"))
+        inc_net = bool(args.get("include_network"))
+        if clear:
+            net_part = ", network: (window.__heliosNetwork || []).splice(0)" if inc_net else ""
+            script = f"JSON.stringify({{ok: true, messages: (window.__heliosConsole || []).splice(0){net_part}}})"
+        else:
+            net_part = ", network: (window.__heliosNetwork || []).slice()" if inc_net else ""
+            script = f"JSON.stringify({{ok: true, messages: (window.__heliosConsole || []).slice(){net_part}}})"
         # The page's own world: the capture script lives there.
+        self._run_page_script(args, reply, "read", script, None)
+
+    def _tool_network(self, args: dict, reply: Reply) -> None:
+        script = (
+            "JSON.stringify({ok: true, requests: (window.__heliosNetwork || []).splice(0)})"
+            if args.get("clear")
+            else "JSON.stringify({ok: true, requests: (window.__heliosNetwork || []).slice()})"
+        )
         self._run_page_script(args, reply, "read", script, None)
 
     def _tool_tabs(self, args: dict, reply: Reply) -> None:
@@ -837,6 +1109,40 @@ class BrowserPane(Gtk.Box):
              "selected": view is selected}
             for view in self._views.values()
         ]})
+
+    def _tool_select_tab(self, args: dict, reply: Reply) -> None:
+        view = self._view_for(args, reply)
+        if view is None:
+            return
+        page = self._tab_view.get_page(view)
+        if page is not None:
+            self._tab_view.set_selected_page(page)
+            self._on_reveal()
+        reply(self._describe(view, "loading" if view.is_loading() else "loaded", self._call_cwd(args)))
+
+    def _tool_close_tab(self, args: dict, reply: Reply) -> None:
+        view = self._view_for(args, reply)
+        if view is None:
+            return
+        tab_id = getattr(view, "_helios_tab_id", "")
+        page = self._tab_view.get_page(view)
+        self._views.pop(tab_id, None)
+        self._settle(view, "closed")
+        terminate = getattr(view, "terminate_web_process", None)
+        if callable(terminate):
+            try:
+                terminate()
+            except Exception:
+                pass
+        if page is not None:
+            try:
+                self._tab_view.close_page(page)
+            except Exception:
+                pass
+        if not self._views:
+            self._stack.set_visible_child_name("empty")
+        self._sync_toolbar()
+        reply({"ok": True, "closed": tab_id, "remaining_tabs": len(self._views)})
 
     # ── consent ─────────────────────────────────────────────────────────
     #
@@ -949,12 +1255,36 @@ class BrowserPane(Gtk.Box):
         view.get_user_content_manager().add_script(WebKit_.UserScript.new(
             _CONSOLE_CAPTURE, WebKit_.UserContentInjectedFrames.TOP_FRAME,
             WebKit_.UserScriptInjectionTime.START, None, None))
+        view._helios_dialogs = []
         view.connect("load-changed", self._on_load_changed)
         view.connect("load-failed", self._on_load_failed)
         view.connect("create", self._on_create)
+        view.connect("script-dialog", self._on_script_dialog)
+        view.connect("web-process-terminated", self._on_web_process_terminated)
         for prop in ("title", "uri", "is-loading"):
             view.connect(f"notify::{prop}", self._on_view_changed)
         return view
+
+    def _on_script_dialog(self, view, dialog) -> bool:
+        """Capture alert/confirm/prompt messages instead of stalling JS eval."""
+        try:
+            msg = str(dialog.get_message() or "")
+            kind = str(dialog.get_dialog_type().value_nick)
+            dialogs = getattr(view, "_helios_dialogs", None)
+            if isinstance(dialogs, list):
+                dialogs.append({"type": kind, "message": msg[:500]})
+                if len(dialogs) > 20:
+                    del dialogs[:-20]
+            if kind == "confirm":
+                dialog.confirm_set_confirmed(True)
+            elif kind == "prompt":
+                dialog.prompt_set_text(dialog.prompt_get_default_text() or "")
+        except Exception:
+            pass
+        return True
+
+    def _on_web_process_terminated(self, view, _reason) -> None:
+        self._settle(view, "failed: web process terminated")
 
     def _add_tab(self, view):
         view._helios_tab_id = uuid4().hex
@@ -972,13 +1302,22 @@ class BrowserPane(Gtk.Box):
         """
         if on_loaded is not None:
             fired = []
+            timer_id = [0]
 
             def settle(status: str) -> None:
                 if not fired:
                     fired.append(status)
+                    tid = timer_id[0]
+                    if tid:
+                        timer_id[0] = 0
+                        try:
+                            GLib.source_remove(tid)
+                        except Exception:
+                            pass
                     on_loaded(status)
 
             def give_up() -> bool:
+                timer_id[0] = 0
                 waiters = self._waiters.get(view, [])
                 if settle in waiters:
                     waiters.remove(settle)
@@ -986,7 +1325,7 @@ class BrowserPane(Gtk.Box):
                 return False
 
             self._waiters.setdefault(view, []).append(settle)
-            GLib.timeout_add(_LOAD_TIMEOUT_MS, give_up)
+            timer_id[0] = GLib.timeout_add(_LOAD_TIMEOUT_MS, give_up)
         start()
 
     def _settle(self, view, status: str) -> None:
@@ -1014,6 +1353,8 @@ class BrowserPane(Gtk.Box):
     def _on_create(self, view, _action):
         """Links that target a new window open as a tab beside their opener."""
         child = self._add_tab(self._new_view(related=view))
+        if getattr(view, "_helios_grant", None):
+            child._helios_grant = view._helios_grant
         self._tab_view.set_selected_page(self._tab_view.get_page(child))
         return child
 

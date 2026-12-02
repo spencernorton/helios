@@ -41,7 +41,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from helios.backend import mission_store
+from helios.backend import mission_store, notifications
 from helios.backend.latest_worker import LatestTaskRunner
 from helios.backend.process.env_scrub import scrubbed_child_env
 from helios.backend.ui_state import store as ui_state_store
@@ -486,8 +486,24 @@ class MissionPane(Gtk.Box):
             prev = self._prev_derived_state.get(mission.slug)
             if state == "gated" and prev != "gated":
                 self._notify_gate(mission)
+            elif state != "gated" and prev == "gated":
+                self._withdraw_gate(mission.slug)
+        # Withdraw gate notifications for missions that disappeared or are no
+        # longer gated so stale cards never linger in the desktop tray.
+        for slug, prev_state in self._prev_derived_state.items():
+            if prev_state == "gated" and current.get(slug) != "gated":
+                self._withdraw_gate(slug)
         self._prev_derived_state = current
         self._seen_first_snapshot = True
+
+    def _withdraw_gate(self, slug: str) -> None:
+        root = self.get_root()
+        app = root.get_application() if root is not None else None
+        if app is None:
+            return
+        notifications.NotificationLedger().withdraw_for_mission(
+            app.withdraw_notification, slug,
+        )
 
     def _notify_gate(self, mission: mission_store.Mission) -> None:
         phase = mission_store.gated_phase(mission)
@@ -508,7 +524,11 @@ class MissionPane(Gtk.Box):
             pass
         if app is not None:
             try:
-                app.send_notification(f"helios-mission-gate-{mission.slug}", note)
+                nid = notifications.mission_gate_id(mission.slug)
+                app.send_notification(nid, note)
+                notifications.NotificationLedger().record(
+                    nid, kind=notifications.KIND_MISSION_GATE, target=mission.slug,
+                )
             except Exception:
                 pass
 

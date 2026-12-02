@@ -363,3 +363,44 @@ def test_text_without_a_known_type_is_shown_as_text():
     assert _mime("/p/main.rs", "fn main() {} // é".encode()) == "text/plain; charset=utf-8"
     assert _mime("/p/report.html", b"<h1>") == "text/html"
     assert _mime("/p/blob.bin", b"\x00\x01binary") == "application/octet-stream"
+
+
+def test_snapshot_phantom_cursor_interactions_and_tab_close(tmp_path, monkeypatch):
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "app.html").write_text(
+        """<!doctype html>
+        <title>Interactive App</title>
+        <input id="name" placeholder="Your name">
+        <select id="env"><option value="dev">Development</option><option value="prod">Production</option></select>
+        <button id="go" onclick="document.getElementById('out').textContent = document.getElementById('name').value + ':' + document.getElementById('env').value">Submit</button>
+        <div id="out"></div>
+        """
+    )
+    pane = _pane(tmp_path, monkeypatch)
+    opened = _call(pane, "browser_open", url="app.html")
+    assert opened["ok"]
+    tab = opened["tab"]
+
+    snap = _call(pane, "browser_snapshot", tab=tab)
+    assert snap["ok"]
+    by_tag = {el["tag"]: el["ref"] for el in snap["elements"]}
+    assert {"input", "select", "button"} <= set(by_tag)
+
+    typed = _call(pane, "browser_type", tab=tab, ref=by_tag["input"], text="Helios")
+    assert typed["ok"]
+
+    selected = _call(pane, "browser_select", tab=tab, ref=by_tag["select"], label="Production")
+    assert selected["ok"] and selected["value"] == "prod"
+
+    clicked = _call(pane, "browser_click", tab=tab, ref=by_tag["button"])
+    assert clicked["ok"]
+
+    waited = _call(pane, "browser_wait_for", tab=tab, text="Helios:prod", timeout_ms=3000)
+    assert waited["ok"] and waited["matched"] is True
+
+    # Confirm the phantom cursor shadow host was injected on the page.
+    has_phantom = _call(pane, "browser_eval", tab=tab, expression="Boolean(document.getElementById('__helios_phantom_host'))")
+    assert has_phantom["ok"] and has_phantom["value"] is True
+
+    closed = _call(pane, "browser_close_tab", tab=tab)
+    assert closed["ok"] and closed["closed"] == tab and closed["remaining_tabs"] == 0

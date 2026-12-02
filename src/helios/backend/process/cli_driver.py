@@ -1568,6 +1568,14 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         if self._permission_mode == AUTONOMY_MODE:
             self._respond_to_tool_approval(req_id, req, allow=True)
             return
+        # Read-only Helios browser/inspection tools already enforce per-host
+        # and OS opt-in consent inside Helios itself; allow them cleanly
+        # without double-prompting or blocking Plan mode.
+        if tool_name.startswith(f"mcp__{browser_tools.MCP_SERVER_NAME}__"):
+            short_tool = tool_name.removeprefix(f"mcp__{browser_tools.MCP_SERVER_NAME}__")
+            if short_tool in browser_tools.READ_ONLY_TOOLS:
+                self._respond_to_tool_approval(req_id, req, allow=True)
+                return
         if self._permission_mode in {"dontAsk", "plan"}:
             # Plan mode is read-only: the CLI auto-allows reads, so anything
             # that reaches here is a write the plan has not been approved for.
