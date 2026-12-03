@@ -4,6 +4,11 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.127.1 — 2026-12-03
+
+### Fixes
+- **Agent Dock showed another chat's subagents:** after 0.127.0 a new chat, and any chat you switched to, kept the previous chat's subagent strip on screen. 0.127.0 stopped building the plan pane, and the helpers that reset the dock on a chat switch, a new chat or a new turn still required it, so they returned before clearing the dock. The dock is now reset and re-projected for the visible chat whether or not the plan pane exists.
+
 ## 0.127.0 — 2026-12-03
 
 ### Highlights
