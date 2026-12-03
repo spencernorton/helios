@@ -165,3 +165,99 @@ def test_a_finished_background_fan_out_clears_its_caption(monkeypatch) -> None:
     MainWindow._on_native_agents_updated(window, driver, {"a": {"status": "complete"}})
 
     assert pushed == [("agent", "1 subagent running"), ("idle", "")]
+
+
+# ── The window as it really is: no plan pane ─────────────────────────────
+#
+# The workspace drawer stopped building PlanPane (0.127.0), so MainWindow has
+# no `_plan` at all. The reset/rebind/turn-start helpers still demanded one and
+# returned before touching the dock, while `_on_native_agents_updated` kept
+# painting it. One chat's subagents then stayed on screen in every chat opened
+# after it, including a brand-new one. Every fake above supplies `_plan`, which
+# is exactly why none of them noticed.
+
+
+def _window_without_plan(driver):
+    dock = _Sink()
+    window = types.SimpleNamespace(
+        _destroyed=False,
+        _driver=driver,
+        _drv_is_current=lambda candidate: candidate is window._driver,
+        _agent_activity=AgentActivityModel(),
+        _agent_dock=dock,
+        _goal_strip=types.SimpleNamespace(clear_native_goal=lambda: None),
+        _clear_busy_ui=lambda: None,
+        _sync_effort_sensitivity=lambda: None,
+        _sync_execution_control=lambda: None,
+    )
+
+    def bind_current(candidate) -> None:
+        window._driver = candidate
+
+    window._driver_manager = types.SimpleNamespace(bind_current=bind_current)
+    return window, dock
+
+
+def test_a_new_chat_does_not_show_the_previous_chats_agents(monkeypatch) -> None:
+    monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
+    previous = _Driver()
+    window, dock = _window_without_plan(previous)
+    MainWindow._on_native_agents_updated(window, previous, previous.snapshot)
+    assert [item.actor_id for item in dock.snapshots[-1].activities] == ["child"]
+
+    # `_show_fresh_chat_ui` unbinds the visible driver exactly like this.
+    MainWindow._bind_visible_driver(window, None)
+
+    assert dock.snapshots[-1].activities == (), (
+        "the fresh chat kept the previous chat's subagents on screen"
+    )
+
+
+def test_switching_chats_shows_only_the_new_chats_agents(monkeypatch) -> None:
+    monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
+    first = _Driver()
+    second = _Driver()
+    second.session_id = "second-root"
+    second._helios_work_id = "work-two"
+    second.snapshot = {"other": {"status": "running", "name": "Tester"}}
+    window, dock = _window_without_plan(first)
+    MainWindow._on_native_agents_updated(window, first, first.snapshot)
+
+    # What both `_bind_visible_driver` and `_on_session_selected` run when a
+    # sidebar click lands on a chat whose driver is still live.
+    window._driver = second
+    MainWindow._sync_visible_agent_activity(window, second)
+
+    assert [item.actor_id for item in dock.snapshots[-1].activities] == ["other"]
+    assert dock.snapshots[-1].scope.work_id == "work-two"
+
+
+def test_a_new_root_turn_clears_the_last_turns_agents_without_a_plan_pane(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
+    driver = _Driver()
+    window, dock = _window_without_plan(driver)
+    MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
+
+    driver.observed_agent_root_turn_id = "turn-two"
+    MainWindow._on_native_turn_status(
+        window,
+        driver,
+        {"status": "inProgress", "turnId": "turn-two"},
+    )
+
+    assert dock.snapshots[-1].scope.root_turn_id == "turn-two"
+    assert dock.snapshots[-1].activities == ()
+
+
+def test_an_unowned_snapshot_clears_the_dock_without_a_plan_pane(monkeypatch) -> None:
+    monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
+    driver = _Driver()
+    window, dock = _window_without_plan(driver)
+    MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
+    driver._helios_work_id = ""
+
+    MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
+
+    assert dock.snapshots[-1].activities == ()

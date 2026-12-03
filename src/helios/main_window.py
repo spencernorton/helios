@@ -3710,37 +3710,42 @@ class MainWindow(
             return
         dock.set_spend(snapshot)
 
+    def _project_agent_activity(self, snapshot) -> None:
+        """Paint one actor snapshot on the dock, and the plan pane if built.
+
+        The plan pane is optional: the workspace drawer stopped building it in
+        0.127.0. Requiring it here made every reset, rebind and turn start
+        return before touching the dock, so one chat's subagents stayed on
+        screen in every chat opened after it, a fresh one included.
+        """
+        dock = getattr(self, "_agent_dock", None)
+        if dock is not None:
+            dock.set_snapshot(snapshot)
+        plan = getattr(self, "_plan", None)
+        if plan is not None:
+            plan.show_agent_activity(snapshot)
+
     def _reset_observed_agent_activity(self) -> None:
         model = getattr(self, "_agent_activity", None)
-        dock = getattr(self, "_agent_dock", None)
-        plan = getattr(self, "_plan", None)
-        if model is None or dock is None or plan is None:
+        if model is None or getattr(self, "_agent_dock", None) is None:
             return
-        snapshot = model.reset()
-        dock.set_snapshot(snapshot)
-        plan.show_agent_activity(snapshot)
+        MainWindow._project_agent_activity(self, model.reset())
 
     def _begin_observed_agent_scope(self, driver, root_turn_id: str) -> None:
         model = getattr(self, "_agent_activity", None)
-        dock = getattr(self, "_agent_dock", None)
-        plan = getattr(self, "_plan", None)
-        if model is None or dock is None or plan is None:
+        if model is None or getattr(self, "_agent_dock", None) is None:
             return
         scope = MainWindow._observed_agent_scope(self, driver, root_turn_id)
         if scope is None:
             MainWindow._reset_observed_agent_activity(self)
             return
-        snapshot = model.begin_scope(scope)
-        dock.set_snapshot(snapshot)
-        plan.show_agent_activity(snapshot)
+        MainWindow._project_agent_activity(self, model.begin_scope(scope))
 
     def _sync_visible_agent_activity(self, driver) -> None:
         """Reproject a live Codex driver's current observed turn on rebind."""
 
         model = getattr(self, "_agent_activity", None)
-        dock = getattr(self, "_agent_dock", None)
-        plan = getattr(self, "_plan", None)
-        if model is None or dock is None or plan is None:
+        if model is None or getattr(self, "_agent_dock", None) is None:
             return
         snapshot = model.reset()
         if driver is not None:
@@ -3749,8 +3754,7 @@ class MainWindow(
             if scope is not None and callable(reader):
                 model.begin_scope(scope)
                 snapshot = model.observe(scope, reader())
-        dock.set_snapshot(snapshot)
-        plan.show_agent_activity(snapshot)
+        MainWindow._project_agent_activity(self, snapshot)
 
     def _on_composer_send(self, _composer, text: str) -> None:
         current_sid = str(
@@ -6413,10 +6417,7 @@ class MainWindow(
                 if callable(getattr(drv, "stop_task", None))
                 else None
             )
-        self._agent_dock.set_snapshot(projected)
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.show_agent_activity(projected)
+        MainWindow._project_agent_activity(self, projected)
 
     def _on_agent_stop_requested(self, actor_id: str) -> None:
         """Dock stop button: stop one subagent, not the session."""
