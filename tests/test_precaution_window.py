@@ -18,6 +18,9 @@ from helios import window_precaution  # noqa: E402
 from helios.backend.process.codex_misalignment import (  # noqa: E402
     parse_misalignment_block,
 )
+from helios.backend.process.codex_app_driver import (  # noqa: E402
+    NATIVE_DELIVERY_REJECTED,
+)
 from helios.backend.process.message_queue import MessageDelivery  # noqa: E402
 from helios.main_window import MainWindow  # noqa: E402
 from helios.window_precaution import WindowPrecautionMixin as Mixin  # noqa: E402
@@ -79,6 +82,9 @@ class _Transcript:
         card = _Card(block, **callbacks)
         self.cards.append(card)
         return card
+
+    def holds_precaution_card(self, card) -> bool:
+        return card.parent is not None
 
     def remove_precaution_card(self, card) -> None:
         self.removed.append(card)
@@ -152,49 +158,27 @@ def _window(current):
     return win
 
 
-@pytest.fixture
-def idle(monkeypatch):
-    callbacks = []
-    monkeypatch.setattr(
-        window_precaution.GLib,
-        "idle_add",
-        lambda fn, *args: callbacks.append((fn, args)) or 1,
-    )
-    return callbacks
-
-
-def test_visible_block_shows_one_card_and_returns_queued_rows(monkeypatch, idle):
+def test_visible_block_shows_one_card():
     block = _block()
     drv = _Driver(block)
-    drv.queue = [(4, "written during the blocked turn")]
     win = _window(drv)
-    preserved = []
-
-    def _preserve(_self, d, **_kw):
-        preserved.append(d)
-        d.queue.clear()
-        return 1
-
-    monkeypatch.setattr(MainWindow, "_preserve_driver_queue", _preserve)
 
     Mixin._on_codex_misalignment_blocked(win, drv, block)
     Mixin._on_codex_misalignment_blocked(win, drv, block)  # duplicate report
-    for fn, args in idle:
-        fn(*args)
 
     assert [card.block for card in win._transcript.cards] == [block]
     assert win._misalignment_card == (drv, win._transcript.cards[0])
     assert win._toasts[0] == block.title
-    # Handed back once; the second idle finds the queue already drained.
-    assert preserved == [drv]
 
 
-def test_queue_return_waits_for_an_idle_driver(monkeypatch, idle):
+def test_blocked_queue_returns_from_the_terminal_result(monkeypatch):
+    # The block can arrive through App Server's `error` notification while the
+    # turn is still busy; the rows go back only once the result has settled.
     block = _block()
     drv = _Driver(block)
-    drv.queue = [(1, "later")]
-    drv.is_busy = True
+    drv.queue = [(4, "written during the blocked turn")]
     win = _window(drv)
+    win._destroyed = True  # stop _on_turn_result right after the hand-back
     preserved = []
     monkeypatch.setattr(
         MainWindow,
@@ -202,14 +186,16 @@ def test_queue_return_waits_for_an_idle_driver(monkeypatch, idle):
         lambda _self, d, **_kw: preserved.append(d) or 1,
     )
 
-    Mixin._on_codex_misalignment_blocked(win, drv, block)
-    for fn, args in idle:
-        fn(*args)
+    MainWindow._on_turn_result(win, drv, {"subtype": "error"})
+    assert preserved == [drv]
 
-    assert preserved == []
+    unblocked = _Driver(None)
+    unblocked.queue = [(5, "normal follow-up")]
+    MainWindow._on_turn_result(win, unblocked, {"subtype": "success"})
+    assert preserved == [drv]
 
 
-def test_background_block_toasts_without_a_card(idle):
+def test_background_block_toasts_without_a_card():
     block = _block()
     drv = _Driver(block)
     win = _window(current=None)
@@ -220,7 +206,7 @@ def test_background_block_toasts_without_a_card(idle):
     assert "background" in win._toasts[0]
 
 
-def test_findings_for_the_same_turn_replace_a_bare_card(idle):
+def test_findings_for_the_same_turn_replace_a_bare_card():
     bare = _block()
     drv = _Driver(bare)
     win = _window(drv)
@@ -435,3 +421,52 @@ def test_a_later_turn_resolves_the_card():
     Mixin._on_codex_misalignment_cleared(win, drv, block)
     assert card.resolved and card.status == window_precaution.CONTINUED_STATUS
     assert win._misalignment_card is None
+
+
+@pytest.mark.parametrize(
+    "recover",
+    ["_return_native_pending_user", "_preserve_native_pending_user"],
+)
+def test_asynchronously_failed_continuation_never_becomes_a_draft(monkeypatch, recover):
+    # turn/start returned "pending" and its future rejected later: every
+    # recovery path that hands a failed native prompt back must drop the steer.
+    block = _block(findings=True)
+    drv = _Driver(block)
+    win = _window(drv)
+    card = _Card(block)
+    win._misalignment_card = (drv, card)
+    monkeypatch.setattr(MainWindow, "_execution_guard_for_driver", lambda *_a: "")
+    assert Mixin._send_misalignment_continuation(win, drv, block).pending
+    assert card.busy is True
+    drv._helios_native_delivery_state = NATIVE_DELIVERY_REJECTED
+
+    # The stand-in window has no composer or draft-bucket plumbing: reaching
+    # it would raise, so a clean False proves the text was discarded first.
+    assert getattr(MainWindow, recover)(win, drv) is False
+
+    assert win._native_pending_user == {}
+    assert win._misalignment_continuations == {}
+    assert card.busy is False
+
+
+def test_only_the_staged_steer_is_claimed():
+    block = _block(findings=True)
+    drv = _Driver(block)
+    win = _window(drv)
+    win._misalignment_continuations = {id(drv): (drv, STEER, block)}
+
+    assert not Mixin._consume_failed_continuation(win, drv, "the user's own draft")
+    assert not Mixin._consume_failed_continuation(win, _Driver(block), STEER)
+    assert Mixin._consume_failed_continuation(win, drv, STEER)
+    assert win._misalignment_continuations == {}
+
+
+def test_a_started_continuation_forgets_its_staging():
+    block = _block(findings=True)
+    drv = _Driver(block)
+    win = _window(drv)
+    win._misalignment_continuations = {id(drv): (drv, STEER, block)}
+
+    Mixin._on_codex_misalignment_cleared(win, drv, block)
+
+    assert win._misalignment_continuations == {}

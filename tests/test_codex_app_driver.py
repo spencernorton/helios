@@ -3746,3 +3746,67 @@ def test_other_failures_do_not_latch_a_misalignment_block(driver_factory):
     assert (queued, "next") not in driver.queued_messages()
     assert len(_turn_starts(hub)) == 2
     driver.stop(interrupt=False)
+
+
+def test_late_error_for_a_retired_misalignment_turn_is_ignored(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    blocked = []
+    driver.connect("misalignment-blocked", lambda _driver, block: blocked.append(block))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    _fail_turn_with(driver, _misalignment_error(_misalignment_findings()))
+    hub.request_results["turn/start"] = {"turn": {"id": "turn-continued"}}
+    driver.continue_after_misalignment(driver.misalignment_block)
+    _drain_main_context()
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_TURN_STATUS,
+            payload={"status": "inProgress", "turnId": "turn-continued"},
+        )
+    )
+    assert driver.misalignment_block is None
+
+    # App Server's standalone `error` notification is not stale-fenced.
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_TURN_STATUS,
+            payload={
+                "status": "failed",
+                "turnId": "turn-native",
+                "error": _misalignment_error(),
+            },
+        )
+    )
+
+    assert driver.misalignment_block is None
+    assert len(blocked) == 1
+    driver.stop(interrupt=False)
+
+
+def test_a_later_successful_turn_clears_a_stale_block(driver_factory):
+    from helios.backend.process.codex_misalignment import parse_misalignment_block
+
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    cleared = []
+    driver.connect("misalignment-cleared", lambda _driver, block: cleared.append(block))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    stale = parse_misalignment_block(
+        _misalignment_error(), thread_id="thread-native", turn_id="turn-old"
+    )
+    driver._misalignment_block = stale
+
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_RESULT,
+            payload={"subtype": "success", "usage": {}},
+        )
+    )
+
+    assert driver.misalignment_block is None
+    assert cleared == [stale]
+    driver.stop(interrupt=False)

@@ -1,5 +1,27 @@
 # Helios — Session Journal
 
+## 2026-12-03 — GPT chats OpenAI stops as a precaution get a way forward
+
+- **Bug:** OpenAI's misalignment monitor can fail a Codex turn with `codexErrorInfo: misalignmentPolicyViolation` ("This request was blocked by our safety systems. Reason: Potentially unintended activity."). Helios printed the message, twice (App Server's `error` notification and `turn/completed` each produced a line), then sent every retry, and every queued row, into the same thread, which OpenAI blocks again. The only way out was abandoning the chat. App Server attaches the block's public findings (`TurnError.misalignment`: `detailedExplanation`, `steer.message`) to the live notification only, because Codex never writes them to rollout storage, and Helios discarded them.
+- **Fix:**
+  - `backend/process/codex_misalignment.py` parses the block with upstream's bounds (explanation ≤ 64 KiB, steer ≤ 1 KiB, both measured in bytes; review needs a thread and turn) and builds the continuation metadata.
+  - `CodexAppServerDriver` latches it: `misalignment_block` and the `misalignment-blocked` and `misalignment-cleared` signals. It refuses ordinary sends and queue flushes into the thread. `continue_after_misalignment()` sends only OpenAI's steer, with `responsesapiClientMetadata.misalignment_override = {"timestamp":<ms>}`, as Codex's own client does (`tui/src/app/misalignment_policy.rs`). The latch clears when a later turn starts.
+  - `WindowPrecautionMixin` renders `widgets/precaution_card.py`:
+    - *Review and continue…* appears only when OpenAI offered findings. The findings are shown expanded, and continuing needs an explicit confirmation. The steer is staged as the pending native turn, so `prompt-accepted` records it, and a refusal never lands in the composer.
+    - *Continue in a new thread* calls `_execute_in_place_model_switch(fresh_thread=True)`. The provider and model stay the same, a fresh native binding is forced, and the continuity capsule carries the context.
+    - *New chat* opens an empty chat in the same folder.
+  - The duplicate error line is suppressed. Queued rows go back to the composer. A typed send to the blocked chat is refused before the pre-turn checkpoint. The card returns when you reopen the chat, and it is deferred until the history finishes batching in.
+- **Tests:**
+  - `tests/test_codex_misalignment.py` (backend lane): parsing, bounds, merge rule, metadata shape.
+  - `tests/test_codex_app_driver.py`: latch, refusal, kept queue, the exact continuation `turn/start`, stale and unoffered reviews, other failures left alone.
+  - `tests/test_precaution_window.py`: card lifecycle, echo suppression in `_on_driver_error`, continuation staging and refusal, fresh-thread arguments, new chat.
+  - `tests/test_precaution_card.py`: real widget, button sets, resolved and busy states, deferral during bulk load.
+- **Review:** a cross-model review found three timing gaps, all now fixed, each with a test that fails without its fix:
+  - Queued rows go back from the terminal result, not an idle callback that could fire while the turn was still busy.
+  - A late `error` notification for a turn whose block was already retired is ignored, and a later successful turn clears any stale latch.
+  - A continuation whose dispatch fails asynchronously is discarded by both native recovery helpers instead of coming back as a draft.
+- **Validation:** see the pull request.
+
 ## 2026-12-03 — Agent Dock no longer carries one chat's subagents into the next
 
 - **Bug:** after 0.127.0 a new chat (and any chat switched to) kept showing the previous chat's subagent strip. #96 stopped building `PlanPane`, so `MainWindow` has no `_plan`, but `_reset_observed_agent_activity`, `_begin_observed_agent_scope` and `_sync_visible_agent_activity` still required one and returned before touching the dock. `_on_native_agents_updated` kept painting the dock, so nothing ever cleared it: not `_show_fresh_chat_ui` → `_bind_visible_driver(None)`, not a sidebar switch, not a new root turn, not the visible driver exiting.

@@ -4356,6 +4356,10 @@ class MainWindow(
         text = MainWindow._take_native_pending_user(self, drv)
         if text is None:
             return False
+        if WindowPrecautionMixin._consume_failed_continuation(self, drv, text):
+            # OpenAI's continuation request, not the user's draft: a failed
+            # dispatch must never put it in the composer or a draft bucket.
+            return False
         anchor = MainWindow._take_native_recovery_anchor(self, drv)
         if state not in (
             "",
@@ -4412,6 +4416,10 @@ class MainWindow(
             return False
         text = MainWindow._take_native_pending_user(self, drv)
         if text is None:
+            return False
+        if WindowPrecautionMixin._consume_failed_continuation(self, drv, text):
+            # OpenAI's continuation request, not the user's draft: a failed
+            # dispatch must never put it in the composer or a draft bucket.
             return False
         anchor = MainWindow._take_native_recovery_anchor(self, drv)
         if state not in (
@@ -5540,6 +5548,11 @@ class MainWindow(
             # This is a local pause, not a user Stop or a Work-wide breaker.
             # Drain unsent input before accepting follow-ups; an idle driver
             # with a retained FIFO would reject every new direct send.
+            MainWindow._preserve_driver_queue(self, drv)
+        if getattr(drv, "misalignment_block", None) is not None and drv.queued_messages():
+            # OpenAI blocked this thread and the driver kept its queue instead
+            # of flushing it there. The turn has settled (busy is clear by the
+            # time "result" fires), so hand the rows back now.
             MainWindow._preserve_driver_queue(self, drv)
         if self._destroyed:
             # Closing: don't touch widgets and don't post a "finished"

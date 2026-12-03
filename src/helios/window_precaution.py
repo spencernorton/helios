@@ -22,7 +22,7 @@ from __future__ import annotations
 import gi
 
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw  # noqa: E402
 
 from helios.backend import model_catalog
 from helios.backend.process.codex_misalignment import MisalignmentBlock
@@ -54,10 +54,10 @@ class WindowPrecautionMixin:
 
         if getattr(self, "_destroyed", False):
             return
-        # The driver stops flushing its queue into a blocked thread. Return
-        # those rows once the failed turn settles (its result is dispatched in
-        # this same main-loop callback, so the idle runs after it).
-        GLib.idle_add(WindowPrecautionMixin._return_blocked_queue, self, drv)
+        # Rows queued during the blocked turn are handed back from the
+        # terminal result (MainWindow._on_turn_result), once the turn has
+        # settled; the block can arrive through App Server's ``error``
+        # notification well before that.
         if not self._drv_is_current(drv):
             self._toast(
                 "OpenAI paused a GPT chat in the background as a precaution. "
@@ -71,6 +71,9 @@ class WindowPrecautionMixin:
     def _on_codex_misalignment_cleared(self, drv, block: MisalignmentBlock) -> None:
         """A later turn started: the card's actions no longer apply."""
 
+        pending = getattr(self, "_misalignment_continuations", None)
+        if isinstance(pending, dict):
+            pending.pop(id(drv), None)
         current = getattr(self, "_misalignment_card", None)
         if current is None:
             return
@@ -97,14 +100,27 @@ class WindowPrecautionMixin:
             return "refusal"
         return ""
 
-    def _return_blocked_queue(self, drv) -> bool:
-        if getattr(self, "_destroyed", False):
+    def _consume_failed_continuation(self, drv, text: str) -> bool:
+        """Claim a pending native prompt that was OpenAI's steer, not a draft.
+
+        Called wherever MainWindow takes back a native prompt that failed
+        before acceptance (synchronous refusal, asynchronous rejection, exit,
+        close). Returns True when ``text`` was this driver's staged
+        continuation, which is then discarded and its card's actions handed
+        back.
+        """
+
+        pending = getattr(self, "_misalignment_continuations", None)
+        if not isinstance(pending, dict):
             return False
-        if getattr(drv, "misalignment_block", None) is None or drv.is_busy:
+        entry = pending.get(id(drv))
+        if entry is None or entry[0] is not drv or entry[1] != text:
             return False
-        if drv.queued_messages():
-            _mw().MainWindow._preserve_driver_queue(self, drv)
-        return False
+        del pending[id(drv)]
+        card = WindowPrecautionMixin._current_misalignment_card(self, drv, entry[2])
+        if card is not None:
+            card.set_busy(False)
+        return True
 
     # ── card ──
 
@@ -117,7 +133,7 @@ class WindowPrecautionMixin:
         current = getattr(self, "_misalignment_card", None)
         if current is not None:
             card_drv, card = current
-            if card.get_parent() is not None and not card.resolved:
+            if self._transcript.holds_precaution_card(card) and not card.resolved:
                 if card_drv is drv and card.block == block:
                     return
                 if card_drv is drv:
@@ -159,9 +175,9 @@ class WindowPrecautionMixin:
             return
         dialog = Adw.AlertDialog.new(
             "Continue this chat?",
-            "Only continue if OpenAI's findings match what you asked the agent "
-            "to do. Helios will send OpenAI's continuation request as your next "
-            f"message:\n\n“{block.continuation}”",
+            "Only continue if the activity OpenAI flagged is something you "
+            "asked the agent to do. Helios will send OpenAI's continuation "
+            f"request as your next message:\n\n“{block.continuation}”",
         )
         dialog.add_response("cancel", "Back")
         dialog.add_response("continue", "Acknowledge and continue")
@@ -207,6 +223,13 @@ class WindowPrecautionMixin:
         self._activity.set_activity(STATE_THINKING)
         text = block.continuation
         self._native_pending_user[id(drv)] = (drv, text)
+        # Marks the staged prompt as OpenAI's steer for every failure path
+        # (see _consume_failed_continuation); cleared once the turn starts.
+        pending = getattr(self, "_misalignment_continuations", None)
+        if not isinstance(pending, dict):
+            pending = {}
+            self._misalignment_continuations = pending
+        pending[id(drv)] = (drv, text, block)
         admissions = getattr(self, "_provider_dispatch_in_progress", None)
         if not isinstance(admissions, set):
             admissions = set()
@@ -220,6 +243,7 @@ class WindowPrecautionMixin:
             delivery = MessageDelivery("pending" if drv.is_busy else "rejected")
         if delivery.rejected or delivery.uncertain:
             mw._take_native_pending_user(self, drv)
+            pending.pop(id(drv), None)
             if delivery.uncertain:
                 _log.warning(
                     "misalignment continuation has unknown delivery; not retried"

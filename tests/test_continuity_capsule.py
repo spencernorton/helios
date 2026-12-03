@@ -1224,3 +1224,52 @@ def test_product_brief_guardrails_and_reference_artifacts_carry_across_model_swi
         assert len(prep.carryover_images) == 1
     finally:
         store.close()
+
+
+def test_same_model_openai_fresh_thread_carries_the_blocked_conversation(tmp_path):
+    """Precaution recovery: "Continue in a new thread" keeps provider and model.
+
+    OpenAI refuses further input to a thread its misalignment monitor blocked,
+    so Helios forces a fresh native binding for the same GPT model. The first
+    prompt on it must carry what the blocked thread knew.
+    """
+    store = WorkStore(tmp_path / "work" / "work.db")
+    coord = WorkCoordinator(store)
+    try:
+        work = coord.ensure_work(cwd="/repo", lead_provider="openai", objective="Tidy fixtures")
+        coord.enable_continuity(work.work_id)
+        p1 = coord.bind_participant(
+            work.work_id,
+            "openai",
+            native_id="thread-blocked",
+            model="gpt-demo",
+        )
+        drv1 = SimpleNamespace(model="gpt-demo")
+        tag_driver(drv1, p1)
+        coord.record_user_message(drv1, "Rename FIXTURE_ALPHA across the suite.")
+        t1 = Turn(role="assistant", model="gpt-demo")
+        t1.text_parts.append("FIXTURE_ALPHA renamed in 12 files.")
+        coord.record_turn(drv1, t1)
+
+        p2, b2 = coord.activate_model_binding(
+            work.work_id,
+            "openai",
+            model="gpt-demo",
+            force_fresh=True,
+        )
+        assert b2 is None
+        assert p2.native_id == ""
+        assert p2.generation == p1.generation + 1
+
+        prepared = coord.prepare_prompt(
+            work_id=work.work_id,
+            provider="openai",
+            model="gpt-demo",
+            text="Now update the docs.",
+            goal=None,
+        )
+        assert isinstance(prepared, PreparedPrompt)
+        assert "FIXTURE_ALPHA renamed in 12 files." in prepared.text
+        assert "Now update the docs." in prepared.text
+    finally:
+        store.close()

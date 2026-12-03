@@ -13,6 +13,7 @@ import copy
 import os
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
@@ -369,6 +370,10 @@ class CodexAppServerDriver(CodexCliDriver):
         # the thread is refused until a later turn starts; only the reviewed
         # continuation (continue_after_misalignment) may start that turn.
         self._misalignment_block: misalignment.MisalignmentBlock | None = None
+        # Turns whose block a later turn already retired. App Server's
+        # standalone ``error`` notification is not fenced like
+        # ``turn/completed``; a late one must not re-latch a resolved block.
+        self._retired_misalignment_turns: deque[str] = deque(maxlen=32)
         self._budget_interrupt_required = False
         self._budget_interrupt_generation = 0
         self._budget_interrupt_source_id = 0
@@ -2991,6 +2996,10 @@ class CodexAppServerDriver(CodexCliDriver):
             self._note_misalignment_error(payload.get("error"), terminal_turn_id)
             budget_exceeded = _is_session_budget_exceeded(payload)
             provider_status = str(payload.get("subtype") or "unknown")
+            if provider_status == "success":
+                # A later turn completed normally: whatever block an older
+                # turn left behind no longer governs this thread.
+                self._clear_misalignment_for_turn(terminal_turn_id)
             if (
                 self.execution_attempt_id
                 and terminal_turn_id
@@ -3263,10 +3272,14 @@ class CodexAppServerDriver(CodexCliDriver):
     def _note_misalignment_error(self, error: Any, turn_id: str) -> None:
         """Latch an OpenAI precaution block and announce it once per update."""
 
+        turn_id = turn_id or self._app_turn_id or self._app_acc.turn_id or ""
+        if turn_id and turn_id in self._retired_misalignment_turns:
+            _log.info("ignored late misalignment error for retired turn %s", turn_id)
+            return
         block = misalignment.parse_misalignment_block(
             error,
             thread_id=self.session_id or self._app_acc.thread_id or "",
-            turn_id=turn_id or self._app_turn_id or self._app_acc.turn_id or "",
+            turn_id=turn_id,
         )
         if block is None:
             return
@@ -3278,8 +3291,9 @@ class CodexAppServerDriver(CodexCliDriver):
             return
         self._misalignment_block = merged
         _log.warning(
-            "Codex turn %s blocked by OpenAI misalignment monitor "
+            "Codex thread %s turn %s blocked by OpenAI misalignment monitor "
             "(type=%s, findings=%s, continuable=%s)",
+            merged.thread_id or "<unknown>",
             merged.turn_id or "<unknown>",
             merged.error_type or "<none>",
             merged.reviewable,
@@ -3294,6 +3308,8 @@ class CodexAppServerDriver(CodexCliDriver):
         if block is None or not turn_id or turn_id == block.turn_id:
             return
         self._misalignment_block = None
+        if block.turn_id:
+            self._retired_misalignment_turns.append(block.turn_id)
         self.emit("misalignment-cleared", block)
 
     def _mark_token_budget_exhausted(self, *, interrupt_active: bool) -> None:

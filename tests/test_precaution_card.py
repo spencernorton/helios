@@ -18,7 +18,9 @@ from helios.backend.process.codex_misalignment import (  # noqa: E402
     STOPPED_TITLE,
     parse_misalignment_block,
 )
+from helios.backend.transcript import Turn  # noqa: E402
 from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
+from helios.widgets.transcript_view import TranscriptView  # noqa: E402
 
 MESSAGE = (
     "This request was blocked by our safety systems. "
@@ -106,3 +108,40 @@ def test_busy_card_holds_its_buttons():
     assert all(not button.get_sensitive() for button in card.buttons.values())
     card.set_busy(False)
     assert all(button.get_sensitive() for button in card.buttons.values())
+
+
+def test_card_added_while_history_batches_in_lands_after_it():
+    # Reopening a blocked chat re-adds its card while set_session is still
+    # rendering history in idle batches; the card must follow that history.
+    view = TranscriptView()
+    view.show_live_session("/tmp/demo", "gpt-demo")
+    view._bulk_loading = True
+    card = view.append_precaution_card(_block(findings=False))
+
+    assert card.get_parent() is None
+    assert view.holds_precaution_card(card)
+
+    view.append_turn(Turn(role="user", text_parts=["history that was still loading"]))
+    view._finish_bulk_load()
+
+    assert card.get_parent() is view._list
+    assert view._list.get_last_child() is card
+    assert view.holds_precaution_card(card)
+
+    view.remove_precaution_card(card)
+    assert card.get_parent() is None
+    assert not view.holds_precaution_card(card)
+
+
+def test_deferred_card_is_dropped_with_the_session_it_belonged_to():
+    view = TranscriptView()
+    view.show_live_session("/tmp/demo", "gpt-demo")
+    view._bulk_loading = True
+    card = view.append_precaution_card(_block(findings=False))
+
+    view.remove_precaution_card(card)
+    assert not view.holds_precaution_card(card)
+
+    again = view.append_precaution_card(_block(findings=False))
+    view.set_session(None)  # switching chats clears pending tail rows too
+    assert not view.holds_precaution_card(again)

@@ -523,6 +523,28 @@ Codex* — Helios hands it to `codex login --with-api-key` on stdin and keeps
 no copy. Sign-in state comes from `codex login status`; Helios never reads
 `~/.codex/auth.json`.
 
+**A GPT chat says "Chat stopped as a precaution" or "Chat paused as a
+precaution".** OpenAI's safety monitor blocked the turn (the provider message
+reads "This request was blocked by our safety systems. Reason: Potentially
+unintended activity."). OpenAI refuses further messages in that thread, so
+Helios stops sending them there: a typed message stays in the composer, and
+messages queued during the turn are returned to it. The notice in the
+transcript offers the ways forward:
+
+- **Review and continue…** appears only when OpenAI sends its findings with
+  the block. The findings are shown in the notice. If the activity it flagged
+  is something you did ask for, confirm, and Helios sends OpenAI's own
+  continuation request as your next message so the chat carries on. OpenAI
+  delivers the findings only while the chat is open, so the button doesn't
+  come back after a restart.
+- **Continue in a new thread** starts a fresh GPT thread inside the same chat.
+  Your next message carries a summary of the conversation (the same context
+  hand-off a model switch uses; *Inspect context* on the divider shows it).
+- **New chat** starts an empty chat in the same folder.
+
+If you think the block was a mistake, report it to OpenAI with the time and
+the thread ID from the log line `blocked by OpenAI misalignment monitor`.
+
 **Where is the log?** Settings → Diagnostics, or
 `$HELIOS_STATE_DIR/logs/helios.log` (default `~/.helios/logs/helios.log`;
 rotates at 1 MB, three backups). `HELIOS_DEBUG=1 helios` from a terminal
