@@ -20,6 +20,9 @@
   - Queued rows go back from the terminal result, not an idle callback that could fire while the turn was still busy.
   - A late `error` notification for a turn whose block was already retired is ignored, and a later successful turn clears any stale latch.
   - A continuation whose dispatch fails asynchronously is discarded by both native recovery helpers instead of coming back as a draft.
+- **Re-review:** a second pass found two more gaps, also fixed and tested:
+  - Stop during the continuation's `turn/start` staged the steer as FIRST of a recovery anchor. Discarding the steer now retires that anchor and releases only the user's drafts, and `_restore_native_recovery_anchor_text` never re-inserts a staged steer.
+  - `show_live_session` and `set_session(None)` abandoned a running history render without clearing `_bulk_loading`, which would have parked a later card forever.
 - **Validation:** see the pull request.
 
 ## 2026-12-03 — Agent Dock no longer carries one chat's subagents into the next

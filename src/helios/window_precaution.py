@@ -117,6 +117,15 @@ class WindowPrecautionMixin:
         if entry is None or entry[0] is not drv or entry[1] != text:
             return False
         del pending[id(drv)]
+        mw = _mw().MainWindow
+        anchor = mw._native_recovery_anchor_for(self, drv)
+        if anchor is not None and anchor.text == text:
+            # Stop staged the steer as FIRST of a recovery boundary. Retire
+            # that boundary too, or a later rejection would restore the steer
+            # from it, and release the user's own drafts held behind it.
+            mw._take_native_recovery_anchor(self, drv)
+            if not getattr(self, "_destroyed", False) and self._drv_is_current(drv):
+                mw._restore_native_unsent_drafts(self, drv)
         card = WindowPrecautionMixin._current_misalignment_card(self, drv, entry[2])
         if card is not None:
             card.set_busy(False)

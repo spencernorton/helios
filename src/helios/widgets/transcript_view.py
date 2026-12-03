@@ -980,6 +980,9 @@ class TranscriptView(Gtk.Box):
         self._clear_streaming_bubble()
         self._queued_rows.clear()
         self._clear_content()
+        # Any history render in flight was abandoned with the token bump
+        # above; it will never reach _finish_bulk_load to clear this.
+        self._bulk_loading = False
         self._set_loading(False)  # nothing to bulk-load — show immediately
         self._scroller.set_child(self._clamp)
         self._banner.set_live(cwd=cwd, model=model)
@@ -1065,6 +1068,7 @@ class TranscriptView(Gtk.Box):
         self._clear_content()
 
         if session is None:
+            self._bulk_loading = False  # see show_live_session
             self._set_loading(False)
             self._scroller.set_child(self._empty)
             self._banner.clear()

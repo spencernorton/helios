@@ -4513,8 +4513,11 @@ class MainWindow(
             drafts = {}
             self._native_unsent_drafts = drafts
         bucket = drafts.setdefault(anchor.draft_key, [])
-        index = max(0, min(anchor.insertion_index, len(bucket)))
-        bucket.insert(index, anchor.text)
+        # FIRST may be OpenAI's precaution steer rather than the user's words:
+        # it is discarded, while the successors saved behind it still return.
+        if not WindowPrecautionMixin._consume_failed_continuation(self, drv, anchor.text):
+            index = max(0, min(anchor.insertion_index, len(bucket)))
+            bucket.insert(index, anchor.text)
         # Do not apply the normal 20-draft trim here: if the bucket is full,
         # dropping either FIRST or a successor would violate at-most-once/FIFO.
         if not force_background and not self._destroyed and self._drv_is_current(drv):

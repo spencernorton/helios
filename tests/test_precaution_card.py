@@ -145,3 +145,19 @@ def test_deferred_card_is_dropped_with_the_session_it_belonged_to():
     again = view.append_precaution_card(_block(findings=False))
     view.set_session(None)  # switching chats clears pending tail rows too
     assert not view.holds_precaution_card(again)
+
+
+@pytest.mark.parametrize("abandon", ["fresh chat", "no session"])
+def test_an_abandoned_history_load_does_not_hide_a_later_card(abandon):
+    view = TranscriptView()
+    view.show_live_session("/tmp/demo", "gpt-demo")
+    view._bulk_loading = True  # a history render was still batching in…
+    if abandon == "fresh chat":  # …when the user started a new chat
+        view.show_live_session("/tmp/demo", "gpt-demo")
+    else:
+        view.set_session(None)
+        view.show_live_session("/tmp/demo", "gpt-demo")
+
+    card = view.append_precaution_card(_block(findings=False))
+
+    assert card.get_parent() is view._list

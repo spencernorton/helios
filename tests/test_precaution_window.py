@@ -470,3 +470,58 @@ def test_a_started_continuation_forgets_its_staging():
     Mixin._on_codex_misalignment_cleared(win, drv, block)
 
     assert win._misalignment_continuations == {}
+
+
+def test_stop_staged_continuation_never_returns_from_its_recovery_anchor(monkeypatch):
+    # Stop while the continuation's turn/start is on the wire: the steer is
+    # FIRST of a recovery boundary and the user's follow-up sits behind it.
+    from helios.main_window import _NativeRecoveryAnchor
+
+    block = _block(findings=True)
+    drv = _Driver(block)
+    win = _window(drv)
+    card = _Card(block)
+    win._misalignment_card = (drv, card)
+    released = []
+    monkeypatch.setattr(MainWindow, "_execution_guard_for_driver", lambda *_a: "")
+    monkeypatch.setattr(
+        MainWindow,
+        "_restore_native_unsent_drafts",
+        lambda _self, d: released.append(list(_self._native_unsent_drafts["draft-key"])),
+    )
+    assert Mixin._send_misalignment_continuation(win, drv, block).pending
+    win._native_recovery_anchors = {
+        id(drv): _NativeRecoveryAnchor(drv, STEER, "draft-key", 0, None),
+    }
+    win._native_unsent_drafts = {"draft-key": ["my own follow-up"]}
+    drv._helios_native_delivery_state = NATIVE_DELIVERY_REJECTED
+
+    assert MainWindow._return_native_pending_user(win, drv) is False
+    # A later cancellation or error finds no boundary left to restore.
+    assert MainWindow._restore_rejected_native_recovery_anchor(win, drv) is False
+
+    assert win._native_recovery_anchors == {}
+    assert win._native_unsent_drafts == {"draft-key": ["my own follow-up"]}
+    assert released == [["my own follow-up"]]
+    assert card.busy is False
+
+
+def test_anchor_restore_drops_a_staged_continuation_but_keeps_successors(monkeypatch):
+    from helios.main_window import _NativeRecoveryAnchor
+
+    block = _block(findings=True)
+    drv = _Driver(block)
+    win = _window(drv)
+    win._misalignment_continuations = {id(drv): (drv, STEER, block)}
+    win._native_unsent_drafts = {"draft-key": ["successor"]}
+    monkeypatch.setattr(MainWindow, "_restore_native_unsent_drafts", lambda *_a: None)
+
+    steer_anchor = _NativeRecoveryAnchor(drv, STEER, "draft-key", 0, None)
+    assert MainWindow._restore_native_recovery_anchor_text(win, drv, steer_anchor)
+    assert win._native_unsent_drafts == {"draft-key": ["successor"]}
+    assert win._misalignment_continuations == {}
+
+    # An ordinary FIRST still returns at its saved boundary.
+    user_anchor = _NativeRecoveryAnchor(drv, "the user's FIRST", "draft-key", 0, None)
+    assert MainWindow._restore_native_recovery_anchor_text(win, drv, user_anchor)
+    assert win._native_unsent_drafts == {"draft-key": ["the user's FIRST", "successor"]}
