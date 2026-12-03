@@ -605,12 +605,13 @@ def _classify_group(
     expected_group_token: str | None = None,
 ) -> TreeStatus:
     """Classify an owned process group without trusting unverified leaderless PGIDs."""
+    group_tok = expected_group_token
     status, _ = _classify_group_detailed(
         pgid,
         leader_pid,
         leader_start_ticks,
         expected_descendants=expected_descendants,
-        expected_group_token=expected_group_token,
+        expected_group_token=group_tok,
     )
     return status
 
@@ -626,6 +627,7 @@ def _classify_process_tree_detailed(
     """Classify a process tree and return any newly discovered token descendants."""
     if not _is_pos_pid(pid):
         return "dead", ()
+    group_tok = expected_group_token
     my_uid = _current_uid()
     my_pgid = _current_pgrp()
     safe_pgid = pgid if (_is_pos_pid(pgid) and pgid != my_pgid) else None
@@ -645,7 +647,7 @@ def _classify_process_tree_detailed(
                     pid,
                     expected_start_ticks,
                     expected_descendants=expected_descendants,
-                    expected_group_token=expected_group_token,
+                    expected_group_token=group_tok,
                 )
             else:
                 status = "dead"
@@ -655,7 +657,7 @@ def _classify_process_tree_detailed(
                 pid,
                 expected_start_ticks,
                 expected_descendants=expected_descendants,
-                expected_group_token=expected_group_token,
+                expected_group_token=group_tok,
             )
         else:
             status = "dead"
@@ -734,12 +736,13 @@ def classify_process_tree(
     expected_group_token: str | None = None,
 ) -> TreeStatus:
     """Classify a process (and optional owned process group) conservatively."""
+    group_tok = expected_group_token
     status, _ = _classify_process_tree_detailed(
         pgid,
         pid,
         expected_start_ticks=expected_start_ticks,
         expected_descendants=expected_descendants,
-        expected_group_token=expected_group_token,
+        expected_group_token=group_tok,
     )
     return status
 
@@ -772,13 +775,14 @@ def is_process_tree_live(
     expected_group_token: str | None = None,
 ) -> bool:
     """Return True only when the verified process (or owned group) is live."""
+    group_tok = expected_group_token
     return (
         classify_process_tree(
             pgid,
             pid,
             expected_start_ticks=expected_start_ticks,
             expected_descendants=expected_descendants,
-            expected_group_token=expected_group_token,
+            expected_group_token=group_tok,
         )
         == "live"
     )
@@ -798,6 +802,7 @@ def signal_process_tree(
     """Send `sig` to a verified process group (or PID), refusing unverified groups."""
     if not _is_pos_pid(pid):
         return False
+    group_tok = expected_group_token
     my_uid = _current_uid()
     my_pgid = _current_pgrp()
     safe_pgid = pgid if (_is_pos_pid(pgid) and pgid != my_pgid) else None
@@ -818,7 +823,7 @@ def signal_process_tree(
                         pid,
                         expected_start_ticks,
                         expected_descendants=expected_descendants,
-                        expected_group_token=expected_group_token,
+                        expected_group_token=group_tok,
                     )
                     == "live"
                 ):
@@ -832,7 +837,7 @@ def signal_process_tree(
                     pid,
                     expected_start_ticks,
                     expected_descendants=expected_descendants,
-                    expected_group_token=expected_group_token,
+                    expected_group_token=group_tok,
                 )
                 == "live"
             ):
@@ -962,6 +967,7 @@ def wake_if_stopped(
     expected_group_token: str | None = None,
 ) -> bool:
     """Send `SIGCONT` only when the verified child or group has a stopped (`T`/`t`) task."""
+    group_tok = expected_group_token
     ident = read_process_identity(pid)
     my_uid = _current_uid()
     stopped = False
@@ -980,7 +986,7 @@ def wake_if_stopped(
                     pid,
                     expected_start_ticks,
                     expected_descendants=expected_descendants,
-                    expected_group_token=expected_group_token,
+                    expected_group_token=group_tok,
                 )
                 != "live"
             ):
@@ -996,7 +1002,7 @@ def wake_if_stopped(
         signal.SIGCONT,
         expected_start_ticks=expected_start_ticks,
         expected_descendants=expected_descendants,
-        expected_group_token=expected_group_token,
+        expected_group_token=group_tok,
     )
 
 

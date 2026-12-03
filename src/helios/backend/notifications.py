@@ -17,7 +17,7 @@ from typing import Any
 from helios.backend import ui_state
 
 ACTIVE_NOTIFICATIONS_KEY = "active_notifications"
-LEGACY_SWEEP_KEY = "notification_legacy_sweep_v1"
+LEGACY_SWEEP_SETTING = "notification_legacy_sweep_v1"
 
 KIND_FINISH = "finish"
 KIND_QUESTION = "question"
@@ -183,7 +183,7 @@ class NotificationLedger:
         Withdrawing an unknown ID is a silent no-op on org.gtk.Notifications.
         """
         store = self._state()
-        if store.get(LEGACY_SWEEP_KEY, False):
+        if store.get(LEGACY_SWEEP_SETTING, False):
             return []
         ids: list[str] = []
         for sid in session_ids:
@@ -195,5 +195,5 @@ class NotificationLedger:
             if slug:
                 ids.append(mission_gate_id(slug))
         withdrawn = self.withdraw(withdraw_fn, ids)
-        store.set(LEGACY_SWEEP_KEY, True)
+        store.set(LEGACY_SWEEP_SETTING, True)
         return withdrawn

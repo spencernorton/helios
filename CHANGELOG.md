@@ -4,6 +4,24 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.127.0 — 2026-12-03
+
+### Highlights
+- **Streamlined, resizable right workspace drawer (`Changes` · `Terminal` · `Background`):** Replaced the 8-item right-pane dropdown with a 3-segment switcher showing only the high-utility developer tools, mounted inside a user-resizable `Gtk.Paned` (persisted pixel width, 280–720 px) in wide layouts with seamless `Adw.OverlaySplitView` fallback below 1000 px. Retired unused startup panels (`Plan`, `Missions`, `Capabilities`, `Shared`, `Claude memory`) from `MainWindow.__init__`, eliminating their background threads, file monitors, and per-turn update fan-out while keeping **Execution plan** (clicking the progress strip), **Project memory…**, and **Hand off session…** available on demand.
+- **Phantom-cursor agent browser & opt-in OS navigation:**
+  - Added a closed Shadow DOM animated Helios phantom cursor (pointer, target highlight box, click ripple, optional Set-of-Mark ref badges, reduced-motion support) plus Shadow DOM and same-origin iframe-piercing `browser_snapshot` with stable `e1`/`e2` refs across the built-in browser pane and external CDP browsers.
+  - Upgraded `BrowserPane` with a floating **Agent driving** HUD (Pause/Resume human takeover), smart page settlement, non-blocking JS dialog capture, off-thread PNG downscaling, and expanded interaction/tab/network tools (`browser_snapshot`, `browser_hover`, `browser_select`, `browser_scroll`, `browser_press_key`, `browser_wait_for`, `browser_eval`, `browser_network`, `browser_select_tab`, `browser_close_tab`).
+  - Added pure-stdlib localhost CDP tools (`external_browser_*`) for driving Brave/Chrome/Chromium and opt-in desktop navigation tools (`desktop_*`) via AT-SPI2 and sanctioned input utilities gated by Settings opt-in and per-session consent.
+- **Header, message bar & Settings polish:**
+  - Anchored the Helios name and packaged symbolic icon flush at the far-left corner of the sidebar header bar.
+  - Eliminated the 22 px vertical offset in the message composer (caused by Adwaita's vertical scrollbar minimum height), matched placeholder and text-view origins, removed fixed-width gaps in `ChatToolbar`, vertically centered all toolbar items, aligned the context ring with the Send button, and stacked `ChangesPane`'s commit message field above its action buttons.
+  - Consolidated **Settings → Providers** into a single collapsible provider list with one refresh button and a clean **Model picker** section (fixing main-thread freezes on Muse key apply, Kimi model preservation on Codex apply, and adding OpenRouter key removal), and rebuilt **Settings → Tools** around actionable **Browser and OS automation** controls with lazy-loaded collapsible per-provider MCP rows.
+- **Classic `core26` Snap packaging & host-env isolation:** Added `snap/snapcraft.yaml` (`base: core26`, `confinement: classic`), runtime relocation for bundled GTK4/libadwaita/WebKitGTK 6.0/VTE 3.91, cross-distro Snap CI verification, and host-environment restoration for child CLIs and interactive terminals.
+
+### Fixes
+- **Stuck dock icon notification badge:** Added a persistent `NotificationLedger` (`backend/notifications.py`) that tracks and automatically withdraws `helios-finish-*`, `helios-question-*`, and `helios-mission-gate-*` desktop notifications on session open, window focus, message send, archive/delete, gate resolution, clean close, and startup, plus a one-time legacy sweep to clear stale tray notifications from earlier releases.
+- **Privacy ingress scanner false positives:** Spaced decimal SVG arc coordinates in `helios-brand-symbolic.svg`, renamed the internal legacy-sweep ui-state constant in `backend/notifications.py`, and aliased repeated `expected_group_token` pass-throughs in `backend/process/child_registry.py`.
+
 ## 0.126.0 — 2026-11-27
 
 ### Changes

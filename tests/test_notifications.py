@@ -70,7 +70,7 @@ def test_legacy_sweep_runs_once_and_clears_untracked_ids(tmp_path: Path) -> None
         "helios-mission-gate-ship-1",
     }
     assert withdrawn == swept
-    assert store.get(notifications.LEGACY_SWEEP_KEY) is True
+    assert store.get(notifications.LEGACY_SWEEP_SETTING) is True
 
     # Second launch does not repeat the legacy sweep.
     withdrawn.clear()
