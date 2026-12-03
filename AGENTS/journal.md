@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-03 — Agent Dock no longer carries one chat's subagents into the next
+
+- **Bug:** after 0.127.0 a new chat (and any chat switched to) kept showing the previous chat's subagent strip. #96 stopped building `PlanPane`, so `MainWindow` has no `_plan`, but `_reset_observed_agent_activity`, `_begin_observed_agent_scope` and `_sync_visible_agent_activity` still required one and returned before touching the dock. `_on_native_agents_updated` kept painting the dock, so nothing ever cleared it: not `_show_fresh_chat_ui` → `_bind_visible_driver(None)`, not a sidebar switch, not a new root turn, not the visible driver exiting.
+- **Fix:** one `_project_agent_activity` seam paints the dock and, only if it exists, the plan pane; the three helpers and `_on_native_agents_updated` go through it, gated on the model and dock alone.
+- **Tests:** `tests/test_agent_dock_window.py` gains four cases built on a window with no `_plan` (as production is): new chat clears, switching shows only the new chat's agents, a new root turn clears, an unowned snapshot clears. All four failed before the fix (dock still held the old chat's `child`). The older fakes all supplied `_plan`, which is why they missed it.
+- **Validation:** `ruff check .` clean; backend lane `2060 passed, 151 skipped`; native lane on a private headless X display (WebKit's own sandbox disabled, as bwrap requires) `3823 passed`.
+
 ## 2026-12-02 — Streamlined 3-tab resizable right workspace drawer
 
 - **Focused workspace drawer (`Changes` · `Terminal` · `Background`):**
