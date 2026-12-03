@@ -31,6 +31,7 @@ from helios.backend.agent_activity import (
     normalize_agent_status,
 )
 from helios.backend.process import codex_app_events as app_events
+from helios.backend.process import codex_misalignment as misalignment
 from helios.backend.process import codex_protocol
 from helios.backend.process.codex_app_contract import (
     APPROVAL_METHODS,
@@ -245,6 +246,11 @@ class CodexAppServerDriver(CodexCliDriver):
         "agents-updated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "native-goal-updated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "budget-exhausted": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        # OpenAI's safety monitor blocked a turn (misalignmentPolicyViolation).
+        # Payload: codex_misalignment.MisalignmentBlock. "misalignment-cleared"
+        # carries the retired block once a later turn starts.
+        "misalignment-blocked": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        "misalignment-cleared": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "interaction-resolved": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "prompt-accepted": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "transport-status-updated": (
@@ -359,6 +365,10 @@ class CodexAppServerDriver(CodexCliDriver):
         self._lifetime_tokens_by_thread: dict[str, int] = {}
         self._lifetime_tokens_used = 0
         self._token_budget_exhausted = False
+        # Latched when OpenAI blocks a turn as a precaution. Ordinary input to
+        # the thread is refused until a later turn starts; only the reviewed
+        # continuation (continue_after_misalignment) may start that turn.
+        self._misalignment_block: misalignment.MisalignmentBlock | None = None
         self._budget_interrupt_required = False
         self._budget_interrupt_generation = 0
         self._budget_interrupt_source_id = 0
@@ -1970,6 +1980,7 @@ class CodexAppServerDriver(CodexCliDriver):
         text: str,
         *,
         _reuse_execution_attempt: bool = False,
+        _misalignment_override: misalignment.MisalignmentBlock | None = None,
     ) -> MessageDelivery:
         # ``accepted`` describes the previous active turn, not this new
         # admission attempt.  Clear it before any pre-wire guard can reject
@@ -1993,6 +2004,13 @@ class CodexAppServerDriver(CodexCliDriver):
                     "exhausted. Start a new Work to continue."
                 ),
             )
+            return MessageDelivery("rejected")
+        blocked = self._misalignment_block
+        if blocked is not None and _misalignment_override is not blocked:
+            # The provider refuses this thread until the user acknowledges
+            # live findings; a retry here is blocked again and burns a turn.
+            self._mark_idle_prompt_rejected()
+            self.emit("error", blocked.composer_message)
             return MessageDelivery("rejected")
         block_reason = self._execution_block_reason()
         if block_reason:
@@ -2073,7 +2091,13 @@ class CodexAppServerDriver(CodexCliDriver):
             return MessageDelivery("rejected")
 
         try:
-            prepared = self._prepare_prompt_context(text)
+            # OpenAI's steer is submitted verbatim, as Codex's own client does:
+            # no Helios context wrapper and no @path expansion.
+            prepared = (
+                PreparedPrompt(text)
+                if _misalignment_override is not None
+                else self._prepare_prompt_context(text)
+            )
         except RequiredPromptContextError as exc:
             self.emit("error", exc.user_message)
             return MessageDelivery("rejected")
@@ -2093,9 +2117,14 @@ class CodexAppServerDriver(CodexCliDriver):
                 effort=self._effort,
                 workflow_mode=self._workflow_mode,
             )
-            params["input"].extend(
-                codex_inputs(text, carryover=prepared.carryover_images)
-            )  # @path + continuity carryover images
+            if _misalignment_override is None:
+                params["input"].extend(
+                    codex_inputs(text, carryover=prepared.carryover_images)
+                )  # @path + continuity carryover images
+            else:
+                params["responsesapiClientMetadata"] = (
+                    misalignment.continuation_metadata()
+                )
         except Exception as exc:
             self.emit("error", f"Could not prepare Codex turn: {exc}")
             return MessageDelivery("rejected")
@@ -2393,6 +2422,8 @@ class CodexAppServerDriver(CodexCliDriver):
             not self._user_queue
             or not self.is_accepting_input
             or self._pending_queue_delivery is not None
+            # OpenAI refuses this thread; MainWindow hands the rows back.
+            or self._misalignment_block is not None
         ):
             return
         block_reason = self._execution_block_reason()
@@ -2957,6 +2988,7 @@ class CodexAppServerDriver(CodexCliDriver):
             # the slot or auto-sending a queued successor.
             self._resolve_turn_interactions(terminal_turn_id)
             self._retire_turn_start_dispatch()
+            self._note_misalignment_error(payload.get("error"), terminal_turn_id)
             budget_exceeded = _is_session_budget_exceeded(payload)
             provider_status = str(payload.get("subtype") or "unknown")
             if (
@@ -3027,7 +3059,9 @@ class CodexAppServerDriver(CodexCliDriver):
                 )
                 self._pending_mirror_turn = None
             self.emit("result", payload)
-            if not self._token_budget_exhausted:
+            # A blocked thread refuses queued rows exactly like typed ones;
+            # keep them queued for the user instead of failing each in turn.
+            if not self._token_budget_exhausted and self._misalignment_block is None:
                 self._flush_user_queue()
             if self._close_after_turn and not self._busy:
                 self._finalize_native(0)
@@ -3047,6 +3081,13 @@ class CodexAppServerDriver(CodexCliDriver):
         elif kind == app_events.ACT_HOOK_NOTICE:
             self.emit("hook-notice", payload)
         elif kind == app_events.ACT_TURN_STATUS:
+            if str(payload.get("status") or "") == "failed":
+                # Latch before ACT_ERROR/ACT_RESULT so MainWindow sees the
+                # block when it handles the plain error line.
+                self._note_misalignment_error(
+                    payload.get("error"),
+                    str(payload.get("turnId") or ""),
+                )
             if _is_session_budget_exceeded(payload):
                 # App Server can enforce its native tokenBudget before a final
                 # usage notification arrives.  Latch this terminal condition
@@ -3083,6 +3124,7 @@ class CodexAppServerDriver(CodexCliDriver):
                     turn_id,
                     acceptance_recorded=acceptance_recorded,
                 )
+                self._clear_misalignment_for_turn(turn_id)
             self.emit("turn-status-updated", payload)
         elif kind == app_events.ACT_PLAN_UPDATED:
             self.emit("plan-updated", payload)
@@ -3175,6 +3217,84 @@ class CodexAppServerDriver(CodexCliDriver):
             and self._lifetime_tokens_used >= self._token_budget
         ):
             self._mark_token_budget_exhausted(interrupt_active=True)
+
+    @property
+    def misalignment_block(self) -> misalignment.MisalignmentBlock | None:
+        """The provider block refusing this thread's input, if any."""
+
+        return self._misalignment_block
+
+    def continue_after_misalignment(
+        self,
+        block: misalignment.MisalignmentBlock,
+    ) -> MessageDelivery:
+        """Send OpenAI's steer once the user acknowledged the shown findings.
+
+        ``block`` must be the latched block: findings the user reviewed for an
+        older turn never authorize a new one.
+        """
+
+        current = self._misalignment_block
+        if current is None or current != block:
+            self.emit(
+                "error",
+                "Those findings no longer match this chat, so nothing was "
+                "sent. Review the latest notice before continuing.",
+            )
+            return MessageDelivery("rejected")
+        if not current.can_continue:
+            self.emit(
+                "error",
+                "OpenAI did not offer a way to continue this chat. Continue "
+                "in a new thread instead.",
+            )
+            return MessageDelivery("rejected")
+        if self._busy or self._native_starting or self._native_goal_pending:
+            self.emit(
+                "error",
+                "Codex is still settling this chat. Try again in a moment.",
+            )
+            return MessageDelivery("rejected")
+        return self.send_user_text(
+            current.continuation,
+            _misalignment_override=current,
+        )
+
+    def _note_misalignment_error(self, error: Any, turn_id: str) -> None:
+        """Latch an OpenAI precaution block and announce it once per update."""
+
+        block = misalignment.parse_misalignment_block(
+            error,
+            thread_id=self.session_id or self._app_acc.thread_id or "",
+            turn_id=turn_id or self._app_turn_id or self._app_acc.turn_id or "",
+        )
+        if block is None:
+            return
+        merged = misalignment.merge_misalignment_block(
+            self._misalignment_block,
+            block,
+        )
+        if merged == self._misalignment_block:
+            return
+        self._misalignment_block = merged
+        _log.warning(
+            "Codex turn %s blocked by OpenAI misalignment monitor "
+            "(type=%s, findings=%s, continuable=%s)",
+            merged.turn_id or "<unknown>",
+            merged.error_type or "<none>",
+            merged.reviewable,
+            merged.can_continue,
+        )
+        self.emit("misalignment-blocked", merged)
+
+    def _clear_misalignment_for_turn(self, turn_id: str) -> None:
+        """A later turn the provider accepted retires the latched block."""
+
+        block = self._misalignment_block
+        if block is None or not turn_id or turn_id == block.turn_id:
+            return
+        self._misalignment_block = None
+        self.emit("misalignment-cleared", block)
 
     def _mark_token_budget_exhausted(self, *, interrupt_active: bool) -> None:
         """Latch the terminal family budget once and stop further dispatch."""

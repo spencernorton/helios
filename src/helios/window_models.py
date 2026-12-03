@@ -1132,7 +1132,15 @@ class WindowModelsMixin:
         new_provider: str,
         new_model: str,
         announce: bool = True,
+        fresh_thread: bool = False,
     ) -> bool:
+        """Move this conversation onto ``new_provider``/``new_model``.
+
+        ``fresh_thread`` retires the current native thread even when the
+        provider and model are unchanged: the next send opens a new native
+        conversation that receives this Work's continuity capsule. Used when
+        the provider refuses to continue the existing thread.
+        """
         coordinator = getattr(self, "_work_coordinator", None)
         target = getattr(self, "_next_chat", None)
         if coordinator is None or target is None or target.project is None:
@@ -1192,7 +1200,7 @@ class WindowModelsMixin:
             if new_provider == model_catalog.PROVIDER_GOOGLE
             else None
         )
-        force_fresh = bool(
+        force_fresh = fresh_thread or bool(
             new_provider == model_catalog.PROVIDER_GOOGLE
             and (
                 (old_provider == new_provider and new_model != old_model)

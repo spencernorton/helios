@@ -18,6 +18,7 @@ from helios.backend.projects import Session
 from helios.backend.transcript import Turn, iter_transcript, read_transcript_since
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
+from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
 
 
 INITIAL_TURN_LIMIT = 150
@@ -581,6 +582,37 @@ class TranscriptView(Gtk.Box):
             MessageBubble(Turn(role="hook", text_parts=[text]), animate_in=True)
         )
         self._set_pinned(True)
+
+    def append_precaution_card(
+        self,
+        block,
+        *,
+        on_continue=None,
+        on_fresh_thread=None,
+        on_new_chat=None,
+    ) -> PrecautionCard | None:
+        """Show the recovery card for a GPT chat OpenAI blocked as a precaution.
+
+        Same non-clearing contract as append_error. Returns the card so the
+        caller can retire its actions once the block no longer applies.
+        """
+        if self._destroyed:
+            return None
+        card = PrecautionCard(
+            block,
+            on_continue=on_continue,
+            on_fresh_thread=on_fresh_thread,
+            on_new_chat=on_new_chat,
+        )
+        self._append_content(card)
+        self._set_pinned(True)
+        return card
+
+    def remove_precaution_card(self, card: PrecautionCard) -> None:
+        """Drop a card superseded by a newer report for the same chat."""
+        if self._destroyed or card.get_parent() is not self._list:
+            return
+        self._remove_content_child(card)
 
     # Stream throttle: at most this often will we redo the in-flight bubble.
     # 60ms ≈ 16.6 fps, well below the perceptual threshold for "smooth" and
