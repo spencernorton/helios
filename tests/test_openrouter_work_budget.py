@@ -456,7 +456,9 @@ def test_round_pause_returns_queued_drafts_before_the_next_send(bound_driver, mo
         _composer=composer, _transcript=SimpleNamespace(remove_queued=removed.append),
         _push_background_activity=lambda *args: None, _notify_session_finished=notified.append,
         _refresh_openrouter_credits=lambda **kwargs: None,
-        _chat_toolbar=SimpleNamespace(set_busy=lambda _busy: None),
+        _chat_toolbar=SimpleNamespace(
+            set_busy=lambda _busy: None, set_session_tokens=lambda *_tokens: None,
+        ),
         _remember_activity=lambda *args: None, _activity=SimpleNamespace(clear=lambda: None),
         _sessions=SimpleNamespace(reload=lambda **kwargs: None),
     )
@@ -476,15 +478,24 @@ def test_round_pause_returns_queued_drafts_before_the_next_send(bound_driver, mo
             yield chat.TextDelta("File updated; verification remains.")
             yield _receipt()
 
+    handler_errors = []
+
     def publish(_driver, result):
-        assert store.get_execution_attempt(attempt.attempt_id).status == "aborted"
-        assert result["stop_reason"] == pause
-        MainWindow._on_turn_result(window, driver, result)
+        # GObject prints and swallows an exception raised in a signal handler,
+        # so keep it and fail the test once the turn returns.
+        try:
+            assert store.get_execution_attempt(attempt.attempt_id).status == "aborted"
+            assert result["stop_reason"] == pause
+            MainWindow._on_turn_result(window, driver, result)
+        except (Exception, pytest.fail.Exception) as error:
+            handler_errors.append(error)
 
     driver.connect("result", publish)
     monkeypatch.setattr(od.or_chat, "stream_chat", stream)
     monkeypatch.setattr(driver, "_flush_user_queue", lambda: pytest.fail("Auto-send after round pause"))
     driver._run_turn_with_tools("bounded")
+    if handler_errors:
+        raise handler_errors[0]
     assert len(requests) == {"tool_round_limit": 2, "tool_stalled": 4, "output_limit": 1}[pause]
     assert not driver.queued_messages()
     if view == "visible":

@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-03 — The round-pause test no longer swallows its own failure
+
+- **Bug:** `test_round_pause_returns_queued_drafts_before_the_next_send` runs `MainWindow._on_turn_result` inside the driver's `result` signal handler. The stub `_chat_toolbar` had `set_busy` but not `set_session_tokens`, so in the three `visible` cases `_on_turn_result` raised `AttributeError` partway through. PyGObject prints an exception raised in a signal handler and carries on, so the test passed. The rest of `_on_turn_result` never ran, and a failing assertion inside the handler could not have failed the test either. The exception still reached `sys.excepthook`, where Ubuntu's Apport recorded each run as a crash of `/usr/bin/pytest`.
+- **Fix:** the stub gains `set_session_tokens`. The handler keeps any exception, `pytest.fail` included, and the test re-raises it once the turn returns.
+- **Lesson:** an assertion or a window call made inside a GObject signal handler cannot fail a test by itself. Either record the payload and assert after the emit (the usual pattern in these tests), or keep and re-raise the handler's exception as this test now does.
+- **Tests:** without the new stub, the three `visible` cases now fail with the `AttributeError`. With it, all 13 cases pass and no test in the file reaches `sys.excepthook`.
+
 ## 2026-12-03 — GPT chats OpenAI stops as a precaution get a way forward
 
 - **Bug:** OpenAI's misalignment monitor can fail a Codex turn with `codexErrorInfo: misalignmentPolicyViolation` ("This request was blocked by our safety systems. Reason: Potentially unintended activity."). Helios printed the message, twice (App Server's `error` notification and `turn/completed` each produced a line), then sent every retry, and every queued row, into the same thread, which OpenAI blocks again. The only way out was abandoning the chat. App Server attaches the block's public findings (`TurnError.misalignment`: `detailedExplanation`, `steer.message`) to the live notification only, because Codex never writes them to rollout storage, and Helios discarded them.
