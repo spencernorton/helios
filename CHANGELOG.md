@@ -4,6 +4,16 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.128.0 — 2026-12-03
+
+### Fixes
+- **GPT chats that OpenAI stops as a precaution no longer leave you at a dead end.** When OpenAI's safety monitor blocks a GPT turn ("This request was blocked by our safety systems. Reason: Potentially unintended activity."), the thread refuses further messages. Helios used to show the error twice and send every retry, typed or queued, back into that thread, where each was blocked again. A notice in the transcript now offers three ways forward:
+  - **Continue in a new thread** starts a fresh GPT thread on the same model in the same chat and carries the chat's context forward.
+  - **New chat** starts an empty chat in the same folder.
+  - **Review and continue…** appears when OpenAI sends its findings with the block. It shows what OpenAI detected and, after you confirm, sends OpenAI's own continuation request the way Codex's client does.
+
+  Messages queued during the blocked turn return to the composer, and sending into the blocked chat keeps your message as a draft. See *Troubleshooting* in the user guide.
+
 ## 0.127.1 — 2026-12-03
 
 ### Fixes
