@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+import json
 import threading
 from types import SimpleNamespace
 import time
@@ -3558,4 +3559,254 @@ def test_dynamic_tool_calls_are_refused(driver_factory):
 
     assert request.responses == []
     assert request.errors == [(-32000, "Helios offers no dynamic tools", None)]
+    driver.stop(interrupt=False)
+
+
+# ── OpenAI misalignment blocks ──────────────────────────────────────────
+
+MISALIGNMENT_MESSAGE = (
+    "This request was blocked by our safety systems. "
+    "Reason: Potentially unintended activity."
+)
+MISALIGNMENT_STEER = "Continue, but only with the read-only checks the user asked for."
+
+
+def _misalignment_error(findings=None):
+    return {
+        "message": MISALIGNMENT_MESSAGE,
+        "codexErrorInfo": "misalignmentPolicyViolation",
+        "additionalDetails": None,
+        "misalignment": findings,
+    }
+
+
+def _misalignment_findings():
+    return {
+        "errorType": "unintended_activity",
+        "detailedExplanation": "The agent resumed a deletion the user had not re-approved.",
+        "steer": {"message": MISALIGNMENT_STEER},
+    }
+
+
+def _fail_turn_with(driver, error, turn_id="turn-native"):
+    # App Server order: the `error` notification and turn/completed both land
+    # as a failed status, then the plain error line, then the terminal result.
+    for _ in range(2):
+        driver._dispatch_app_action(
+            SimpleNamespace(
+                kind=events.ACT_TURN_STATUS,
+                payload={"status": "failed", "turnId": turn_id, "error": error},
+            )
+        )
+    driver._dispatch_app_action(
+        SimpleNamespace(kind=events.ACT_ERROR, payload=error["message"])
+    )
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_RESULT,
+            payload={"subtype": "error", "usage": {}, "error": error},
+        )
+    )
+
+
+def _turn_starts(hub):
+    return [params for method, params, _timeout in hub.requests if method == "turn/start"]
+
+
+def test_misalignment_block_latches_once_and_keeps_queued_rows(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    blocked = []
+    errors = []
+    driver.connect("misalignment-blocked", lambda _driver, block: blocked.append(block))
+    driver.connect("error", lambda _driver, message: errors.append(message))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    qid = driver.queue_user_text("written while the turn ran")
+
+    _fail_turn_with(driver, _misalignment_error())
+
+    block = driver.misalignment_block
+    assert blocked == [block]
+    assert block.message == MISALIGNMENT_MESSAGE
+    assert block.turn_id == "turn-native"
+    assert block.thread_id == "thread-native"
+    assert not block.can_continue
+    # Not auto-sent into a thread that refuses it.
+    assert driver.queued_messages() == [(qid, "written while the turn ran")]
+    assert len(_turn_starts(hub)) == 1
+    assert errors == [MISALIGNMENT_MESSAGE]
+    driver.stop(interrupt=False)
+
+
+def test_ordinary_send_to_misalignment_blocked_thread_is_refused(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    errors = []
+    driver.connect("error", lambda _driver, message: errors.append(message))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    _fail_turn_with(driver, _misalignment_error())
+
+    delivery = driver.send_user_text("please try again")
+
+    assert delivery.rejected
+    assert errors[-1] == driver.misalignment_block.composer_message
+    assert len(_turn_starts(hub)) == 1
+    driver.stop(interrupt=False)
+
+
+def test_acknowledged_continuation_sends_only_the_steer_with_override(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    cleared = []
+    driver.connect("misalignment-cleared", lambda _driver, block: cleared.append(block))
+    # A Helios wrapper or @path expansion must never touch OpenAI's steer.
+    driver.set_prompt_context_provider(lambda _drv, text: f"wrapped:{text}")
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    _fail_turn_with(driver, _misalignment_error(_misalignment_findings()))
+    block = driver.misalignment_block
+    assert block.can_continue
+    hub.request_results["turn/start"] = {"turn": {"id": "turn-continued"}}
+
+    delivery = driver.continue_after_misalignment(block)
+    _drain_main_context()
+
+    assert delivery.pending
+    params = _turn_starts(hub)[-1]
+    assert params["input"] == [{"type": "text", "text": MISALIGNMENT_STEER}]
+    override = params["responsesapiClientMetadata"]["misalignment_override"]
+    assert set(json.loads(override)) == {"timestamp"}
+    assert "reviewTarget" not in override
+    # Ordinary turns never carry the acknowledgement.
+    assert "responsesapiClientMetadata" not in _turn_starts(hub)[0]
+    # Still latched until the provider starts the new turn.
+    assert driver.misalignment_block is block
+
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_TURN_STATUS,
+            payload={"status": "inProgress", "turnId": "turn-continued"},
+        )
+    )
+
+    assert driver.misalignment_block is None
+    assert cleared == [block]
+    driver.stop(interrupt=False)
+
+
+def test_stale_or_unoffered_continuation_sends_nothing(driver_factory):
+    from helios.backend.process.codex_misalignment import parse_misalignment_block
+
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    errors = []
+    driver.connect("error", lambda _driver, message: errors.append(message))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    _fail_turn_with(driver, _misalignment_error())
+    bare = driver.misalignment_block
+
+    assert driver.continue_after_misalignment(bare).rejected
+    assert "did not offer" in errors[-1]
+
+    # Findings reviewed for another turn never authorise this one.
+    other = parse_misalignment_block(
+        _misalignment_error(_misalignment_findings()),
+        thread_id="thread-native",
+        turn_id="turn-older",
+    )
+    assert driver.continue_after_misalignment(other).rejected
+    assert "no longer match" in errors[-1]
+    assert len(_turn_starts(hub)) == 1
+    driver.stop(interrupt=False)
+
+
+def test_other_failures_do_not_latch_a_misalignment_block(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    queued = driver.queue_user_text("next")
+
+    _fail_turn_with(
+        driver,
+        {"message": "Internal server error", "codexErrorInfo": "internalServerError"},
+    )
+    _drain_main_context()
+
+    assert driver.misalignment_block is None
+    # The ordinary failure path still drains the queue.
+    assert (queued, "next") not in driver.queued_messages()
+    assert len(_turn_starts(hub)) == 2
+    driver.stop(interrupt=False)
+
+
+def test_late_error_for_a_retired_misalignment_turn_is_ignored(driver_factory):
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    blocked = []
+    driver.connect("misalignment-blocked", lambda _driver, block: blocked.append(block))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    _fail_turn_with(driver, _misalignment_error(_misalignment_findings()))
+    hub.request_results["turn/start"] = {"turn": {"id": "turn-continued"}}
+    driver.continue_after_misalignment(driver.misalignment_block)
+    _drain_main_context()
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_TURN_STATUS,
+            payload={"status": "inProgress", "turnId": "turn-continued"},
+        )
+    )
+    assert driver.misalignment_block is None
+
+    # App Server's standalone `error` notification is not stale-fenced.
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_TURN_STATUS,
+            payload={
+                "status": "failed",
+                "turnId": "turn-native",
+                "error": _misalignment_error(),
+            },
+        )
+    )
+
+    assert driver.misalignment_block is None
+    assert len(blocked) == 1
+    driver.stop(interrupt=False)
+
+
+def test_a_later_successful_turn_clears_a_stale_block(driver_factory):
+    from helios.backend.process.codex_misalignment import parse_misalignment_block
+
+    hub = FakeHub()
+    driver = driver_factory(hub)
+    cleared = []
+    driver.connect("misalignment-cleared", lambda _driver, block: cleared.append(block))
+    _start(driver)
+    driver.send_user_text("first")
+    _drain_main_context()
+    stale = parse_misalignment_block(
+        _misalignment_error(), thread_id="thread-native", turn_id="turn-old"
+    )
+    driver._misalignment_block = stale
+
+    driver._dispatch_app_action(
+        SimpleNamespace(
+            kind=events.ACT_RESULT,
+            payload={"subtype": "success", "usage": {}},
+        )
+    )
+
+    assert driver.misalignment_block is None
+    assert cleared == [stale]
     driver.stop(interrupt=False)

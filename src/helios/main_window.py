@@ -192,6 +192,7 @@ from helios.window_models import (
     _OR_CREDITS_MIN_INTERVAL,  # noqa: F401
     _PendingModelSwitch,
 )
+from helios.window_precaution import WindowPrecautionMixin
 from helios.window_recovery import WindowRecoveryMixin
 from helios.widgets.plan_progress_strip import PlanProgressStrip
 from helios.widgets.session_list import SessionList
@@ -263,6 +264,7 @@ class MainWindow(
     WindowBrowserMixin,
     WindowWorkspaceMixin,
     WindowRecoveryMixin,
+    WindowPrecautionMixin,
     WindowCheckpointsMixin,
     Adw.ApplicationWindow,
 ):
@@ -2607,6 +2609,10 @@ class MainWindow(
             remover = self._make_queued_remover(live)
             for qid, text in live.queued_messages():
                 self._transcript.append_queued(qid, text, remover)
+        # The transcript was rebuilt from disk; a provider precaution block
+        # lives only on the driver, so put its card back.
+        if live is not None and getattr(live, "misalignment_block", None) is not None:
+            WindowPrecautionMixin._show_misalignment_card(self, live)
         self._chat_toolbar.set_visible(True)
         self._composer.set_visible(True)
         # Remote (pooled) sessions are view-only: their cwd/session-id don't
@@ -3471,6 +3477,14 @@ class MainWindow(
                         ),
                         driver.connect("hook-notice", self._on_codex_hook_notice),
                         driver.connect(
+                            "misalignment-blocked",
+                            self._on_codex_misalignment_blocked,
+                        ),
+                        driver.connect(
+                            "misalignment-cleared",
+                            self._on_codex_misalignment_cleared,
+                        ),
+                        driver.connect(
                             "thread-forked", self._on_codex_thread_forked
                         ),
                         driver.connect(
@@ -3965,6 +3979,15 @@ class MainWindow(
         if drv is None:
             GLib.idle_add(self._restore_blocked_execution_send, text)
             return
+        blocked = getattr(drv, "misalignment_block", None)
+        if blocked is not None:
+            # OpenAI refuses this thread's ordinary input. Keep the draft and
+            # point at the card instead of paying for a checkpoint and a turn
+            # that is certain to be blocked again.
+            GLib.idle_add(self._restore_blocked_execution_send, text)
+            self._toast(blocked.composer_message, timeout=8)
+            WindowPrecautionMixin._show_misalignment_card(self, drv)
+            return
         # The pre-turn checkpoint is now the sole owner of ``text``.  Do not
         # create a visible/native/identity claim until its generation wins: Stop
         # must be able to cancel this interval without undoing provider state.
@@ -4333,6 +4356,10 @@ class MainWindow(
         text = MainWindow._take_native_pending_user(self, drv)
         if text is None:
             return False
+        if WindowPrecautionMixin._consume_failed_continuation(self, drv, text):
+            # OpenAI's continuation request, not the user's draft: a failed
+            # dispatch must never put it in the composer or a draft bucket.
+            return False
         anchor = MainWindow._take_native_recovery_anchor(self, drv)
         if state not in (
             "",
@@ -4389,6 +4416,10 @@ class MainWindow(
             return False
         text = MainWindow._take_native_pending_user(self, drv)
         if text is None:
+            return False
+        if WindowPrecautionMixin._consume_failed_continuation(self, drv, text):
+            # OpenAI's continuation request, not the user's draft: a failed
+            # dispatch must never put it in the composer or a draft bucket.
             return False
         anchor = MainWindow._take_native_recovery_anchor(self, drv)
         if state not in (
@@ -4482,8 +4513,11 @@ class MainWindow(
             drafts = {}
             self._native_unsent_drafts = drafts
         bucket = drafts.setdefault(anchor.draft_key, [])
-        index = max(0, min(anchor.insertion_index, len(bucket)))
-        bucket.insert(index, anchor.text)
+        # FIRST may be OpenAI's precaution steer rather than the user's words:
+        # it is discarded, while the successors saved behind it still return.
+        if not WindowPrecautionMixin._consume_failed_continuation(self, drv, anchor.text):
+            index = max(0, min(anchor.insertion_index, len(bucket)))
+            bucket.insert(index, anchor.text)
         # Do not apply the normal 20-draft trim here: if the bucket is full,
         # dropping either FIRST or a successor would violate at-most-once/FIFO.
         if not force_background and not self._destroyed and self._drv_is_current(drv):
@@ -5517,6 +5551,11 @@ class MainWindow(
             # This is a local pause, not a user Stop or a Work-wide breaker.
             # Drain unsent input before accepting follow-ups; an idle driver
             # with a retained FIFO would reject every new direct send.
+            MainWindow._preserve_driver_queue(self, drv)
+        if getattr(drv, "misalignment_block", None) is not None and drv.queued_messages():
+            # OpenAI blocked this thread and the driver kept its queue instead
+            # of flushing it there. The turn has settled (busy is clear by the
+            # time "result" fires), so hand the rows back now.
             MainWindow._preserve_driver_queue(self, drv)
         if self._destroyed:
             # Closing: don't touch widgets and don't post a "finished"
@@ -6962,8 +7001,24 @@ class MainWindow(
                     "restored when you reopen that Work."
                 )
             return
-        self._transcript.append_error(message)
-        self._toast(message)
+        echo = WindowPrecautionMixin._misalignment_echo(self, drv, message)
+        if echo == "refusal":
+            # A send refused because OpenAI blocked this thread: the card
+            # above says why and how to move on; don't stack error lines.
+            self._toast(message)
+        elif echo != "provider":
+            self._transcript.append_error(message)
+            self._toast(message)
+        card_state = getattr(self, "_misalignment_card", None)
+        if (
+            card_state is not None
+            and card_state[0] is drv
+            and getattr(drv, "misalignment_block", None) == card_state[1].block
+            and not drv.is_busy
+        ):
+            # A continuation that failed before its turn started leaves the
+            # block in place; give the card's actions back.
+            card_state[1].set_busy(False)
         if admission_in_progress:
             # The synchronous send frame still owns prompt/FIFO recovery and
             # the provider may remain live after an uncertain handoff. It will

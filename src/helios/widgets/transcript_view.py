@@ -18,6 +18,7 @@ from helios.backend.projects import Session
 from helios.backend.transcript import Turn, iter_transcript, read_transcript_since
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
+from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
 
 
 INITIAL_TURN_LIMIT = 150
@@ -150,6 +151,10 @@ class TranscriptView(Gtk.Box):
         # has appended, we set this False and run the landing scroll.
         # Set before the first _set_pinned() call below, which reads it.
         self._bulk_loading = False
+        # Tail rows (precaution cards) that arrived while a session's history
+        # was still batching in; appended once the last batch lands so they
+        # never end up above the history they follow.
+        self._deferred_tail_rows: list[Gtk.Widget] = []
         # Sticky-bottom auto-scroll. We track whether the user is "near"
         # the bottom (within SCROLL_PIN_SLACK pixels). If so, every time
         # content grows we re-pin them. If they scroll up, we release the
@@ -244,6 +249,7 @@ class TranscriptView(Gtk.Box):
     def _clear_content(self) -> None:
         self._live_call_ids.clear()
         self._early_results.clear()
+        self._deferred_tail_rows.clear()
         while (child := self._list.get_first_child()) is not None:
             self._remove_content_child(child)
 
@@ -581,6 +587,49 @@ class TranscriptView(Gtk.Box):
             MessageBubble(Turn(role="hook", text_parts=[text]), animate_in=True)
         )
         self._set_pinned(True)
+
+    def append_precaution_card(
+        self,
+        block,
+        *,
+        on_continue=None,
+        on_fresh_thread=None,
+        on_new_chat=None,
+    ) -> PrecautionCard | None:
+        """Show the recovery card for a GPT chat OpenAI blocked as a precaution.
+
+        Same non-clearing contract as append_error. Returns the card so the
+        caller can retire its actions once the block no longer applies.
+        """
+        if self._destroyed:
+            return None
+        card = PrecautionCard(
+            block,
+            on_continue=on_continue,
+            on_fresh_thread=on_fresh_thread,
+            on_new_chat=on_new_chat,
+        )
+        if self._bulk_loading:
+            # Reopening a blocked chat: its history is still batching in.
+            self._deferred_tail_rows.append(card)
+            return card
+        self._append_content(card)
+        self._set_pinned(True)
+        return card
+
+    def holds_precaution_card(self, card: PrecautionCard) -> bool:
+        """Whether ``card`` is shown, or queued to show, in this transcript."""
+        return card in self._deferred_tail_rows or card.get_parent() is self._list
+
+    def remove_precaution_card(self, card: PrecautionCard) -> None:
+        """Drop a card superseded by a newer report for the same chat."""
+        if self._destroyed:
+            return
+        if card in self._deferred_tail_rows:
+            self._deferred_tail_rows.remove(card)
+            return
+        if card.get_parent() is self._list:
+            self._remove_content_child(card)
 
     # Stream throttle: at most this often will we redo the in-flight bubble.
     # 60ms ≈ 16.6 fps, well below the perceptual threshold for "smooth" and
@@ -931,6 +980,9 @@ class TranscriptView(Gtk.Box):
         self._clear_streaming_bubble()
         self._queued_rows.clear()
         self._clear_content()
+        # Any history render in flight was abandoned with the token bump
+        # above; it will never reach _finish_bulk_load to clear this.
+        self._bulk_loading = False
         self._set_loading(False)  # nothing to bulk-load — show immediately
         self._scroller.set_child(self._clamp)
         self._banner.set_live(cwd=cwd, model=model)
@@ -1016,6 +1068,7 @@ class TranscriptView(Gtk.Box):
         self._clear_content()
 
         if session is None:
+            self._bulk_loading = False  # see show_live_session
             self._set_loading(False)
             self._scroller.set_child(self._empty)
             self._banner.clear()
@@ -1200,6 +1253,9 @@ class TranscriptView(Gtk.Box):
             # against a list that is still batching, and clear feedback the new
             # load is relying on. The new load owns its own landing scroll.
             return
+        rows, self._deferred_tail_rows = self._deferred_tail_rows, []
+        for row in rows:
+            self._append_content(row)
         self._start_landing_scroll()
 
     def _prepend_load_earlier_row(self) -> None:
