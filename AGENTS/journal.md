@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-04 — Any test whose exception reaches `sys.excepthook` now fails
+
+- **Why:** #102 fixed one test whose GObject `result` handler raised `AttributeError`. PyGObject printed the exception, handed it to `sys.excepthook` and carried on, so the test passed while the rest of the code it covered never ran. Nothing stopped the next test from doing the same.
+- **Change:** `tests/conftest.py` gains an autouse fixture, `fail_on_swallowed_exception`. For each test it swaps `sys.excepthook` for a recorder. If anything reached the recorder, it fails the test with the first traceback, then restores the previous hook. `test_log.py` installs and calls Helios's own hook inside its test, so the recorder never sees those calls.
+- **Evidence:** a throwaway test whose signal handler raises passes without the fixture and fails with it. The whole suite still passes with the fixture, both with `gi` hidden and with real GTK on a headless display. So no current test hides a handler exception.
+
 ## 2026-12-03 — The round-pause test no longer swallows its own failure
 
 - **Bug:** `test_round_pause_returns_queued_drafts_before_the_next_send` runs `MainWindow._on_turn_result` inside the driver's `result` signal handler. The stub `_chat_toolbar` had `set_busy` but not `set_session_tokens`, so in the three `visible` cases `_on_turn_result` raised `AttributeError` partway through. PyGObject prints an exception raised in a signal handler and carries on, so the test passed. The rest of `_on_turn_result` never ran, and a failing assertion inside the handler could not have failed the test either. The exception still reached `sys.excepthook`, where Ubuntu's Apport recorded each run as a crash of `/usr/bin/pytest`.

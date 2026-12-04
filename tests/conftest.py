@@ -1,6 +1,6 @@
 """Shared pytest configuration for the Helios test suite.
 
-Three responsibilities:
+Four responsibilities:
 
 0. **Import-time state quarantine** — redirect ``HOME`` (and
    ``HELIOS_STATE_DIR`` / ``CLAUDE_HOME``) to a throwaway directory *before
@@ -35,6 +35,11 @@ Three responsibilities:
 
    All of these side-effects are automatically reversed by ``monkeypatch`` and
    by the ``finally`` block in the fixture body after each test.
+
+3. **Swallowed-exception guard**: the ``fail_on_swallowed_exception``
+   fixture (function-scoped, autouse) fails any test whose code hands an
+   exception to ``sys.excepthook``. That is where PyGObject sends an exception
+   raised in a signal handler or idle callback, and a test would otherwise pass.
 """
 
 import os
@@ -109,3 +114,35 @@ def isolate_state_dir(tmp_path, monkeypatch):
     _cp.reload()
     _pp.reload_legacy_permissions()
     _sp.reload()
+
+
+@pytest.fixture(autouse=True)
+def fail_on_swallowed_exception():
+    """Fail a test whose code hands an exception to ``sys.excepthook``.
+
+    PyGObject prints and swallows an exception raised in a signal handler or
+    idle callback by passing it to ``sys.excepthook``. The test keeps passing
+    while the code after the failure never runs, and a failing assertion inside
+    the handler cannot fail it either. On Ubuntu the default hook is Apport's,
+    which recorded each such run as a crash of pytest. A test that calls the
+    hook on purpose installs its own first, as ``test_log.py`` does.
+    """
+    import traceback
+
+    caught = []
+    original = sys.excepthook
+
+    def record(exc_type, exc_value, exc_tb):
+        caught.append("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+
+    sys.excepthook = record
+    try:
+        yield
+    finally:
+        sys.excepthook = original
+    if caught:
+        pytest.fail(
+            f"{len(caught)} exception(s) reached sys.excepthook instead of failing the test, "
+            f"e.g. raised in a GObject signal handler:\n\n{caught[0]}",
+            pytrace=False,
+        )
