@@ -4,6 +4,11 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.128.1 — 2026-12-05
+
+### Fixes
+- **The header shows the Helios globe again.** The brand at the top of the session column used a separate ring-and-dot glyph. It now shows the app icon, the same one as in the dock and the About dialog.
+
 ## 0.128.0 — 2026-12-03
 
 ### Fixes
