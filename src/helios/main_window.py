@@ -12,7 +12,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gio, Gtk  # noqa: E402
 
-from helios import APP_ID
 from helios.backend import (
     browser_tools,
     checkpoints,
@@ -259,15 +258,16 @@ class ContextFillRequest(NamedTuple):
 
 
 def build_brand_lockup() -> Gtk.Box:
-    """The app icon and name at the top of the session column."""
+    """The globe and name at the top of the session column."""
     lockup = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
     lockup.add_css_class("helios-brand-lockup")
     lockup.set_halign(Gtk.Align.START)
     lockup.set_valign(Gtk.Align.CENTER)
     lockup.set_margin_start(6)
-    # The launcher's globe, so the header and the dock show the same mark.
-    icon = Gtk.Image.new_from_icon_name(APP_ID)
-    icon.set_pixel_size(24)
+    # Deliberately not the app logo. Yaru draws this symbolic name as a plain
+    # globe in the text colour (white on dark); other icon themes may differ.
+    icon = Gtk.Image.new_from_icon_name("network-workgroup-symbolic")
+    icon.set_pixel_size(18)
     icon.set_valign(Gtk.Align.CENTER)
     lockup.append(icon)
     label = Gtk.Label(label="Helios")

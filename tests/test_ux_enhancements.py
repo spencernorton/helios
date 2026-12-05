@@ -15,12 +15,11 @@ def _gtk_or_skip() -> None:
         pytest.skip("GTK display unavailable")
 
 
-def test_header_brand_shows_the_app_icon() -> None:
+def test_header_brand_shows_the_symbolic_globe() -> None:
     _gtk_or_skip()
-    from helios import APP_ID
     from helios.main_window import build_brand_lockup
 
-    assert build_brand_lockup().get_first_child().get_icon_name() == APP_ID
+    assert build_brand_lockup().get_first_child().get_icon_name() == "network-workgroup-symbolic"
 
 
 def test_composer_placeholder_aligns_with_textview_and_readonly_disables_shot() -> None:
