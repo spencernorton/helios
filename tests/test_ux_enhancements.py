@@ -1,8 +1,6 @@
-"""Focused regressions for brand icon, composer alignment, and toolbar polish."""
+"""Focused regressions for header brand, composer alignment, and toolbar polish."""
 
 from __future__ import annotations
-
-import importlib.resources
 
 import pytest
 
@@ -17,18 +15,12 @@ def _gtk_or_skip() -> None:
         pytest.skip("GTK display unavailable")
 
 
-def test_brand_icon_is_packaged_and_registered() -> None:
+def test_header_brand_shows_the_app_icon() -> None:
     _gtk_or_skip()
-    from helios.app import register_app_icons
-    from helios.resources.icons import BRAND_ICON_NAME
+    from helios import APP_ID
+    from helios.main_window import build_brand_lockup
 
-    display = Gdk.Display.get_default()
-    assert register_app_icons(display) is True
-    assert Gtk.IconTheme.get_for_display(display).has_icon(BRAND_ICON_NAME)
-    svg = importlib.resources.files("helios.resources.icons").joinpath(
-        f"{BRAND_ICON_NAME}.svg"
-    ).read_text(encoding="utf-8")
-    assert 'viewBox="0 0 16 16"' in svg
+    assert build_brand_lockup().get_first_child().get_icon_name() == APP_ID
 
 
 def test_composer_placeholder_aligns_with_textview_and_readonly_disables_shot() -> None:

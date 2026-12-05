@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gio, Gtk  # noqa: E402
 
+from helios import APP_ID
 from helios.backend import (
     browser_tools,
     checkpoints,
@@ -255,6 +256,25 @@ class ContextFillRequest(NamedTuple):
     session: Session
     sid: str
     model: str
+
+
+def build_brand_lockup() -> Gtk.Box:
+    """The app icon and name at the top of the session column."""
+    lockup = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+    lockup.add_css_class("helios-brand-lockup")
+    lockup.set_halign(Gtk.Align.START)
+    lockup.set_valign(Gtk.Align.CENTER)
+    lockup.set_margin_start(6)
+    # The launcher's globe, so the header and the dock show the same mark.
+    icon = Gtk.Image.new_from_icon_name(APP_ID)
+    icon.set_pixel_size(24)
+    icon.set_valign(Gtk.Align.CENTER)
+    lockup.append(icon)
+    label = Gtk.Label(label="Helios")
+    label.add_css_class("title-4")
+    label.set_valign(Gtk.Align.CENTER)
+    lockup.append(label)
+    return lockup
 
 
 class MainWindow(
@@ -809,21 +829,7 @@ class MainWindow(
         header.set_show_start_title_buttons(False)
         # show-title stays on: the title slot hosts the provider toggle.
 
-        from helios.resources.icons import BRAND_ICON_NAME
-
-        title_widget = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
-        title_widget.add_css_class("helios-brand-lockup")
-        title_widget.set_halign(Gtk.Align.START)
-        title_widget.set_valign(Gtk.Align.CENTER)
-        title_widget.set_margin_start(6)
-        icon = Gtk.Image.new_from_icon_name(BRAND_ICON_NAME)
-        icon.set_pixel_size(18)
-        icon.set_valign(Gtk.Align.CENTER)
-        title_widget.append(icon)
-        title_label = Gtk.Label(label="Helios")
-        title_label.add_css_class("title-4")
-        title_label.set_valign(Gtk.Align.CENTER)
-        title_widget.append(title_label)
+        title_widget = build_brand_lockup()
         self._sidebar_brand = title_widget
         sidebar_header.pack_start(title_widget)
 

@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-05 — The header brand shows the app icon again
+
+- **Bug:** the brand lockup moved to the top-left corner with a new `helios-brand-symbolic` glyph (a ring and dot), not the globe that is Helios's app icon.
+- **Fix:** `build_brand_lockup()` in `main_window.py` shows the `APP_ID` icon at 24 px, the same mark as the launcher, dock and About dialog. The unused symbolic glyph is removed.
+- **Note:** the icon comes from the installed hicolor theme (package, snap or `scripts/install-desktop.sh`).
+
 ## 2026-12-04 — Any test whose exception reaches `sys.excepthook` now fails
 
 - **Why:** #102 fixed one test whose GObject `result` handler raised `AttributeError`. PyGObject printed the exception, handed it to `sys.excepthook` and carried on, so the test passed while the rest of the code it covered never ran. Nothing stopped the next test from doing the same.
