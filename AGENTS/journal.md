@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-05 — The header brand is a symbolic globe, not the app logo
+
+- **Supersedes the entry below:** the globe wanted in the header is the plain symbolic one shown before the brand moved, not the full-colour app logo.
+- **Fix:** `build_brand_lockup()` uses `network-workgroup-symbolic` at 18 px again. Yaru draws it as a globe, recoloured to the text colour. Other icon themes draw their own glyph for that name.
+
 ## 2026-12-05 — The header brand shows the app icon again
 
 - **Bug:** the brand lockup moved to the top-left corner with a new `helios-brand-symbolic` glyph (a ring and dot), not the globe that is Helios's app icon.
