@@ -4,6 +4,14 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.4 — 2026-12-06
+
+### Fixes
+- **A mid-reply message to GPT no longer repeats context.** A message you send to GPT while it is still replying can carry an update on what other models did in the conversation. Helios never marked that update as delivered, so your next message sent it again. It is now marked delivered when GPT accepts the message. A message that also carries images now waits for the reply to finish, so the images are not lost.
+
+### Changed
+- **Model switches are logged.** Each switch writes a line to `helios.log`: the model it came from and went to, how it switched, whether it worked, and how long it took. A second line gives the token use of the new model's first reply. That reply re-reads the conversation, because each model keeps its own prompt cache.
+
 ## 0.129.3 — 2026-12-06
 
 ### Fixes
