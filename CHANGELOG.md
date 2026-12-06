@@ -4,6 +4,12 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.2 — 2026-12-06
+
+### Fixes
+- **Click-to-view mockups open in the browser pane.** Links in replies open local files, image references, dev servers and web pages. Click the same preview again to refresh its tab.
+- **The browser pane recovers from failed loads.** It shows load errors and offers Retry after a renderer stops. Closing one tab leaves related tabs running. Browser tools report the outcome of each navigation and keep the tab ID when a preview fails.
+
 ## 0.129.1 — 2026-12-06
 
 ### Fixes
