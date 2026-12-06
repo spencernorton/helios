@@ -153,7 +153,7 @@ def test_resolve_startup_default_requires_confirmation_for_bypass():
     assert resolve_startup_default("not-a-mode", confirmed=True) == SAFE_FALLBACK_MODE
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "openai", "openrouter", "google"])
+@pytest.mark.parametrize("provider", ["anthropic", "openai", "openrouter", "google", "muse", "kimi"])
 def test_home_is_forced_to_plan_below_the_ui(provider):
     home = project_perms.PROTECTED_HOME_CWD
 
@@ -168,14 +168,25 @@ def test_home_is_forced_to_plan_below_the_ui(provider):
     )
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "openai", "openrouter", "google"])
+@pytest.mark.parametrize("provider", ["anthropic", "openai", "openrouter", "google", "muse", "kimi"])
 def test_supported_providers_offer_and_execute_bypass(provider):
     assert project_perms.provider_allows_mode(provider, AUTONOMY_MODE)
     assert AUTONOMY_MODE in project_perms.modes_for_provider(provider)
     assert effective_execution_mode(AUTONOMY_MODE, "/repo", provider=provider) == AUTONOMY_MODE
+    disallowed = {
+        "google": {"auto", "dontAsk"},
+        "kimi": {"acceptEdits"},
+    }.get(provider, set())
     for mode in PERMISSION_MODES:
-        assert project_perms.provider_allows_mode(provider, mode) == (
-            provider != "google" or mode not in {"auto", "dontAsk"})
+        assert project_perms.provider_allows_mode(provider, mode) == (mode not in disallowed)
+
+
+def test_kimi_and_muse_descriptions_disclose_actual_approval_scope():
+    assert effective_execution_mode("acceptEdits", "/repo", provider="kimi") == SAFE_FALLBACK_MODE
+    assert "Ask When Needed" in project_perms.permission_description("auto", provider="kimi")
+    assert "decline" in project_perms.permission_description("dontAsk", provider="kimi")
+    assert "subagents" in project_perms.permission_description("bypassPermissions", provider="muse")
+    assert "Read-only" in project_perms.permission_description("plan", provider="muse")
 
 
 def test_google_descriptions_disclose_sandbox_and_bypass_scope():

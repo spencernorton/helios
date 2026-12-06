@@ -2004,3 +2004,48 @@ def test_rate_limit_without_a_type_is_ignored():
     MainWindow._warn_on_rate_limit(w, {"rateLimitType": "weekly", "usedPercent": "n/a"})
 
     assert toasts == []
+
+
+def test_live_restart_required_permission_change_saves_and_tears_down_idle_driver():
+    driver = _AsyncDriver(provider="muse", session_id="muse-live")
+    driver.permission_change_requires_restart = lambda mode: mode == "bypassPermissions"
+    h = _window(driver, session_id="muse-live", selected_provider="muse")
+    torn_down: list[object] = []
+
+    def _teardown(candidate):
+        torn_down.append(candidate)
+        h.window._driver = None
+
+    h.window._teardown_driver = _teardown
+
+    MainWindow._on_toolbar_permission_changed(h.window, None, "bypassPermissions")
+
+    assert torn_down == [driver]
+    assert h.conversations.permission_calls == [("muse", "muse-live", "bypassPermissions", None)]
+    assert h.conversations.get("muse", "muse-live") == "bypassPermissions"
+    assert h.toolbar.permission == "bypassPermissions"
+    assert h.toasts == []
+
+
+def test_live_restart_required_permission_change_blocks_while_busy_or_background():
+    driver = _AsyncDriver(provider="muse", session_id="muse-live")
+    driver.is_busy = True
+    driver.permission_change_requires_restart = lambda mode: mode == "bypassPermissions"
+    h = _window(driver, session_id="muse-live", selected_provider="muse")
+    torn_down: list[object] = []
+    h.window._teardown_driver = lambda candidate: torn_down.append(candidate)
+
+    MainWindow._on_toolbar_permission_changed(h.window, None, "bypassPermissions")
+
+    assert torn_down == []
+    assert h.conversations.permission_calls == []
+    assert h.toasts and "wait for the current turn" in h.toasts[0]
+
+
+def test_toolbar_rejects_disallowed_provider_permission_mode_before_saving():
+    h = _window(session_id="kimi-sess", selected_provider="kimi")
+
+    MainWindow._on_toolbar_permission_changed(h.window, None, "acceptEdits")
+
+    assert h.conversations.permission_calls == []
+    assert h.toasts and "does not support" in h.toasts[0]

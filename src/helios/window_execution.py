@@ -20,6 +20,7 @@ from helios.backend.project_perms import (
     PERMISSION_MODES,
     canonical_cwd,
     effective_execution_mode,
+    execution_mode_restriction_reason,
     legacy_permission,
     more_restrictive_mode,
 )
@@ -679,8 +680,21 @@ class WindowExecutionMixin:
             and self._driver_matches_selected_provider(driver)
             and self._driver_matches_target_binding(driver)
         )
+        provider = (
+            self._driver_provider(driver)
+            if live
+            else _mw().MainWindow._execution_target_provider(self)
+        )
+        restriction = execution_mode_restriction_reason(
+            mode,
+            target.project.cwd,
+            provider=provider,
+        )
+        if restriction:
+            self._toast(f"Could not change permissions: {restriction}", timeout=6)
+            self._sync_execution_control()
+            return
         if not live:
-            provider = _mw().MainWindow._execution_target_provider(self)
             session_id = _mw().MainWindow._execution_target_session_id(
                 self,
                 target,
@@ -706,13 +720,48 @@ class WindowExecutionMixin:
             self._sync_execution_control()
             return
 
+        requires_restart_fn = getattr(driver, "permission_change_requires_restart", None)
+        if callable(requires_restart_fn) and requires_restart_fn(mode):
+            if (
+                driver.is_busy
+                or getattr(driver, "has_background_work", False)
+                or _mw().MainWindow._execution_change_pending_for(self, driver)
+            ):
+                self._toast(
+                    "Could not change permissions: wait for the current turn to "
+                    "finish before switching sandbox permissions.",
+                    timeout=6,
+                )
+                self._sync_execution_control()
+                return
+            session_id = str(
+                getattr(driver, "session_id", "")
+                or _mw().MainWindow._execution_target_session_id(self, target, provider)
+            )
+            if session_id:
+                saved = _mw().MainWindow._save_conversation_permission(
+                    self,
+                    provider,
+                    session_id,
+                    mode,
+                )
+                if not saved:
+                    self._toast("Could not save permissions for this conversation.")
+                    self._sync_execution_control()
+                    return
+                self._staged_permission_mode = ""
+            else:
+                self._staged_permission_mode = mode
+            self._teardown_driver(driver)
+            self._sync_execution_control()
+            return
+
         changes = self._permission_changes
         if driver in changes:
             self._sync_execution_control()
             return
         token = object()
         changes[driver] = token
-        provider = self._driver_provider(driver)
         session_id = str(
             getattr(driver, "session_id", "")
             or _mw().MainWindow._execution_target_session_id(self, target, provider)
@@ -1410,7 +1459,11 @@ class WindowExecutionMixin:
             )
         except TypeError:
             tracked = False
-        return tracked or bool(getattr(driver, "model_change_pending", False))
+        return (
+            tracked
+            or bool(getattr(driver, "model_change_pending", False))
+            or bool(getattr(driver, "permission_change_pending", False))
+        )
 
     def _restore_blocked_execution_send(self, text: str) -> bool:
         """Restore a submit that could not be routed to an active driver.

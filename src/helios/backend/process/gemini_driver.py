@@ -51,7 +51,12 @@ from helios.backend.process.message_queue import (
     ExecutionTerminalEvidence, MessageDelivery, RequiredPromptContextError,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
-from helios.backend.project_perms import effective_execution_mode, is_home_cwd
+from helios.backend.project_perms import (
+    PERMISSION_MODES,
+    effective_execution_mode,
+    execution_mode_restriction_reason,
+    is_home_cwd,
+)
 from helios.backend.transcript import Turn
 from helios.log import get_logger
 from helios.backend.sensitive_text import scrub_sensitive
@@ -205,6 +210,37 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
     @property
     def effort_key(self) -> str:
         return self._effort
+
+    def permission_change_requires_restart(self, mode: str) -> bool:
+        """Google CLI permission flags are fixed at process spawn."""
+        if mode not in PERMISSION_MODES:
+            return False
+        if execution_mode_restriction_reason(mode, self._cwd, provider=self.provider):
+            return False
+        return mode != self._permission_mode
+
+    def set_permission_mode(self, mode: str, callback=None) -> bool:
+        """Validate a mode change; Google CLI flags cannot switch mid-process."""
+        def _notify(ok: bool, detail: str = "") -> None:
+            if callback is not None:
+                try:
+                    callback(ok, detail)
+                except Exception:
+                    _log.exception("execution-setting callback failed")
+
+        if mode not in PERMISSION_MODES:
+            _notify(False, "unknown permission mode")
+            return False
+        restriction = execution_mode_restriction_reason(
+            mode, self._cwd, provider=self.provider)
+        if restriction:
+            _notify(False, restriction)
+            return False
+        if mode == self._permission_mode:
+            _notify(True)
+            return True
+        _notify(False, "changing Google permissions requires restarting the session")
+        return False
 
     def start(self) -> None:
         if not self._model or not self._model.startswith("gemini-"):

@@ -63,7 +63,12 @@ from helios.backend.process.message_queue import (
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
 from helios.backend.process.muse_questions import question_payload, translate_answers as _translate_answers
-from helios.backend.project_perms import effective_execution_mode, is_home_cwd
+from helios.backend.project_perms import (
+    PERMISSION_MODES,
+    effective_execution_mode,
+    execution_mode_restriction_reason,
+    is_home_cwd,
+)
 from helios.backend.rate_limits import muse_rate_limit_rows
 from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.transcript import ToolResult, images_in
@@ -86,6 +91,20 @@ _APPROVAL_MODES = {
     "bypassPermissions": "allowAll",
     "plan": "denyUnmatched",
     "dontAsk": "denyUnmatched",
+}
+
+# Helios permission mode -> MSP built-in PermissionProfile (amendment 42624).
+# Setting approvalMode alone only records `runtime.approval_reconfigure` on the
+# parent session while leaving `permission_profile_committed` at launch
+# overrides (`on_request` / `human`), which spawned subagents and workflows
+# inherit. Selecting the profile commits both parent and child posture.
+_PERMISSION_PROFILES = {
+    "default": ":ask-me",
+    "acceptEdits": ":ask-me",
+    "auto": ":auto-review",
+    "bypassPermissions": ":unrestricted",
+    "plan": ":read-only",
+    "dontAsk": ":ask-me",
 }
 
 # Muse tool name -> Helios tool-card vocabulary (Claude names). Unknown
@@ -180,6 +199,8 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._cwd = cwd
         self._model = model_catalog.canonical_model_id(model)
         self._model_change_fenced_reason = ""
+        self._permission_change_fenced_reason = ""
+        self._execution_restart_required = False
         self._effort = effort if effort in _EFFORTS else ""
         self._permission_mode = effective_execution_mode(
             permission_mode, cwd, provider=self.provider)
@@ -200,6 +221,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._accounting_failed = False
         self._stderr = ""
         self._startup_pending_text: str | None = None
+        self._startup_permission_sync: tuple[str, str] | None = None
         self._startup_model = ""  # resumed-model switch owed before the held prompt
         # Host turns that finished before session/resume bound the mirror.
         self._unbound_host_turns: list[tuple[Any, dict]] = []
@@ -215,6 +237,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._blocks: dict[str, Block] = {}
         self._summary_part: dict[str, str] = {}
         self._model_changes: dict[int, tuple[str, Any]] = {}
+        self._permission_changes: dict[int, dict[str, Any]] = {}
         self._tool_outputs: dict[str, str] = {}
         self._tool_images: dict[str, list] = {}
         self._agents: dict[str, dict[str, str]] = {}
@@ -395,6 +418,94 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
     def model_change_pending(self) -> bool:
         return bool(self._model_changes)
 
+    @property
+    def permission_change_pending(self) -> bool:
+        return bool(self._permission_changes)
+
+    @property
+    def execution_restart_required(self) -> bool:
+        return self._execution_restart_required
+
+    def permission_change_requires_restart(self, mode: str) -> bool:
+        """Sandbox flags (`--disable-sandbox`, `--disable-write --disable-shell`)
+        are fixed for a `muse serve` host's lifetime."""
+        if mode not in PERMISSION_MODES:
+            return False
+        if execution_mode_restriction_reason(mode, self._cwd, provider=self.provider):
+            return False
+        return serve_args(self._model, mode) != serve_args(self._model, self._permission_mode)
+
+    def _apply_permission_sync(
+        self,
+        mode: str,
+        *,
+        profile_id: str,
+        approval_mode: str,
+        callback=None,
+    ) -> bool:
+        if profile_id:
+            if not self._send("session/setPermissionProfile", {
+                    "sessionId": self._session_id, "commandId": uuid7(),
+                    "profileId": profile_id}):
+                self._notify(callback, False, "Muse is not accepting input")
+                return False
+            self._permission_changes[self._rpc_seq] = {
+                "mode": mode,
+                "next_approval": approval_mode,
+                "callback": callback,
+                "mutated": False,
+            }
+            return True
+        if approval_mode:
+            if not self._send("session/setApprovalMode", {
+                    "sessionId": self._session_id, "commandId": uuid7(),
+                    "mode": approval_mode}):
+                self._notify(callback, False, "Muse is not accepting input")
+                return False
+            self._permission_changes[self._rpc_seq] = {
+                "mode": mode,
+                "next_approval": "",
+                "callback": callback,
+                "mutated": False,
+            }
+            return True
+        self._permission_mode = mode
+        self._permission_change_fenced_reason = ""
+        self._notify(callback, True)
+        return True
+
+    def set_permission_mode(self, mode: str, callback=None) -> bool:
+        """Switch profile and approval mode live when sandbox flags stay identical."""
+        if mode not in PERMISSION_MODES:
+            self._notify(callback, False, "unknown permission mode")
+            return False
+        restriction = execution_mode_restriction_reason(
+            mode, self._cwd, provider=self.provider)
+        if restriction:
+            self._notify(callback, False, restriction)
+            return False
+        if self.permission_change_pending:
+            self._notify(callback, False, "another permission change is pending")
+            return False
+        if self.model_change_pending:
+            self._notify(callback, False, "a model change is pending")
+            return False
+        if not self._permission_change_fenced_reason and mode == self._permission_mode:
+            self._notify(callback, True)
+            return True
+        if self.permission_change_requires_restart(mode):
+            self._notify(callback, False, "changing Muse sandbox permissions requires restarting the session")
+            return False
+        if self._is_busy or not self.is_accepting_input or not self._session_id:
+            self._notify(callback, False, "the Muse session is busy")
+            return False
+        return self._apply_permission_sync(
+            mode,
+            profile_id=_PERMISSION_PROFILES.get(mode, ":ask-me"),
+            approval_mode=_APPROVAL_MODES.get(mode, "promptUnmatched"),
+            callback=callback,
+        )
+
     def set_model(self, model: str, callback=None) -> bool:
         """MSP `session/setModel`: durable, applies to subsequent model calls,
         no respawn (probed against `muse serve`, 2026-10-22)."""
@@ -404,6 +515,9 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             return False
         if self.model_change_pending:
             self._notify(callback, False, "another model change is pending")
+            return False
+        if self.permission_change_pending:
+            self._notify(callback, False, "a permission change is pending")
             return False
         if not self._model_change_fenced_reason and model == self._model:
             self._notify(callback, True)
@@ -504,6 +618,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
 
     def _begin_session(self) -> None:
         approval = _APPROVAL_MODES.get(self._permission_mode, "promptUnmatched")
+        profile = _PERMISSION_PROFILES.get(self._permission_mode, ":ask-me")
         extra = {}
         browser = browser_tools.server_entry(
             self._cwd, "Muse", scope=getattr(self, "_helios_browser_scope", None),
@@ -519,7 +634,8 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         else:
             self._send("session/start", {
                 "commandId": uuid7(), "workspaceRoot": self._cwd,
-                "modelId": self._model, "approvalMode": approval, **extra})
+                "modelId": self._model, "approvalMode": approval,
+                "permissionProfile": profile, **extra})
 
     def _on_session_bound(self, session: Any) -> None:
         if self._stopped or self._accounting_failed or not isinstance(session, dict):
@@ -588,6 +704,26 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._accepting_input = True
         # A host turn may already be running; see _advance_startup.
         self._is_busy = self._streaming is not None
+        desired_profile = _PERMISSION_PROFILES.get(self._permission_mode, ":ask-me")
+        desired_approval = _APPROVAL_MODES.get(self._permission_mode, "promptUnmatched")
+        perm_state = session.get("permissionState")
+        appr_state = session.get("approvalMode")
+        needs_profile_sync = bool(
+            self._resume_session_id
+            and isinstance(perm_state, dict)
+            and perm_state.get("profileId") != desired_profile
+        )
+        needs_approval_sync = bool(
+            self._resume_session_id
+            and isinstance(appr_state, dict)
+            and appr_state.get("mode") != desired_approval
+        )
+        self._startup_permission_sync = (
+            (desired_profile if needs_profile_sync else "",
+             desired_approval if needs_approval_sync else "")
+            if (needs_profile_sync or needs_approval_sync)
+            else None
+        )
         self._startup_model = requested_model if needs_model_switch else ""
         announced_model = requested_model if needs_model_switch else self._model
         self.emit("session-started", sid, self._cwd, announced_model)
@@ -611,7 +747,30 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         """
         if self._stopped or self._accounting_failed or not self._session_id:
             return
-        if self._streaming is not None or self.model_change_pending:
+        if self._streaming is not None or self.model_change_pending or self.permission_change_pending:
+            return
+        if self._startup_permission_sync is not None:
+            target_profile, target_approval = self._startup_permission_sync
+            self._startup_permission_sync = None
+
+            def _after_startup_permission(ok: bool, detail: str) -> None:
+                self._is_busy = self._streaming is not None
+                if self._stopped or self._accounting_failed:
+                    return
+                if ok:
+                    self._advance_startup(flush_queue=True)
+                    return
+                self._finish_predispatch_attempt()
+                self._fence_startup_permission_refusal(detail)
+
+            self._is_busy = False
+            if self._apply_permission_sync(
+                self._permission_mode,
+                profile_id=target_profile,
+                approval_mode=target_approval,
+                callback=_after_startup_permission,
+            ) and self._startup_pending_text is not None:
+                self._is_busy = True
             return
         if self._startup_model:
             model, self._startup_model = self._startup_model, ""
@@ -646,6 +805,13 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self.end_input()
         self.emit("error", msg)
 
+    def _fence_startup_permission_refusal(self, detail: str) -> None:
+        sfx = f": {detail}" if detail else "."
+        msg = f"Muse refused permission mode {self._permission_mode}{sfx}"
+        self._permission_change_fenced_reason = msg
+        self.end_input()
+        self.emit("error", msg)
+
     def _return_held_prompt(self) -> bool:
         """Settle the unsent startup prompt so the window can restore it."""
         if self._finish_predispatch_attempt():
@@ -671,8 +837,14 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         if getattr(self, "_model_change_fenced_reason", ""):
             self.emit("error", self._model_change_fenced_reason)
             return MessageDelivery("rejected")
+        if getattr(self, "_permission_change_fenced_reason", ""):
+            self.emit("error", self._permission_change_fenced_reason)
+            return MessageDelivery("rejected")
         if self.model_change_pending:
             self.emit("error", "Muse is still applying the selected model.")
+            return MessageDelivery("rejected")
+        if self.permission_change_pending:
+            self.emit("error", "Muse is still applying the selected permissions.")
             return MessageDelivery("rejected")
         if self.is_busy and (self._startup_pending_text is None or self._session_id):
             self.emit("error", "Muse is still processing the current turn.")
@@ -848,6 +1020,36 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                 else:
                     detail, _ = scrub_sensitive(str(
                         (msg.get("error") or {}).get("message") or "Muse refused the model"))
+                    self._notify(callback, False, detail[:200])
+                return False
+            perm_change = self._permission_changes.pop(msg["id"], None)
+            if perm_change is not None:
+                result = msg.get("result")
+                callback = perm_change["callback"]
+                if "error" not in msg and isinstance(result, dict) and result.get("status") == "accepted":
+                    next_approval = perm_change["next_approval"]
+                    if next_approval:
+                        if self._send("session/setApprovalMode", {
+                                "sessionId": self._session_id, "commandId": uuid7(),
+                                "mode": next_approval}):
+                            self._permission_changes[self._rpc_seq] = {
+                                "mode": perm_change["mode"],
+                                "next_approval": "",
+                                "callback": callback,
+                                "mutated": True,
+                            }
+                        else:
+                            self._execution_restart_required = True
+                            self._notify(callback, False, "Muse is not accepting input")
+                    else:
+                        self._permission_mode = perm_change["mode"]
+                        self._permission_change_fenced_reason = ""
+                        self._notify(callback, True)
+                else:
+                    if perm_change["mutated"]:
+                        self._execution_restart_required = True
+                    detail, _ = scrub_sensitive(str(
+                        (msg.get("error") or {}).get("message") or "Muse refused the permission mode"))
                     self._notify(callback, False, detail[:200])
                 return False
             if "error" in msg:
@@ -1136,8 +1338,20 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         approval_id = str(params.get("approvalId") or "")
         if not approval_id or approval_id in self._pending_approvals:
             return
-        self._pending_approvals[approval_id] = params
         choices = [c for c in (params.get("availableChoices") or []) if isinstance(c, dict)]
+        if self._permission_mode in {"plan", "dontAsk"}:
+            deny = next(
+                (c for c in choices if str(c.get("decision") or "") in (
+                    "denied", "abort", "deniedPolicyAmendment") and c.get("choiceId")),
+                None,
+            )
+            if deny is not None:
+                self._send("approval/decide", {
+                    "commandId": uuid7(), "sessionId": self._session_id,
+                    "approvalId": approval_id, "choiceId": str(deny["choiceId"]),
+                    "requirementId": params.get("currentRequirementId")})
+                return
+        self._pending_approvals[approval_id] = params
         options = [{"label": str(c.get("label") or c.get("choiceId") or ""),
                     "description": str(c.get("rulePreview") or "")} for c in choices]
         tool_name = str(params.get("toolName") or "tool")
@@ -1399,8 +1613,9 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             elif send_held:
                 self._is_busy = True
             return
-        if self._startup_model and not self._stopped and not self._accounting_failed:
-            # A model switch owed since resume waited for this host turn.
+        if (self._startup_permission_sync is not None or self._startup_model) \
+                and not self._stopped and not self._accounting_failed:
+            # A permission or model switch owed since resume waited for this host turn.
             self._advance_startup()
             return
         if subtype in ("success", "aborted") and not self._stopped:
@@ -1602,6 +1817,10 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             self.background_task_rows = []
             self.emit("background-tasks-changed", [])
         self._finish_predispatch_attempt()
+        pending_perms = list(self._permission_changes.values())
+        self._permission_changes.clear()
+        for perm_change in pending_perms:
+            self._notify(perm_change["callback"], False, "Muse exited before confirming the permission change")
         if self.execution_attempt_id:
             self.emit("error", "Muse exited without a confirmed terminal receipt. This Work remains blocked; its input will not be replayed.")
         else:

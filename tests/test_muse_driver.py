@@ -1059,3 +1059,173 @@ def test_host_turn_finished_before_resume_reply_is_saved_once_bound(tmp_path):
              for block in r["message"]["content"] if isinstance(block, dict)]
     assert "Monitor ended." in texts
     assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["next step"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_profile", "expected_approval"),
+    [
+        ("default", ":ask-me", "promptUnmatched"),
+        ("acceptEdits", ":ask-me", "onRequest"),
+        ("auto", ":auto-review", "onRequest"),
+        ("bypassPermissions", ":unrestricted", "allowAll"),
+        ("plan", ":read-only", "denyUnmatched"),
+        ("dontAsk", ":ask-me", "denyUnmatched"),
+    ],
+)
+def test_session_start_sends_matching_permission_profile_and_approval_mode(
+    tmp_path, mode, expected_profile, expected_approval
+):
+    driver = MuseServeDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)
+    driver._proc = _FakeProcess()
+    driver._begin_session()
+    start = driver._proc.stdin.frames()[-1]
+    assert start["method"] == "session/start"
+    assert start["params"]["permissionProfile"] == expected_profile
+    assert start["params"]["approvalMode"] == expected_approval
+
+
+def test_resume_reconciles_legacy_permission_profile_before_sending_held_prompt(tmp_path):
+    """A resumed Bypass session created with profileId=None must upgrade to
+    :unrestricted before dispatching the turn so spawned subagents inherit
+    allow_all/none instead of on_request/human."""
+    driver = MuseServeDriver(
+        cwd=str(tmp_path),
+        model=MODEL,
+        permission_mode="bypassPermissions",
+        resume_session_id="session-1",
+    )
+    driver._proc = _FakeProcess()
+    log = {"dispatch": [], "accept": [], "finish": []}
+    driver.set_execution_attempt_controller(
+        lambda _d: ("attempt-1", ""),
+        None,
+        record_dispatch=lambda _d, aid, ev: log["dispatch"].append((aid, ev.wire_prompt_text)),
+        record_acceptance=lambda _d, aid, ev: log["accept"].append((aid, ev.accepted_turn_id)),
+        finish_with_evidence=lambda _d, aid, ev: log["finish"].append(
+            (aid, ev.status, ev.reason_code, ev.queue_disposition)),
+        record_contribution=lambda _d, turn: True,
+    )
+    assert driver.send_user_text("run subagents").pending
+    driver._pending_rpc[90] = "session/resume"
+    driver._dispatch_message({"id": 90, "result": {"session": {
+        "sessionId": "session-1",
+        "modelId": MODEL,
+        "workspaceRoot": str(tmp_path),
+        "permissionState": {"profileId": None, "reviewerAuthority": "human"},
+        "approvalMode": {"mode": "allowAll"},
+        "tools": [],
+        "mcpServers": [],
+    }}})
+
+    frames = driver._proc.stdin.frames()
+    set_prof = [f for f in frames if f.get("method") == "session/setPermissionProfile"]
+    assert len(set_prof) == 1
+    assert set_prof[0]["params"]["profileId"] == ":unrestricted"
+    assert _turn_starts(driver) == []
+    assert driver.permission_change_pending is True
+
+    driver._dispatch_message({"id": set_prof[0]["id"], "result": {"status": "accepted"}})
+
+    assert driver.permission_change_pending is False
+    assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["run subagents"]
+
+
+def test_resume_reconciles_both_profile_and_approval_mode_and_fences_on_refusal(tmp_path):
+    driver = MuseServeDriver(
+        cwd=str(tmp_path),
+        model=MODEL,
+        permission_mode="bypassPermissions",
+        resume_session_id="session-1",
+    )
+    driver._proc = _FakeProcess()
+    finished = []
+    driver.set_execution_attempt_controller(
+        lambda _d: ("attempt-1", ""),
+        None,
+        finish_with_evidence=lambda _d, aid, ev: finished.append(
+            (aid, ev.status, ev.reason_code, ev.queue_disposition)),
+    )
+    errors = []
+    driver.connect("error", lambda _d, message: errors.append(message))
+    assert driver.send_user_text("must not run on old profile").pending
+
+    driver._pending_rpc[90] = "session/resume"
+    driver._dispatch_message({"id": 90, "result": {"session": {
+        "sessionId": "session-1",
+        "modelId": MODEL,
+        "workspaceRoot": str(tmp_path),
+        "permissionState": {"profileId": ":ask-me", "reviewerAuthority": "human"},
+        "approvalMode": {"mode": "promptUnmatched"},
+    }}})
+    set_prof = [f for f in driver._proc.stdin.frames() if f.get("method") == "session/setPermissionProfile"]
+    assert len(set_prof) == 1
+    driver._dispatch_message({
+        "id": set_prof[0]["id"],
+        "error": {"code": -32030, "message": "unrestricted disabled by policy"},
+    })
+    assert _turn_starts(driver) == []
+    assert finished == [("attempt-1", "aborted", "local_abort", "restored")]
+    assert not driver.is_accepting_input
+    assert any("unrestricted disabled by policy" in msg for msg in errors)
+
+
+def test_muse_live_set_permission_mode_updates_in_place_or_marks_restart(tmp_path):
+    driver = _driver(tmp_path)
+    driver._is_busy = False
+    driver._accepting_input = True
+    driver._streaming = None
+
+    assert driver.permission_change_requires_restart("auto") is False
+    assert driver.permission_change_requires_restart("dontAsk") is False
+    assert driver.permission_change_requires_restart("bypassPermissions") is True
+    assert driver.permission_change_requires_restart("plan") is True
+
+    outcomes = []
+    assert driver.set_permission_mode("auto", lambda ok, detail: outcomes.append((ok, detail)))
+    f1 = driver._proc.stdin.frames()[-1]
+    assert f1["method"] == "session/setPermissionProfile"
+    assert f1["params"]["profileId"] == ":auto-review"
+    driver._dispatch_message({"id": f1["id"], "result": {"status": "accepted"}})
+
+    f2 = driver._proc.stdin.frames()[-1]
+    assert f2["method"] == "session/setApprovalMode"
+    assert f2["params"]["mode"] == "onRequest"
+    driver._dispatch_message({"id": f2["id"], "result": {"status": "accepted"}})
+
+    assert driver.permission_mode == "auto"
+    assert outcomes == [(True, "")]
+    assert driver.execution_restart_required is False
+
+    # Step-2 failure after Step-1 mutation marks execution_restart_required.
+    outcomes2 = []
+    assert driver.set_permission_mode("dontAsk", lambda ok, detail: outcomes2.append((ok, detail)))
+    f3 = driver._proc.stdin.frames()[-1]
+    driver._dispatch_message({"id": f3["id"], "result": {"status": "accepted"}})
+    f4 = driver._proc.stdin.frames()[-1]
+    assert f4["method"] == "session/setApprovalMode"
+    driver._dispatch_message({"id": f4["id"], "error": {"message": "mode rejected"}})
+    assert driver.execution_restart_required is True
+    assert outcomes2 == [(False, "mode rejected")]
+
+
+@pytest.mark.parametrize("mode", ["plan", "dontAsk"])
+def test_muse_non_interactive_modes_auto_deny_unexpected_approval(tmp_path, mode):
+    driver = MuseServeDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)
+    driver._proc = _FakeProcess()
+    driver._session_id = "session-1"
+    asked = []
+    driver.connect("question-asked", lambda _d, payload, token: asked.append((payload, token)))
+
+    driver._on_approval_requested({
+        "approvalId": "ap-1", "toolName": "bash",
+        "currentRequirementId": {"approvalId": "ap-1", "sourceIndex": 0},
+        "availableChoices": [
+            {"choiceId": "yes", "label": "Allow once", "decision": "approved"},
+            {"choiceId": "no", "label": "Reject", "decision": "abort"},
+        ],
+    })
+
+    assert asked == []
+    decide = [f for f in driver._proc.stdin.frames() if f.get("method") == "approval/decide"]
+    assert len(decide) == 1
+    assert decide[0]["params"]["choiceId"] == "no"

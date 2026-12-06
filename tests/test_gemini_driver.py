@@ -1157,3 +1157,21 @@ def test_each_finished_model_call_reports_the_context_fill(driver_factory):
         "cache_read_tokens": 10998, "total_tokens": 2280}))
     _drain_main_context()
     assert usage == [(13096, 0), (13278, 0)]
+
+
+def test_google_permission_change_requires_restart_and_never_raises(driver_factory):
+    driver = driver_factory(permission_mode="default")
+    assert driver.permission_change_requires_restart("default") is False
+    assert driver.permission_change_requires_restart("bypassPermissions") is True
+    assert driver.permission_change_requires_restart("acceptEdits") is True
+    assert driver.permission_change_requires_restart("plan") is True
+    assert driver.permission_change_requires_restart("auto") is False
+    assert driver.permission_change_requires_restart("dontAsk") is False
+
+    outcomes = []
+    assert driver.set_permission_mode("default", lambda ok, detail: outcomes.append((ok, detail)))
+    assert not driver.set_permission_mode("bypassPermissions", lambda ok, detail: outcomes.append((ok, detail)))
+    assert not driver.set_permission_mode("auto", lambda ok, detail: outcomes.append((ok, detail)))
+    assert outcomes[0] == (True, "")
+    assert outcomes[1][0] is False and "restarting" in outcomes[1][1]
+    assert outcomes[2][0] is False

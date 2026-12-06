@@ -176,6 +176,33 @@ def permission_description(mode: str, *, provider: str) -> str:
         }
         if mode in descriptions:
             return descriptions[mode]
+    if provider == "kimi":
+        descriptions = {
+            "default": "Read files freely; Kimi asks before commands, external tools, and edits outside the git workspace.",
+            "auto": "Routine edits and commands run automatically (Kimi Ask When Needed); risky commands, sensitive files, .git paths, questions, and plans still ask.",
+            "bypassPermissions": (
+                "Full agentic access, unsandboxed: no approval prompts (including Kimi "
+                "guard prompts), while questions still work. HOME as cwd stays read-only."
+            ),
+            "plan": "Read-only planning; Kimi proposes a plan for your approval without running tools.",
+            "dontAsk": "Run in Kimi's default posture and decline any action that requests approval.",
+        }
+        if mode in descriptions:
+            return descriptions[mode]
+    if provider == "muse":
+        descriptions = {
+            "default": "Muse Ask me profile with prompt-on-unmatched approvals.",
+            "acceptEdits": "Muse Ask me profile with on-request approvals.",
+            "auto": "Muse Auto-review profile; AI reviews eligible actions and escalates when needed.",
+            "bypassPermissions": (
+                "Full agentic access via Muse's Unrestricted profile (--disable-sandbox, "
+                "allowAll): no approval prompts for the session or its subagents. HOME as cwd stays read-only."
+            ),
+            "plan": "Read-only investigation via Muse's Read-only profile (--disable-write --disable-shell) with unmatched actions denied.",
+            "dontAsk": "Muse Ask me profile with unmatched actions denied automatically.",
+        }
+        if mode in descriptions:
+            return descriptions[mode]
     return MODE_DESCRIPTIONS.get(mode, MODE_DESCRIPTIONS[SAFE_FALLBACK_MODE])
 
 
@@ -195,6 +222,8 @@ def provider_allows_mode(provider: str, mode: str) -> bool:
     descriptor = _MODE_BY_KEY.get(mode)
     if provider == "google" and mode in {"auto", "dontAsk"}:
         return False  # these aliases have no distinct headless CLI mode
+    if provider == "kimi" and mode == "acceptEdits":
+        return False  # Kimi ACP has no edit-only approval tier
     return descriptor is not None and provider in descriptor.providers
 
 

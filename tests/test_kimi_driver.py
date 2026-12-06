@@ -234,3 +234,108 @@ def test_plan_and_usage_updates(tmp_path, monkeypatch):
 def test_normalize_known_kimi_tools():
     assert _normalize_tool("edit", {"path": "a.py"})[0] == "Edit"
     assert _normalize_tool("bash", {"command": "pwd"})[0] == "Bash"
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_native"),
+    [
+        ("default", "default"),
+        ("auto", "yolo"),
+        ("bypassPermissions", "yolo"),
+        ("plan", "plan"),
+        ("dontAsk", "default"),
+    ],
+)
+def test_resume_reconciles_kimi_mode_with_honest_native_mapping(tmp_path, mode, expected_native):
+    driver = KimiAcpDriver(
+        cwd=str(tmp_path),
+        model=MODEL,
+        permission_mode=mode,
+        resume_session_id="session_resume",
+    )
+    driver._proc = _Process()
+    driver._on_session_bound({"configOptions": []})
+    set_modes = [f for f in driver._proc.stdin.frames() if f.get("method") == "session/set_mode"]
+    assert len(set_modes) == 1
+    assert set_modes[0]["params"] == {"sessionId": "session_resume", "modeId": expected_native}
+
+
+def test_kimi_set_permission_mode_preserves_helios_mode_and_rejects_accept_edits(tmp_path):
+    driver = _driver(tmp_path)
+    driver._is_busy = False
+
+    rejected = []
+    assert not driver.set_permission_mode("acceptEdits", lambda ok, detail: rejected.append((ok, detail)))
+    assert rejected and rejected[0][0] is False
+
+    for mode, expected_wire in (("auto", "yolo"), ("dontAsk", "default"), ("bypassPermissions", "yolo")):
+        outcomes = []
+        assert driver.set_permission_mode(mode, lambda ok, detail: outcomes.append((ok, detail)))
+        frame = driver._proc.stdin.frames()[-1]
+        assert frame["method"] == "session/set_config_option"
+        assert frame["params"] == {"sessionId": "session_kimi", "configId": "mode", "value": expected_wire}
+        driver._dispatch_message({"id": frame["id"], "result": {}})
+        assert outcomes == [(True, "")]
+        assert driver.permission_mode == mode
+
+
+def test_kimi_bypass_auto_allows_guard_prompts_while_keeping_elicitation_interactive(tmp_path):
+    driver = KimiAcpDriver(cwd=str(tmp_path), model=MODEL, permission_mode="bypassPermissions")
+    driver._proc = _Process()
+    driver._session_id = "session_kimi"
+    asked = []
+    driver.connect("question-asked", lambda _d, payload, token: asked.append((payload, token)))
+
+    driver._on_client_request({"id": 77, "method": "session/request_permission", "params": {
+        "toolCall": {"title": "Dangerous bash"}, "options": [
+            {"optionId": "approve_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ]}})
+    assert asked == []
+    resp = driver._proc.stdin.frames()[-1]
+    assert resp["id"] == 77
+    assert resp["result"]["outcome"] == {"outcome": "selected", "optionId": "approve_once"}
+
+    # AskUserQuestion arrives over elicitation/create and must still surface.
+    driver._dispatch_message(_form_elicitation(78))
+    assert len(asked) == 1 and asked[0][1] == "78"
+
+
+@pytest.mark.parametrize("mode", ["dontAsk", "plan"])
+def test_kimi_non_interactive_modes_reject_tool_approvals_but_surface_plan_review(tmp_path, mode):
+    driver = KimiAcpDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)
+    driver._proc = _Process()
+    driver._session_id = "session_kimi"
+    asked = []
+    driver.connect("question-asked", lambda _d, payload, token: asked.append((payload, token)))
+
+    driver._on_client_request({"id": 81, "method": "session/request_permission", "params": {
+        "toolCall": {"title": "Run shell"}, "options": [
+            {"optionId": "approve_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ]}})
+    assert asked == []
+    resp = driver._proc.stdin.frames()[-1]
+    assert resp["id"] == 81
+    assert resp["result"]["outcome"] == {"outcome": "selected", "optionId": "reject"}
+
+    # Plan review prompts carry plan_* optionIds and must still reach the user.
+    driver._on_client_request({"id": 82, "method": "session/request_permission", "params": {
+        "toolCall": {"title": "Review plan"}, "options": [
+            {"optionId": "plan_approve", "name": "Approve", "kind": "allow_once"},
+            {"optionId": "plan_revise", "name": "Revise", "kind": "reject_once"},
+        ]}})
+    assert len(asked) == 1 and asked[0][1] == "82"
+
+
+def test_kimi_set_mode_error_fences_driver(tmp_path):
+    driver = KimiAcpDriver(cwd=str(tmp_path), model=MODEL, permission_mode="bypassPermissions")
+    driver._proc = _Process()
+    errors = []
+    driver.connect("error", lambda _d, message: errors.append(message))
+    driver._on_session_bound({"sessionId": "session_kimi", "configOptions": []})
+    set_mode = [f for f in driver._proc.stdin.frames() if f.get("method") == "session/set_mode"][0]
+    driver._dispatch_message({"id": set_mode["id"], "error": {"message": "mode blocked"}})
+    assert not driver.is_accepting_input
+    assert errors and "mode blocked" in errors[-1]
+    assert driver.send_user_text("blocked").rejected
