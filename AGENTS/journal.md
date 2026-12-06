@@ -1,5 +1,49 @@
 # Helios — Session Journal
 
+## 2026-12-06 — One Claude model switch no longer counts as two
+
+- **Bug:** switching a Claude chat from Sonnet to Opus made the session list say "3 models", and the transcript showed a second switch divider. The model picker records the switch with the alias the user picked (`opus[1m]`). When Claude Code then started on that model, it reported the id it had resolved the alias to (`claude-opus-5-5`). `bind_work_leg_session` passed that to `append_work_leg`, which only reuses the tail leg when the model strings are equal, so it opened another leg. Every Claude-to-Claude switch did this. The capsule-commit path (`_apply_continuity_commit_conn`) compared models the same way.
+- **Change:**
+  - New `backend/model_identity.py` with `reported_model_matches()`. It has no dependencies. It ignores `[1m]` and a `<provider>:` prefix, and lets a Claude alias match any pinned id of its family. Two pinned ids, or two aliases, must still be equal.
+  - `append_work_leg(..., reported_model=True)` uses it. `WorkCoordinator.bind_work_leg_session` passes the flag, and the commit path uses the helper too. An explicit switch from the picker still compares exactly, so moving from `opus[1m]` to an older pinned Opus is still recorded as a switch.
+  - Existing stores are repaired on every open by `_collapse_reported_model_legs_conn()`, which runs inside the schema transaction. A leg is folded into the one before it only when all of these hold:
+    - it has the same provider and native session as that leg;
+    - its `started_turn_index` is 0;
+    - that leg is a Claude alias, and this leg is the exact pinned id that alias names today;
+    - its manifest has no `mode: same_session` marker.
+  - "Names today" comes from `model_catalog.current_claude_twins()`. It reads the discovery cache only, using the same alias/pin twin rule the picker uses to show them as one row. It returns None, and nothing is folded, in any of these cases:
+    - there is no cache;
+    - the cache's policy revision is old;
+    - the CLI changed since the cache was written;
+    - a cached row is malformed;
+    - the cached entries are the built-in fallback list, which a scan that found nothing (a launcher wrapper, say) caches as though discovered.
+
+    The fallback list names older models, so trusting it would pair an alias with the wrong pin. `WorkStore(claude_twins=...)` injects the mapping, and tests pass a fixed one.
+  - The surviving leg takes the folded leg's pinned model. A reopened chat resumes on its tail leg's model (`main_window.py` ~2461). Repaired chats therefore resume exactly as before, and an alias, which floats to the next release, never replaces a pin that might have been the user's. New switches no longer write the pinned leg at all, so they resume on the alias the user picked.
+  - The repair deletes the folded leg and renumbers the later legs. `handoff_from_leg_seq` references to it, in later legs and in uncommitted `execution_attempts.pending_capsule_json`, now point at the leg it continued, so `leg_seq == len(legs)` still holds for `window_models`. A store with nothing to fold is untouched. There is no schema bump, so a downgrade still opens the store.
+- **Gotcha:** nothing in a leg row on its own proves the CLI reported the model:
+  - `_count_existing_turns()` returns 0 when a transcript can't be read, so an explicit switch can carry turn index 0.
+  - The resumed-session fallback switch (`window_models.py` ~1493) writes no `same_session` marker.
+  - A capsule commit replaces the leg's whole manifest, marker included.
+  - Two cross-model review passes reproduced each of these against heuristic versions of the repair. Requiring the exact twin means the repair can only fold an alias into the very model it resolves to, never a switch to a different model. A third pass found that putting the alias back in place of a pin would unpin a chat on resume, which is why the pin is kept. A fourth found the cached-fallback case.
+- **Evidence:**
+  - Opening a copy of a real `work.db` (22 legs) with the real discovery cache folded exactly the 4 phantom legs: every `opus[1m]` → `claude-opus-5-5` pair at turn 0. The chat that prompted this went from `sonnet[1m] → opus[1m] → claude-opus-5-5` ("3 models") to `sonnet[1m] → claude-opus-5-5` ("2 models"). It kept every real switch (turn indices 2, 53, 68, 79 and 266) and every cross-provider leg. A second run folded nothing.
+  - `tests/test_reported_model_legs.py` (34 tests) covers:
+    - the matcher;
+    - the bind path;
+    - an explicit switch from an alias to an older pin;
+    - a report from a different model family;
+    - the repair:
+      - renumbering, and handoff references in legs and pending capsules;
+      - idempotence;
+      - a real same-session switch it must keep;
+      - an explicit switch with an unreadable transcript, with a marker, without one, and after a commit replaced its manifest;
+      - a pinned leg followed by its alias;
+      - a fold keeping the chat pinned after the alias advances;
+      - no, empty, wrong or failing twin mapping;
+    - `current_claude_twins()`, including a stale, missing, malformed or fallback cache.
+  - Each review-finding test fails against the version it caught.
+
 ## 2026-12-05 — Mouse-wheel scrolling glides
 
 - **Why:** GTK 4 moves a scrolled view a whole wheel step (`page_size ** 2/3` px) the instant a detent arrives, so mouse-wheel scrolling jumped while a touchpad glided. GTK 4.22 and libadwaita 1.9 offer no setting for it.
