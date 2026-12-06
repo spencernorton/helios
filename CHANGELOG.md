@@ -4,6 +4,11 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.0 — 2026-12-05
+
+### Changed
+- **Mouse-wheel scrolling glides.** Each notch used to jump the view; it now glides to the same place over a few frames, in the transcript, the session list, the side panes and dialogs. Quick notches add up. *Jump to latest* glides down to the newest message and keeps up with a reply that is still streaming in. Scrolling by any other means stops a glide where it is. Touchpads, sideways scrolling, sliders, the terminal and the browser behave as before. With the desktop's animations turned off, wheel scrolling steps instantly as it did before.
+
 ## 0.128.2 — 2026-12-05
 
 ### Fixes
