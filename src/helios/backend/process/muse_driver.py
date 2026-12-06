@@ -27,7 +27,7 @@ from typing import Any
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, GObject
+from gi.repository import GObject
 
 from helios.backend.effort_policy import EffortPolicyMixin
 from helios.backend.attachments import muse_inputs

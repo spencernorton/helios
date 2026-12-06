@@ -13,7 +13,7 @@ from typing import Any
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, GObject
+from gi.repository import GObject
 
 from helios.backend import browser_tools, kimi_env, model_catalog
 from helios.backend.attachments import kimi_blocks
