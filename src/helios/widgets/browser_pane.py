@@ -16,6 +16,7 @@ import os
 import stat
 import threading
 import time
+from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 from typing import Callable
 from uuid import uuid4
@@ -32,8 +33,7 @@ from helios.backend.browser_target import (  # noqa: E402
     TargetError,
     consent_scope,
     is_web_scope,
-    localize,
-    resolve,
+    preview_url,
 )
 from helios.backend.media import media_path  # noqa: E402
 from helios.backend.transcript import ImageRef  # noqa: E402
@@ -47,8 +47,8 @@ _LOAD_TIMEOUT_MS = 20_000
 _CALL_DEADLINE_MS = 30_000
 # OpenRouter's in-process MCP client caps a message at 1 MiB of JSON.
 _MAX_PNG_BYTES = 600_000
-# Long enough to decide, short enough to answer before the MCP call times out.
-_CONSENT_DEADLINE_MS = 170_000
+# Leave time for one page operation (up to 30 seconds) within the MCP deadline.
+_CONSENT_DEADLINE_MS = 140_000
 _MAX_FILE_BYTES = 64 * 1024 * 1024
 _DEFAULT_READ_CHARS = 20_000
 # Fast settlement window for DOM interactions (replaces the old 500ms blind sleep).
@@ -59,6 +59,46 @@ _READ_SCRIPT = browser_scripts.read_script()
 _CONSOLE_CAPTURE = browser_scripts.CONSOLE_AND_NETWORK_CAPTURE
 
 Reply = Callable[[dict], None]
+
+
+@dataclass
+class _Navigation:
+    """The current request, from the initiating action through WebKit signals."""
+
+    target: str
+    status: str = "loading"
+    error: str = ""
+    response_error: str = ""
+    timer: int = 0
+    started: bool = False
+    committed: bool = False
+    same_document: bool = False
+    waiters: list[Callable[[_Navigation], None]] = field(default_factory=list)
+
+    @property
+    def pending(self) -> bool:
+        return self.status in {"loading", "still loading"}
+
+
+def launch_external(parent: Gtk.Window, url: str, on_error: Callable[[str], None]) -> None:
+    try:
+        uri = browser_target.external_uri(browser_target.resolve(browser_target.delocalize(url)))
+    except TargetError as exc:
+        on_error(str(exc))
+        return
+    if uri is None:
+        on_error("No external preview is available for this file.")
+        return
+    launcher = Gtk.UriLauncher.new(uri)
+
+    def finished(source, result) -> None:
+        try:
+            source.launch_finish(result)
+        except GLib.Error as exc:
+            if not exc.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                on_error(f"Could not open the preview: {exc.message}")
+
+    launcher.launch(parent, None, finished)
 
 
 def _once(reply: Reply) -> Reply:
@@ -349,6 +389,9 @@ class SessionBrowser(Gtk.Stack):
         self.set_visible_child(pane)
         return pane.open(url, **kwargs)
 
+    def resolve_target(self, target: str) -> str:
+        return preview_url(target, self._cwd())
+
     def handle_call(self, scope: object, tool: str, args: dict, reply: Reply) -> None:
         self._pane_for(scope, args["_cwd"]).handle_call(tool, args, reply)
 
@@ -477,7 +520,6 @@ class BrowserPane(Gtk.Box):
         self._cwd = cwd
         self._is_current = is_current
         self._views: dict[str, object] = {}
-        self._waiters: dict[object, list[Callable[[str], None]]] = {}
         self._active_calls = 0
         self._agent_paused = False
         self._hud_hide_timer = 0
@@ -503,6 +545,7 @@ class BrowserPane(Gtk.Box):
         self._forward = self._button(bar, "go-next-symbolic", "Forward", lambda: self._go("forward"))
         self._reload = self._button(bar, "view-refresh-symbolic", "Reload", lambda: self._go("reload"))
         self._address = Gtk.Entry(hexpand=True, placeholder_text="File path, localhost:PORT or URL")
+        self._address.set_width_chars(1)
         self._address.update_property([Gtk.AccessibleProperty.LABEL], ["Address"])
         self._address.connect("activate", self._on_address_activate)
         bar.append(self._address)
@@ -511,6 +554,11 @@ class BrowserPane(Gtk.Box):
         self._external = self._button(bar, "external-link-symbolic", "Open in your browser", self._open_external)
         self._button(bar, "window-close-symbolic", "Hide browser (Ctrl+Shift+B)", on_close)
         self.append(bar)
+
+        self._banner = Adw.Banner(button_label="Retry")
+        self._banner.set_use_markup(False)
+        self._banner.connect("button-clicked", lambda *_: self._go("reload"))
+        self.append(self._banner)
 
         self._tab_view = Adw.TabView()
         self._tab_view.connect("notify::selected-page", lambda *_: self._sync_toolbar())
@@ -571,7 +619,7 @@ class BrowserPane(Gtk.Box):
 
     @property
     def has_pending_waiters(self) -> bool:
-        return self._active_calls > 0 or any(bool(waiters) for waiters in self._waiters.values())
+        return self._active_calls > 0
 
     def _on_agent_pause_toggled(self, btn: Gtk.ToggleButton) -> None:
         self._agent_paused = btn.get_active()
@@ -616,37 +664,32 @@ class BrowserPane(Gtk.Box):
         self._hud_hide_timer = GLib.timeout_add(1600, hide)
 
     def close_all_tabs(self) -> None:
-        """Close all tabs and terminate their WebKit web processes."""
+        """Release the tabs so WebKit can retire their unused processes."""
         if not self.available:
             return
-        views = list(self._views.values())
-        self._views.clear()
-        for view in views:
-            self._settle(view, "closed")
-            terminate = getattr(view, "terminate_web_process", None)
-            if callable(terminate):
-                try:
-                    terminate()
-                except Exception:
-                    pass
-            page = self._tab_view.get_page(view)
-            if page is not None:
-                try:
-                    self._tab_view.close_page(page)
-                except Exception:
-                    pass
-        self._waiters.clear()
-        self._stack.set_visible_child_name("empty")
-        self._sync_toolbar()
+        for view in list(self._views.values()):
+            self._tab_view.close_page(self._tab_view.get_page(view))
+        if self._hud_hide_timer:
+            GLib.source_remove(self._hud_hide_timer)
+            self._hud_hide_timer = 0
 
-    def open(self, url: str, *, new_tab: bool = True, on_loaded: Callable | None = None):
-        """Load ``url`` and select its tab; ``on_loaded(view, status)`` once it settles."""
+    def open(self, url: str, *, new_tab: bool = True, reuse: bool = False,
+             grant: str | None = None, on_loaded: Callable | None = None):
+        """Load ``url`` and select its tab; answer once that navigation settles."""
         view = self._selected_view()
-        if new_tab or view is None:
+        match = None
+        if reuse:
+            match = next((tab for tab in self._views.values() if self._tab_uri(tab) == url), None)
+        if match is not None:
+            view = match
+        elif new_tab or view is None:
             view = self._add_tab(self._new_view())
-        settled = (lambda status: on_loaded(view, status)) if on_loaded else None
-        self._load(view, lambda: view.load_uri(url), settled)
         self._tab_view.set_selected_page(self._tab_view.get_page(view))
+        self._on_reveal()
+        view._helios_grant = grant
+        settled = (lambda nav: on_loaded(view, nav)) if on_loaded else None
+        start = self._reload_page(view, url) if match is not None else lambda: view.load_uri(url)
+        self._load(view, url, start, settled)
         return view
 
     def _attach_snapshot(self) -> None:
@@ -679,13 +722,12 @@ class BrowserPane(Gtk.Box):
             return
         verb = tool.removeprefix("browser_").replace("_", " ").capitalize()
         self._begin_agent_activity(f"Agent · {verb}")
-        raw_once = _once(reply)
-
         def wrapped_reply(result: dict) -> None:
             self._end_agent_activity()
-            raw_once(result)
+            reply(result)
 
-        _guarded(wrapped_reply, handler, args, wrapped_reply)
+        once = _once(wrapped_reply)
+        _guarded(once, handler, args, once)
 
     # ── agent tools ─────────────────────────────────────────────────────
 
@@ -696,18 +738,17 @@ class BrowserPane(Gtk.Box):
             return
         cwd = self._call_cwd(args)
         try:
-            url = localize(resolve(str(args["url"]), cwd), cwd)
+            url = preview_url(str(args["url"]), cwd)
         except TargetError as exc:
             reply({"ok": False, "error": str(exc)})
             return
 
         def go() -> None:
-            self._on_reveal()
-            view = self.open(url, new_tab=args.get("new_tab", True) is not False,
-                             on_loaded=lambda view, status: reply(self._describe(view, status, cwd)))
-            view._helios_grant = consent_scope(url, cwd)
+            self.open(url, new_tab=args.get("new_tab", True) is not False, grant=scope,
+                      on_loaded=lambda view, nav: reply(self._describe(view, cwd, nav)))
 
-        self._consent(consent_scope(url, cwd), args, "open", go, reply)
+        scope = consent_scope(url, cwd)
+        self._consent(scope, args, "open", go, reply)
 
     def _tool_navigate(self, args: dict, reply: Reply) -> None:
         view = self._view_for(args, reply)
@@ -715,11 +756,11 @@ class BrowserPane(Gtk.Box):
             return
         cwd = self._call_cwd(args)
         action, target = args.get("action"), args.get("url")
-        done = lambda status: reply(self._describe(view, status, cwd))  # noqa: E731
+        done = lambda nav: reply(self._describe(view, cwd, nav))  # noqa: E731
         history = view.get_back_forward_list()
         if target:
             try:
-                url = localize(resolve(str(target), cwd), cwd)
+                url = preview_url(str(target), cwd)
             except TargetError as exc:
                 reply({"ok": False, "error": str(exc)})
                 return
@@ -728,9 +769,8 @@ class BrowserPane(Gtk.Box):
             url, start = history.get_back_item().get_uri(), view.go_back
         elif action == "forward" and view.can_go_forward():
             url, start = history.get_forward_item().get_uri(), view.go_forward
-        elif action == "reload":
-            # Re-checked: a reload re-reads a file whose symlink may have moved.
-            url, start = view.get_uri() or "", view.reload
+        elif action == "reload" and (url := self._tab_uri(view)):
+            start = self._reload_page(view, url)
         else:
             reply({"ok": False, "error": "Give a url, or an action this tab can take (back, forward, reload)."})
             return
@@ -739,7 +779,7 @@ class BrowserPane(Gtk.Box):
         def go() -> None:
             if self._alive(view, reply):
                 view._helios_grant = scope
-                self._load(view, start, done)
+                self._load(view, url, start, done)
 
         if scope and scope == getattr(view, "_helios_grant", None):
             go()
@@ -768,7 +808,8 @@ class BrowserPane(Gtk.Box):
                 return
             text = str(page.get("text") or "")
             reply({"ok": True, "tab": view._helios_tab_id, "title": page.get("title") or "",
-                   "url": page.get("url") or "", "text": text[:limit], "truncated": len(text) > limit})
+                   "url": browser_target.delocalize(str(page.get("url") or "")),
+                   "text": text[:limit], "truncated": len(text) > limit})
 
         def run() -> None:
             if self._alive(view, reply):
@@ -818,7 +859,7 @@ class BrowserPane(Gtk.Box):
             if (view.get_uri() or "") != shown[0]:
                 reply({"ok": False, "error": "The page changed during the screenshot; try again."})
                 return
-            desc = self._describe(view, "loaded", cwd)
+            desc = self._describe(view, cwd)
             if len(raw_png) <= _MAX_PNG_BYTES:
                 reply({**desc, "png_base64": base64.b64encode(raw_png).decode()})
                 return
@@ -901,16 +942,15 @@ class BrowserPane(Gtk.Box):
             def answer() -> bool:
                 if not self._alive(view, reply):
                     return False
-                if watch_nav and view.is_loading():
+                nav = view._helios_navigation
+                if watch_nav and nav.status == "loading":
                     # Click/submit started a navigation — wait for load finish
                     # instead of returning half-loaded state.
-                    self._load(
-                        view,
-                        lambda: None,
-                        lambda status: reply({**self._describe(view, status, cwd), **outcome}),
+                    nav.waiters.append(
+                        lambda settled: reply({**outcome, **self._describe(view, cwd, settled)}),
                     )
                     return False
-                reply({**self._describe(view, "loading" if view.is_loading() else "loaded", cwd), **outcome})
+                reply({**outcome, **self._describe(view, cwd)})
                 return False
 
             GLib.timeout_add(after_ms, answer) if after_ms else answer()
@@ -1041,7 +1081,7 @@ class BrowserPane(Gtk.Box):
         timeout_ms = args.get("timeout_ms")
         timeout_ms = max(100, min(20_000, int(timeout_ms))) if isinstance(timeout_ms, int) else 10_000
         script = browser_scripts.wait_check_script(
-            selector=selector, text=text, text_gone=text_gone, url_contains=url_contains,
+            selector=selector, text=text, text_gone=text_gone, url_contains="",
         )
 
         def start() -> None:
@@ -1058,8 +1098,12 @@ class BrowserPane(Gtk.Box):
                         data = json.loads(source.evaluate_javascript_finish(result).to_string())
                     except Exception:
                         data = {"matched": False}
-                    if data.get("matched"):
-                        reply({**self._describe(view, "loaded", cwd), "matched": True})
+                    url = str(data.get("url") or "")
+                    matches_url = not url_contains or url_contains in url or url_contains in browser_target.delocalize(url)
+                    if data.get("matched") and matches_url:
+                        if not self._shareable(view, url, cwd, reply):
+                            return
+                        reply({**self._describe(view, cwd), "matched": True})
                         return
                     if time.monotonic() >= deadline:
                         reply({"ok": False, "error": "Timed out waiting for condition on page."})
@@ -1105,8 +1149,7 @@ class BrowserPane(Gtk.Box):
         cwd = self._call_cwd(args)
         selected = self._selected_view()
         reply({"ok": True, "tabs": [
-            {**self._describe(view, "loading" if view.is_loading() else "loaded", cwd),
-             "selected": view is selected}
+            {**self._describe(view, cwd), "selected": view is selected}
             for view in self._views.values()
         ]})
 
@@ -1118,30 +1161,14 @@ class BrowserPane(Gtk.Box):
         if page is not None:
             self._tab_view.set_selected_page(page)
             self._on_reveal()
-        reply(self._describe(view, "loading" if view.is_loading() else "loaded", self._call_cwd(args)))
+        reply(self._describe(view, self._call_cwd(args)))
 
     def _tool_close_tab(self, args: dict, reply: Reply) -> None:
         view = self._view_for(args, reply)
         if view is None:
             return
-        tab_id = getattr(view, "_helios_tab_id", "")
-        page = self._tab_view.get_page(view)
-        self._views.pop(tab_id, None)
-        self._settle(view, "closed")
-        terminate = getattr(view, "terminate_web_process", None)
-        if callable(terminate):
-            try:
-                terminate()
-            except Exception:
-                pass
-        if page is not None:
-            try:
-                self._tab_view.close_page(page)
-            except Exception:
-                pass
-        if not self._views:
-            self._stack.set_visible_child_name("empty")
-        self._sync_toolbar()
+        tab_id = view._helios_tab_id
+        self._tab_view.close_page(self._tab_view.get_page(view))
         reply({"ok": True, "closed": tab_id, "remaining_tabs": len(self._views)})
 
     # ── consent ─────────────────────────────────────────────────────────
@@ -1164,6 +1191,10 @@ class BrowserPane(Gtk.Box):
         return ok
 
     def _consent_for_view(self, view, args: dict, verb: str, proceed: Callable[[], None], reply: Reply) -> None:
+        nav = view._helios_navigation
+        if not nav.committed:
+            reply({"ok": False, "error": "This tab has no loaded page. Open a page or retry the preview."})
+            return
         cwd = self._call_cwd(args)
         if self._shareable(view, view.get_uri() or "", cwd):
             proceed()
@@ -1256,12 +1287,14 @@ class BrowserPane(Gtk.Box):
             _CONSOLE_CAPTURE, WebKit_.UserContentInjectedFrames.TOP_FRAME,
             WebKit_.UserScriptInjectionTime.START, None, None))
         view._helios_dialogs = []
+        view._helios_navigation = _Navigation("", status="new tab")
         view.connect("load-changed", self._on_load_changed)
         view.connect("load-failed", self._on_load_failed)
+        view.connect("decide-policy", self._on_decide_policy)
         view.connect("create", self._on_create)
         view.connect("script-dialog", self._on_script_dialog)
         view.connect("web-process-terminated", self._on_web_process_terminated)
-        for prop in ("title", "uri", "is-loading"):
+        for prop in ("title", "uri", "is-loading", "estimated-load-progress"):
             view.connect(f"notify::{prop}", self._on_view_changed)
         return view
 
@@ -1283,8 +1316,12 @@ class BrowserPane(Gtk.Box):
             pass
         return True
 
-    def _on_web_process_terminated(self, view, _reason) -> None:
-        self._settle(view, "failed: web process terminated")
+    def _on_web_process_terminated(self, view, reason) -> None:
+        if self._is_open(view):
+            _log.warning("Preview renderer stopped (%s)", reason.value_nick)
+            nav = view._helios_navigation
+            nav.committed = False
+            self._settle(view, nav, "failed", "The page renderer stopped.")
 
     def _add_tab(self, view):
         view._helios_tab_id = uuid4().hex
@@ -1294,61 +1331,99 @@ class BrowserPane(Gtk.Box):
         self._stack.set_visible_child_name("tabs")
         return view
 
-    def _load(self, view, start: Callable[[], None], on_loaded: Callable[[str], None] | None) -> None:
-        """Start a navigation and call ``on_loaded`` once it settles.
-
-        Registered before ``start`` because WebKit reports is-loading
-        asynchronously: checking it right after load_uri() reads False.
-        """
+    def _load(self, view, target: str, start: Callable[[], None] | None = None,
+              on_loaded: Callable[[_Navigation], None] | None = None) -> None:
+        old = view._helios_navigation
+        before = view.get_uri() or ""
+        nav = _Navigation(target, started=start is None, same_document=(
+            start is not None and old.committed and before != target
+            and before.split("#", 1)[0] == target.split("#", 1)[0]
+        ))
+        view._helios_navigation = nav
+        if old.pending:
+            self._settle(view, old, "superseded", "Another navigation replaced this request.")
         if on_loaded is not None:
-            fired = []
-            timer_id = [0]
+            nav.waiters.append(on_loaded)
 
-            def settle(status: str) -> None:
-                if not fired:
-                    fired.append(status)
-                    tid = timer_id[0]
-                    if tid:
-                        timer_id[0] = 0
-                        try:
-                            GLib.source_remove(tid)
-                        except Exception:
-                            pass
-                    on_loaded(status)
+        def expired() -> bool:
+            nav.timer = 0
+            self._settle(view, nav, "still loading", "This page is taking too long to load.")
+            return False
 
-            def give_up() -> bool:
-                timer_id[0] = 0
-                waiters = self._waiters.get(view, [])
-                if settle in waiters:
-                    waiters.remove(settle)
-                settle("still loading")
-                return False
+        nav.timer = GLib.timeout_add(_LOAD_TIMEOUT_MS, expired)
+        self._update_tab(view)
+        if start is not None:
+            start()
 
-            self._waiters.setdefault(view, []).append(settle)
-            timer_id[0] = GLib.timeout_add(_LOAD_TIMEOUT_MS, give_up)
-        start()
-
-    def _settle(self, view, status: str) -> None:
-        for waiter in self._waiters.pop(view, []):
+    def _settle(self, view, nav: _Navigation, status: str, error: str = "") -> None:
+        if nav.timer:
+            GLib.source_remove(nav.timer)
+            nav.timer = 0
+        nav.status, nav.error = status, error
+        waiters, nav.waiters = nav.waiters, []
+        if self._is_open(view) and view._helios_navigation is nav:
+            self._update_tab(view)
+        for waiter in waiters:
             try:
-                waiter(status)
+                waiter(nav)
             except Exception:
                 _log.exception("browser load waiter failed")
 
     def _on_load_changed(self, view, event) -> None:
-        if event == self._webkit.LoadEvent.FINISHED:
-            # A first load in a fresh web process sets the title just after
-            # FINISHED; give it a moment so the agent is told what loaded.
-            GLib.timeout_add(0 if view.get_title() else 200,
-                             lambda: self._settle(view, "loaded") and False)
-        self._sync_toolbar()
+        if not self._is_open(view):
+            return
+        nav = view._helios_navigation
+        load_event = self._webkit.LoadEvent
+        if event == load_event.STARTED:
+            if nav.pending and not nav.committed:
+                nav.started = True
+            else:
+                self._load(view, view.get_uri() or "")
+        elif nav.pending and nav.started:
+            if event == load_event.COMMITTED:
+                nav.committed = True
+                nav.target = view.get_uri() or nav.target
+            elif event == load_event.FINISHED and nav.committed:
+                # Notifications for the title can arrive just after FINISHED.
+                # Keep the finished request's identity across the callback.
+                def finished() -> bool:
+                    if self._is_open(view) and view._helios_navigation is nav and nav.pending:
+                        error = nav.response_error
+                        self._settle(view, nav, "failed" if error else "loaded", error)
+                    return False
 
-    def _on_load_failed(self, view, _event, uri, error) -> bool:
-        # A navigation superseded by the next one reports CANCELLED; the
-        # waiters belong to the navigation that replaced it.
-        if not error.matches(self._webkit.network_error_quark(), int(self._webkit.NetworkError.CANCELLED)):
-            self._settle(view, f"failed: {error.message}")
-        return False  # let WebKit show its error page
+                GLib.timeout_add(0 if view.get_title() else 200, finished)
+
+    def _on_load_failed(self, view, _event, _uri, error) -> bool:
+        # Cancellation and its FINISHED can straddle STARTED for another
+        # request. Neither tells us that the current request failed.
+        cancelled = error.matches(
+            self._webkit.network_error_quark(), int(self._webkit.NetworkError.CANCELLED),
+        )
+        if not cancelled and self._is_open(view):
+            nav = view._helios_navigation
+            if nav.pending and nav.started:
+                self._settle(view, nav, "failed", error.message)
+        return True  # the native retry banner owns the failure state
+
+    def _on_decide_policy(self, view, decision, kind) -> bool:
+        if (kind != self._webkit.PolicyDecisionType.RESPONSE
+                or not self._is_open(view) or not decision.is_main_frame_main_resource()):
+            return False
+        nav = view._helios_navigation
+        if not nav.pending or not nav.started:
+            return False
+        code = decision.get_response().get_status_code()
+        if not decision.is_mime_type_supported():
+            message = "The browser cannot display this file type."
+            if code >= 400:
+                message = f"The server returned HTTP {code} with a file type the browser cannot display."
+            self._settle(view, nav, "failed", message)
+            decision.ignore()
+            return True
+        if code >= 400:
+            nav.response_error = f"The server returned HTTP {code}."
+        return False
 
     def _on_create(self, view, _action):
         """Links that target a new window open as a tab beside their opener."""
@@ -1359,24 +1434,45 @@ class BrowserPane(Gtk.Box):
         return child
 
     def _on_view_changed(self, view, pspec) -> None:
+        if not self._is_open(view):
+            return
         grant = getattr(view, "_helios_grant", None)
         if pspec.name == "uri" and grant and consent_scope(view.get_uri() or "", self._cwd()) != grant:
             # Left the allowed site: coming back later must ask again.
             view._helios_grant = None
-        page = self._tab_view.get_page(view)
-        if page is not None:
-            page.set_title(view.get_title() or view.get_uri() or "New tab")
-            page.set_loading(view.is_loading())
-        if view is self._selected_view():
-            self._sync_toolbar()
+        nav = view._helios_navigation
+        if (pspec.name in {"uri", "is-loading"} and nav.pending and nav.same_document
+                and not nav.started and not view.is_loading() and view.get_uri() == nav.target):
+            # Moving between fragments can update the URI without a page load.
+            nav.committed = True
+            self._settle(view, nav, "loaded")
+        else:
+            self._update_tab(view)
 
     def _on_page_detached(self, _tab_view, page, _position) -> None:
         view = page.get_child()
-        self._views.pop(getattr(view, "_helios_tab_id", ""), None)
-        self._settle(view, "closed")
+        self._views.pop(view._helios_tab_id, None)
+        self._settle(view, view._helios_navigation, "closed", "The tab was closed.")
+        # Related tabs can share a WebKit process. Closing a tab must not
+        # forcibly terminate the renderer used by its opener or siblings.
+        view.stop_loading()
         if not self._views:
             self._stack.set_visible_child_name("empty")
         self._sync_toolbar()
+
+    def _update_tab(self, view) -> None:
+        nav = view._helios_navigation
+        page = self._tab_view.get_page(view)
+        title = view.get_title() if nav.committed else ""
+        page.set_title(title or browser_target.delocalize(self._tab_uri(view)) or "New tab")
+        page.set_loading(nav.status == "loading")
+        if view is self._selected_view():
+            self._sync_toolbar()
+
+    def _tab_uri(self, view) -> str:
+        nav = view._helios_navigation
+        current = view.get_uri() if nav.committed else ""
+        return current or nav.target
 
     # ── toolbar ─────────────────────────────────────────────────────────
 
@@ -1394,24 +1490,44 @@ class BrowserPane(Gtk.Box):
 
     def _sync_toolbar(self) -> None:
         view = self._selected_view()
+        nav = view._helios_navigation if view is not None else None
+        url = self._tab_uri(view) if view is not None else ""
         self._back.set_sensitive(bool(view and view.can_go_back()))
         self._forward.set_sensitive(bool(view and view.can_go_forward()))
-        self._reload.set_sensitive(view is not None)
-        self._external.set_sensitive(bool(view and (view.get_uri() or "").startswith(("http", "file", "helios-file"))))
+        self._reload.set_sensitive(bool(url))
+        self._external.set_sensitive(bool(url and browser_target.external_uri(url)))
+        self._address.set_progress_fraction(view.get_estimated_load_progress()
+                                            if nav and nav.status == "loading" else 0)
+        error = nav.error if nav and nav.status in {"failed", "still loading"} else ""
+        self._banner.set_button_label("Retry" if url else "")
+        self._banner.set_title(error[:240])
+        self._banner.set_revealed(bool(error))
         if not self._address.has_focus():
-            self._address.set_text((view.get_uri() or "") if view else "")
+            self._address.set_text(browser_target.delocalize(url))
+
+    def _reload_page(self, view, url: str) -> Callable[[], None]:
+        if view._helios_navigation.committed and view.get_uri() == url:
+            return view.reload
+        return lambda: view.load_uri(url)
 
     def _go(self, action: str) -> None:
         view = self._selected_view()
-        if view is not None:
-            {"back": view.go_back, "forward": view.go_forward, "reload": view.reload}[action]()
+        if view is None:
+            return
+        if action == "reload" and (url := self._tab_uri(view)):
+            self._load(view, url, self._reload_page(view, url))
+        elif action == "back" and view.can_go_back():
+            self._load(view, view.get_back_forward_list().get_back_item().get_uri(), view.go_back)
+        elif action == "forward" and view.can_go_forward():
+            self._load(view, view.get_back_forward_list().get_forward_item().get_uri(), view.go_forward)
 
     def _on_address_activate(self, entry: Gtk.Entry) -> None:
         try:
-            url = localize(resolve(entry.get_text(), self._cwd()), self._cwd())
+            url = preview_url(entry.get_text(), self._cwd())
         except TargetError as exc:
             entry.add_css_class("error")
             entry.set_tooltip_text(str(exc))
+            self._show_browser_error(str(exc))
             return
         entry.remove_css_class("error")
         entry.set_tooltip_text(None)
@@ -1426,8 +1542,17 @@ class BrowserPane(Gtk.Box):
 
     def _open_external(self) -> None:
         view = self._selected_view()
-        if view is not None and view.get_uri():
-            Gtk.UriLauncher.new(browser_target.delocalize(view.get_uri())).launch(self.get_root(), None, None)
+        if view is not None:
+            def failed(message):
+                if view is self._selected_view():
+                    self._show_browser_error(message)
+
+            launch_external(self.get_root(), self._tab_uri(view), failed)
+
+    def _show_browser_error(self, message: str) -> None:
+        self._banner.set_button_label("")
+        self._banner.set_title(message[:240])
+        self._banner.set_revealed(True)
 
     # ── helpers ─────────────────────────────────────────────────────────
 
@@ -1440,20 +1565,35 @@ class BrowserPane(Gtk.Box):
         return view
 
     def _alive(self, view, reply: Reply) -> bool:
-        if view is not None and self._views.get(getattr(view, "_helios_tab_id", "")) is view:
+        if self._is_open(view):
             return True
         reply({"ok": False, "error": "The tab was closed."})
         return False
 
-    def _describe(self, view, status: str, cwd: str) -> dict:
-        if view is None or self._views.get(getattr(view, "_helios_tab_id", "")) is not view:
+    def _is_open(self, view) -> bool:
+        return view is not None and self._views.get(getattr(view, "_helios_tab_id", "")) is view
+
+    def _describe(self, view, cwd: str, nav: _Navigation | None = None) -> dict:
+        if not self._is_open(view):
             return {"ok": False, "error": "The tab was closed."}
-        url, title = view.get_uri() or "", view.get_title() or ""
-        if not self._shareable(view, url, cwd):
+        current = view._helios_navigation
+        nav = nav or current
+        url = self._tab_uri(view) if nav is current else nav.target
+        title = (view.get_title() or "") if nav is current and nav.committed else ""
+        error = nav.error
+        if url and not self._shareable(view, url, cwd):
             # A page the person reached themselves: say where, not what. A
             # helios-file host is a project key, which is itself a secret.
             parts = urlsplit(url)
             url = f"{parts.scheme}://{parts.hostname}/" \
                 if parts.hostname and parts.scheme in ("http", "https") else "(not shared)"
             title = "(not shared)"
-        return {"ok": True, "tab": view._helios_tab_id, "title": title, "url": url, "status": status}
+            if error:
+                error = "The preview did not load."
+        else:
+            url = browser_target.delocalize(url)
+        result = {"ok": not error, "tab": view._helios_tab_id,
+                  "title": title, "url": url, "status": nav.status}
+        if error:
+            result["error"] = error
+        return result

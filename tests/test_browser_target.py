@@ -8,6 +8,7 @@ from helios.backend.browser_target import (
     TargetError,
     consent_scope,
     delocalize,
+    external_uri,
     free_roots,
     is_web_scope,
     localize,
@@ -27,12 +28,14 @@ def test_agent_and_url_bar_text_resolve_to_loadable_urls(tmp_path):
     assert resolve("example.com:8080/x") == "https://example.com:8080/x"
     assert resolve("docs.python.org/3/") == "https://docs.python.org/3/"
     assert resolve("https://example.com") == "https://example.com"
-    assert resolve("file:///tmp/x.html") == "file:///tmp/x.html"
+    assert resolve(report.as_uri()) == report.as_uri()
+    assert resolve(report.as_uri().replace("file://", "file://localhost")) == report.as_uri()
 
 
 @pytest.mark.parametrize("text", [
     "", "javascript:alert(1)", "data:text/html,<b>x</b>", "mailto:a@b.c",
-    "file:relative.html", "missing.html", "no such thing",
+    "file:relative.html", "file:///does-not-exist.html", "file://other-host/a.html",
+    "missing.html", "no such thing", "https:///foo.html", "localhost:65536",
 ])
 def test_everything_else_is_refused(tmp_path, text):
     with pytest.raises(TargetError):
@@ -76,8 +79,32 @@ def test_fragments_survive_and_project_urls_map_back_for_other_apps(tmp_path):
     local = localize(resolve(f"file://{project}/r.html?x=1#kpi"), str(project))
     assert local.startswith("helios-file://") and local.endswith("/r.html?x=1#kpi")
     assert delocalize(local) == f"file://{project.resolve()}/r.html?x=1#kpi"
+    assert resolve(local) == delocalize(local)
     with pytest.raises(TargetError):
         resolve("file://[::1/x")
+
+
+def test_markdown_paths_preserve_literal_names_and_decode_link_destinations(tmp_path):
+    report = tmp_path / "Mockup (dark) & 日本語.html"
+    report.touch()
+    literal = tmp_path / "another#mockup.html"
+    literal.touch()
+    path = report.as_uri()
+    assert resolve(report.name, str(tmp_path)) == path
+    assert resolve(path.split("/")[-1] + "#layout", str(tmp_path)) == f"{path}#layout"
+    assert resolve(f"{report}#layout", str(tmp_path)) == f"{path}#layout"
+    assert resolve(literal.name, str(tmp_path)) == literal.as_uri()
+    with pytest.raises(TargetError, match="Choose a file"):
+        resolve(tmp_path.as_uri())
+
+
+def test_external_preview_accepts_documents_without_launching_arbitrary_files(tmp_path):
+    report = (tmp_path / "report.html").as_uri()
+    script = (tmp_path / "test.desktop").as_uri()
+    assert external_uri(localize(report, str(tmp_path))) == report
+    assert external_uri(script) is None
+    assert external_uri("https://example.com/") == "https://example.com/"
+    assert external_uri("about:blank") is None
 
 
 def test_a_folder_containing_the_home_frees_nothing(tmp_path, monkeypatch):

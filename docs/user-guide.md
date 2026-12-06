@@ -161,6 +161,15 @@ Inline images are kept once under `~/.helios/media/` and saved conversations
 point at that file. A tool card that touched a file (Read, Write, Edit) has an
 open button that shows the file in the side pane.
 
+**Mockups and preview links.** Click a link in any reply to open a project
+file, local server, or web page in the side pane. Markdown image references
+open when clicked, and a relative file path starts in the chat's project.
+Click a mockup's link again to reload it in the same tab. If a page fails to
+load or its renderer closes, use **Retry** in the pane or **Open in your
+browser** in its toolbar. A saved file link works after restarting Helios as
+long as the file is still in place. Agents still need your permission to use
+external sites and files outside the project.
+
 ## Permissions
 
 Google requires a project folder and offers distinct **Sandboxed**,

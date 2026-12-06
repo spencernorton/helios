@@ -33,10 +33,12 @@ def main():
         import gi
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
-        from gi.repository import Adw, Gio, GLib
+        from gi.repository import Adw, Gio, GLib, Gtk
         import helios
         from helios.__main__ import main as launch
         from helios import log
+        from helios.backend.projects import Project
+        from helios.backend.transcript import Turn
 
         log.setup()
         log.install_excepthook()
@@ -52,8 +54,11 @@ def main():
         completed = []
         phase = []
         browser = []
-        fixture = root / "home" / "runtime.html"
-        fixture.write_text("<title>Installed Runtime Fixture</title><h1>Native browser loaded</h1>")
+        project_dir = root / "home" / "preview-project"
+        project_dir.mkdir()
+        fixture = project_dir / "Runtime mockup (dark).html"
+        fixture.write_text('<title>Installed Runtime Fixture</title><script src="./fixture.js"></script>')
+        (project_dir / "fixture.js").write_text("document.title = 'Installed mockup with assets';")
 
         def fail(error):
             failures.append(str(error))
@@ -83,13 +88,35 @@ def main():
                     window._composer.set_text("Synthetic installed-package draft")
                     assert window._composer.current_text() == "Synthetic installed-package draft"
                     assert window._browser.available, "The installed WebKit dependency did not load"
-                    browser.append(window._browser.open(fixture.as_uri()))
+                    project = Project("fixture", str(project_dir), project_dir)
+                    window._show_fresh_chat_ui(project)
+                    window._transcript.append_turn(Turn(
+                        "assistant", text_parts=[f"[Click to view the mockup]({fixture.as_uri()})"],
+                    ))
+                    widgets = [window._transcript._list.get_last_child()]
+                    while widgets:
+                        widget = widgets.pop()
+                        if isinstance(widget, Gtk.Label) and widget.get_text() == "Click to view the mockup":
+                            assert '<a href="' in widget.get_label(), "The mockup link is not interactive"
+                            assert widget.emit("activate-link", fixture.as_uri()), "The preview link was not handled"
+                            break
+                        child = widget.get_first_child()
+                        while child is not None:
+                            widgets.append(child)
+                            child = child.get_next_sibling()
+                    else:
+                        raise AssertionError("The installed transcript did not display the mockup link")
+                    pane = window._browser.get_visible_child()
+                    browser.append(pane._selected_view())
+                    assert window._browser_btn.get_active(), "The link did not reveal the browser pane"
                     phase.append("browser")
                     return GLib.SOURCE_CONTINUE
                 if phase[-1] == "browser":
-                    if browser[0].is_loading() or not browser[0].get_title():
+                    view = browser[0]
+                    if not view.get_mapped() or view.is_loading() or not view.get_title():
                         return GLib.SOURCE_CONTINUE
-                    assert browser[0].get_title() == "Installed Runtime Fixture", "The native browser did not load the synthetic document"
+                    assert view.get_uri().startswith("helios-file://"), "The mockup did not use the project's isolated origin"
+                    assert view.get_title() == "Installed mockup with assets", "The browser did not load the mockup and its relative script"
                     app.activate_action("about", None)
                     phase.append("about")
                     return GLib.SOURCE_CONTINUE
@@ -124,7 +151,7 @@ def main():
         assert status == 0 and completed and not failures, {"status": status, "failures": failures}
         print(json.dumps({"package": str(package), "version": helios.__version__,
                           "checks": ["installed executable", "installed resources", "normal entrypoint", "mapped main window",
-                                     "composer text", "native WebKit document load", "About dialog", "normal quit"]}, indent=2))
+                                     "composer text", "click-to-view mockup with relative assets", "About dialog", "normal quit"]}, indent=2))
 
 
 if __name__ == "__main__":

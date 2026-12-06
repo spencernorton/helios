@@ -79,6 +79,25 @@ def test_quote_in_url_cannot_break_out_of_href():
     assert "&quot;" in out
 
 
+@pytest.mark.parametrize(("markdown", "expected"), [
+    ("[Click to view](file:///a/Mockup%20%28dark%29.html#tab)",
+     '<a href="file:///a/Mockup%20%28dark%29.html#tab">Click to view</a>'),
+    ("[Mockup](<out/Mockup (dark).html>)", '<a href="out/Mockup (dark).html">Mockup</a>'),
+    ("[Mockup](out/Mockup (dark).html)", '<a href="out/Mockup (dark).html">Mockup</a>'),
+    ("![Screenshot](/tmp/preview.png)", '<a href="/tmp/preview.png">Screenshot</a>'),
+    ("![](https://example.com/preview.png)", '<a href="https://example.com/preview.png">Open image</a>'),
+    ("(http://localhost:5173/app).", '(<a href="http://localhost:5173/app">http://localhost:5173/app</a>).'),
+    ("localhost:8000", '<a href="localhost:8000">localhost:8000</a>'),
+    ("<https://example.com/a_(b)?x=1&y=2>",
+     '<a href="https://example.com/a_(b)?x=1&amp;y=2">https://example.com/a_(b)?x=1&amp;y=2</a>'),
+    ("`http://localhost:8080`", "<tt>http://localhost:8080</tt>"),
+    ("[Run](custom-handler:launch)", "Run"),
+    ("[File](file:relative.html)", "File"),
+])
+def test_transcript_preview_targets(markdown, expected):
+    assert _inline_markup(markdown) == expected
+
+
 # --- forged-sentinel guard -------------------------------------------------
 
 

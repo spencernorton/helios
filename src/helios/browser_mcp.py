@@ -123,7 +123,10 @@ class BrowserMcpServer:
 
 def _content(result: dict) -> dict:
     if not result.get("ok"):
-        return {"content": [{"type": "text", "text": str(result.get("error") or "Failed")}], "isError": True}
+        # A failed load can leave a live tab with enough information to
+        # retry. Keep it in the text payload for clients that only read content.
+        message = json.dumps(result, ensure_ascii=False) if result.get("tab") else str(result.get("error") or "Failed")
+        return {"content": [{"type": "text", "text": message}], "isError": True}
     png = result.pop("png_base64", None)
     result.pop("ok", None)
     content = [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]

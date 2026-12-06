@@ -10,7 +10,7 @@ slice of Markdown and we render that slice well:
   * GFM-style pipe tables                  -> accessible compact row grid
   * blockquotes (> )                      -> indented italic label
   * horizontal rules (---, ***, ___)      -> Gtk.Separator
-  * inline: **bold**, *italic*, `code`, [link](url)
+  * inline: **bold**, *italic*, `code`, [link](url), clickable image references
   * paragraphs                            -> Gtk.Label with Pango markup
 
 What we deliberately punt on:
@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from html import escape
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
+from helios.backend.browser_target import is_preview_link
 from helios.widgets.code_block import CodeBlock
 
 
@@ -312,6 +314,17 @@ def _selectable_text(label: Gtk.Label, markup: str) -> None:
     # focusable=False, leaving Tab stuck on the preceding Copy button. Keep
     # pointer selection but exclude plain prose from traversal altogether.
     label.set_can_focus(has_link)
+    if has_link:
+        label.connect("activate-link", _activate_link)
+
+
+def _activate_link(label: Gtk.Label, target: str) -> bool:
+    # Gtk otherwise gives href to the OS, including relative and file paths.
+    # All preview types use the same window action as attached images.
+    if is_preview_link(target):
+        label.activate_action("win.open-media", GLib.Variant.new_string(target))
+        return True
+    return not target.lower().startswith("mailto:")
 
 
 def _render_block(block: _Block) -> Gtk.Widget | None:
@@ -455,62 +468,72 @@ def _append_table_row(
 # --- Inline markup ---------------------------------------------------------
 
 
-# Order matters: code spans first so we don't apply bold/italic inside them.
-def _inline_markup(text: str) -> str:
-    # Escape Pango markup metacharacters before we apply our own.
-    safe = (
-        text.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-    )
-    # Strip the sentinel control char so model text can't forge a placeholder
-    # index that restoration would later expand. (The collision-prone bare-int
-    # placeholders are long gone; this guards the \x01-delimited sentinels.)
-    safe = safe.replace("\x00", "").replace("\x01", "")
-    # We'll need to protect text inside code spans from further substitutions.
-    placeholders: list[str] = []
+_LINK_ADDRESS = r"(?:https?://|file://|helios-file://|(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]):\d+)"
+_INLINE_TOKEN = re.compile(
+    r"(?P<code>`[^`]+`)"
+    r"|(?P<image>!)?\[(?P<label>[^\[\]\n]*)\]\("
+    r"(?P<destination><[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)"
+    rf"|<(?P<autolink>{_LINK_ADDRESS}[^<>\s]*)>"
+    rf"|(?<![\w/])(?P<bare>{_LINK_ADDRESS}[^\s<>`]*)",
+    re.IGNORECASE,
+)
+_LINK_TITLE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')$""")
 
-    def stash(s: str) -> str:
-        placeholders.append(s)
-        return f"\x01{len(placeholders) - 1}\x01"
 
-    # `code` spans
-    def code_repl(m):
-        return stash(f'<tt>{m.group(1)}</tt>')
-
-    safe = re.sub(r"`([^`]+)`", code_repl, safe)
-
+def _emphasis(safe: str) -> str:
     # Bold (**...** or __...__) — non-greedy, no line break
     safe = re.sub(r"\*\*([^*]+?)\*\*", r"<b>\1</b>", safe)
     safe = re.sub(r"__([^_]+?)__", r"<b>\1</b>", safe)
 
     # Italic (*...* or _..._) — careful not to match remaining stars
     safe = re.sub(r"(?<![*\w])\*([^*\n]+?)\*(?!\w)", r"<i>\1</i>", safe)
-    safe = re.sub(r"(?<![_\w])_([^_\n]+?)_(?!\w)", r"<i>\1</i>", safe)
+    return re.sub(r"(?<![_\w])_([^_\n]+?)_(?!\w)", r"<i>\1</i>", safe)
 
-    # Links [text](url). Both label and url have already been escaped for
-    # &<> by the upfront pass; here we additionally:
-    #   * escape " and ' in the URL so a malicious link like
-    #       [x](https://e.com/" foreground="red)
-    #     can't break out of the href attribute and inject Pango markup
-    #     (Gtk.Label use_markup) or arbitrary attributes.
-    #   * drop obviously dangerous schemes (javascript:, data:, vbscript:)
-    #     because Gtk.Label's link activation hands the URL to the user's
-    #     `xdg-open`, which will happily launch most things.
-    _BAD_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 
-    def link_repl(m):
-        label = m.group(1)  # already &<>-escaped
-        url = m.group(2)    # already &<>-escaped
-        url_attr = url.replace('"', "&quot;").replace("'", "&apos;")
-        if url_attr.strip().lower().startswith(_BAD_SCHEMES):
-            return stash(label)  # render label as plain text, no link
-        return stash(f'<a href="{url_attr}">{label}</a>')
+def _inline_markup(text: str) -> str:
+    # Insert our own markup for complete code/link tokens before applying
+    # emphasis, so markup in a URL never changes the actual destination.
+    tokens: list[str] = []
 
-    safe = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link_repl, safe)
+    def stash(markup: str) -> str:
+        tokens.append(markup)
+        return f"\x01{len(tokens) - 1}\x01"
 
-    # Restore stashed placeholders.
-    for i, s in enumerate(placeholders):
-        safe = safe.replace(f"\x01{i}\x01", s)
+    def inline(match: re.Match[str]) -> str:
+        if code := match["code"]:
+            return stash(f"<tt>{escape(code[1:-1], quote=False)}</tt>")
+        trailing = ""
+        if bare := match["bare"]:
+            if bare.lower().startswith(("http://", "https://")):
+                bare = bare.rstrip(".,;:!?\"'")
+            while bare.endswith(")") and bare.count(")") > bare.count("("):
+                bare = bare[:-1]
+            # Outside the href, retain sentence punctuation.
+            trailing = match["bare"][len(bare):]
+            target = bare
+        else:
+            target = match["autolink"] or match["destination"].strip()
+            if match["destination"]:
+                target = _LINK_TITLE.sub("", target)
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]
+        name = match["label"]
+        label = escape(name or ("Open image" if match["image"] else target), quote=False)
+        if name:
+            label = _emphasis(label)
+        if is_preview_link(target) or target.lower().startswith("mailto:"):
+            label = f'<a href="{escape(target)}">{label}</a>'
+        return stash(label) + trailing
 
-    return safe
+    # Strip the internal marker characters from model output before stashing.
+    # Escape only the prose between tokens. Token replacements already carry
+    # escaped text and hrefs.
+    text = text.replace("\x00", "").replace("\x01", "")
+    parts: list[str] = []
+    cursor = 0
+    for match in _INLINE_TOKEN.finditer(text):
+        parts.append(escape(text[cursor:match.start()], quote=False))
+        parts.append(inline(match))
+        cursor = match.end()
+    parts.append(escape(text[cursor:], quote=False))
+    return re.sub(r"\x01(\d+)\x01", lambda m: tokens[int(m[1])], _emphasis("".join(parts)))
