@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-06 — Share provider delivery handling
+
+- Muse, Gemini and Kimi share the queue flush, pre-dispatch cleanup and stdout reader they previously defined separately. Each still decides how its provider confirms delivery.
+- All 131 driver and queue tests pass on both trees in a private Weston session. The live Muse probe completed a direct turn, delivered a queued turn once, and resumed the same provider session. Live Gemini and Kimi delivery still needs an isolated authenticated session.
+
 ## 2026-12-06 — Transcript previews and browser recovery
 
 - Markdown links to workspace paths, file URLs, and web pages use the same
