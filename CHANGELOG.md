@@ -4,6 +4,11 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.3 — 2026-12-06
+
+### Fixes
+- **Resumed Muse chats keep working after a restart.** When Muse resumed a chat by first finishing work left over from before the restart, Helios mistook that turn for your message and blocked the chat. Your next message then failed with "Muse refused to start: session … is already in use". Helios now sends your message after that turn ends. If you press Stop, or the turn fails, your message returns to the composer.
+
 ## 0.129.2 — 2026-12-06
 
 ### Fixes
