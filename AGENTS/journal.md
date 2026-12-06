@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-06 — Share provider delivery handling
+
+- Muse, Gemini and Kimi share the queue flush, pre-dispatch cleanup and stdout reader they previously defined separately. Each still decides how its provider confirms delivery.
+- All 131 driver and queue tests pass on both trees in a private Weston session. The live Muse probe completed a direct turn, delivered a queued turn once, and resumed the same provider session. Live Gemini and Kimi delivery still needs an isolated authenticated session.
+
+
 ## 2026-12-06 — One Claude model switch no longer counts as two
 
 - **Bug:** switching a Claude chat from Sonnet to Opus made the session list say "3 models", and the transcript showed a second switch divider. The model picker records the switch with the alias the user picked (`opus[1m]`). When Claude Code then started on that model, it reported the id it had resolved the alias to (`claude-opus-5-5`). `bind_work_leg_session` passed that to `append_work_leg`, which only reuses the tail leg when the model strings are equal, so it opened another leg. Every Claude-to-Claude switch did this. The capsule-commit path (`_apply_continuity_commit_conn`) compared models the same way.

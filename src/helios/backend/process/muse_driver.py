@@ -56,10 +56,10 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
+from helios.backend.process.acknowledged_delivery import AcknowledgedDeliveryMixin
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
     ExecutionTerminalEvidence, MessageDelivery, RequiredPromptContextError,
-    UserMessageQueueMixin,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
 from helios.backend.process.muse_questions import question_payload, translate_answers as _translate_answers
@@ -138,7 +138,7 @@ def serve_args(model: str, permission_mode: str) -> list[str]:
     return args
 
 
-class MuseServeDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
+class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Object):
     display_name = "muse"
     provider = "muse"
 
@@ -754,24 +754,6 @@ class MuseServeDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self.emit("delivery-confirmed")
         return True
 
-    def _flush_user_queue(self) -> None:
-        """Keep a written queue head provisional until native acceptance."""
-        if not self._user_queue or not self.is_accepting_input \
-                or self._uncertain_queue_delivery is not None:
-            return
-        reason = self._execution_block_reason()
-        if reason:
-            self.emit("error", reason)
-            return
-        delivery = self._user_queue[0]
-        self._queue_dispatch_in_progress = True
-        try:
-            outcome = self.send_user_text(delivery[1])
-        finally:
-            self._queue_dispatch_in_progress = False
-        if outcome.accepted or outcome.uncertain:
-            self._uncertain_queue_delivery = delivery
-
     def _emit_context_usage(self, params: Any) -> None:
         """``session/contextUsage`` is MSP's counted-once window occupancy.
 
@@ -1349,16 +1331,6 @@ class MuseServeDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
 
     # ── stop / exit / accounting ────────────────────────────────────────────
 
-    def _finish_predispatch_attempt(self) -> bool:
-        if self._startup_pending_text is None:
-            return True
-        self._startup_pending_text = None
-        self._is_busy = False
-        return self._finish_execution_with_evidence(
-            ExecutionTerminalEvidence(
-                evidence_type="local_abort", status="aborted",
-                reason_code="local_abort", queue_disposition="restored"))
-
     def _hold_accounting_failure(self, message: str) -> None:
         self._accounting_failed = True
         self._accepting_input = False
@@ -1369,19 +1341,6 @@ class MuseServeDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self._finish_predispatch_attempt()
         self.emit("error", message)
         self.stop(interrupt=False)
-
-    def _read_stdout(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            return
-        for raw_line in proc.stdout:
-            try:
-                message = json.loads(raw_line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            GLib.idle_add(self._dispatch_message, message)
-        code = proc.wait()
-        GLib.idle_add(self._on_exit, code)
 
     def _read_stderr(self) -> None:
         proc = self._proc

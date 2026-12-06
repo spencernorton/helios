@@ -45,10 +45,10 @@ from helios.backend.process.child_registry import (
 )
 from helios.backend.process.env_scrub import NORVI_TRACKER_ENV
 from helios.backend.process.codex_transcript import CodexTranscriptWriter
+from helios.backend.process.acknowledged_delivery import AcknowledgedDeliveryMixin
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
     ExecutionTerminalEvidence, MessageDelivery, RequiredPromptContextError,
-    UserMessageQueueMixin,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
 from helios.backend.project_perms import effective_execution_mode, is_home_cwd
@@ -63,7 +63,7 @@ class GeminiDriverSpawnError(RuntimeError):
     """Native subscription session could not be started."""
 
 
-class GeminiCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
+class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Object):
     display_name = "gemini"
     provider = "google"
     _LIVENESS_CHECK_INTERVAL_SECONDS = 15
@@ -424,25 +424,6 @@ class GeminiCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self.emit("delivery-confirmed")
         return True
 
-    def _flush_user_queue(self) -> None:
-        """Keep a written queue head provisional until native acceptance."""
-        if not self._user_queue or not self.is_accepting_input or self._uncertain_queue_delivery is not None:
-            return
-        reason = self._execution_block_reason()
-        if reason:
-            self.emit("error", reason)
-            return
-        delivery = self._user_queue[0]
-        self._queue_dispatch_in_progress = True
-        try:
-            outcome = self.send_user_text(delivery[1])
-        finally:
-            self._queue_dispatch_in_progress = False
-        if outcome.accepted or outcome.uncertain:
-            # Both a successful write and a partial write await the provider's
-            # own receipt. Stop must not restore either as sendable text.
-            self._uncertain_queue_delivery = delivery
-
     def _dispatch_message(self, msg: dict[str, Any]) -> bool:
         if not isinstance(msg, dict):
             return False
@@ -664,20 +645,6 @@ class GeminiCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
             return
         if sum(counts):
             self.emit("usage-updated", sum(counts), model_catalog.context_window_for(self._model))
-
-    def _finish_predispatch_attempt(self) -> bool:
-        if self._startup_pending_text is None:
-            return True
-        self._startup_pending_text = None
-        self._is_busy = False
-        return self._finish_execution_with_evidence(
-            ExecutionTerminalEvidence(
-                evidence_type="local_abort",
-                status="aborted",
-                reason_code="local_abort",
-                queue_disposition="restored",
-            )
-        )
 
     def _start_liveness_watchdog(self) -> None:
         if self._liveness_source_id:
@@ -951,19 +918,6 @@ class GeminiCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self._finish_predispatch_attempt()
         self.emit("error", message)
         self.stop()
-
-    def _read_stdout(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            return
-        for raw_line in proc.stdout:
-            try:
-                message = json.loads(raw_line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            GLib.idle_add(self._dispatch_message, message)
-        code = proc.wait()
-        GLib.idle_add(self._on_exit, code)
 
     def _read_stderr(self) -> None:
         proc = self._proc
