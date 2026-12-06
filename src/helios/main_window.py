@@ -67,7 +67,7 @@ from helios.backend.composite_transcript import (
 )
 from helios.backend.conversation_perms import store as conversation_perms_store
 from helios.backend.latest_worker import LatestTaskRunner
-from helios.backend import transcript_fork, worktrees
+from helios.backend import switch_telemetry, transcript_fork, worktrees
 from helios.backend.attachments import mentioned_images
 from helios.backend import projects as _projects
 from helios.backend.projects import (
@@ -4204,6 +4204,10 @@ class MainWindow(
         receipt = None
         if coordinator is not None:
             receipt = coordinator.record_user_message(drv, text)
+        take_steer_capsule = getattr(drv, "take_accepted_steer_capsule", None)
+        steer_capsule = take_steer_capsule() if callable(take_steer_capsule) else None
+        if coordinator is not None and steer_capsule is not None:
+            coordinator.acknowledge_steer_capsule(drv, steer_capsule)
         if accepted_pending:
             # The visible user bubble is UI — gate it on the window being alive.
             if not self._destroyed and self._drv_is_current(drv):
@@ -5550,6 +5554,24 @@ class MainWindow(
             plan_pane.append_turn(turn)
 
     def _on_turn_result(self, drv, result: dict) -> None:
+        # A background wake-up (a finished Claude task) is not the new model
+        # answering, and first_reply ignores another provider's late result.
+        # The chat need not be visible: its reply is still the first one.
+        # Telemetry must never disturb result handling.
+        try:
+            if not is_background_wakeup(result):
+                switch_telemetry.for_window(self).first_reply(
+                    (
+                        switch_telemetry.telemetry_key(
+                            str(getattr(drv, "_helios_work_id", "") or ""), drv
+                        ),
+                        switch_telemetry.telemetry_key("", drv),
+                    ),
+                    result,
+                    provider=MainWindow._driver_provider(self, drv),
+                )
+        except Exception as exc:  # noqa: BLE001
+            _log.debug("switch telemetry skipped a result: %s", exc)
         if (
             isinstance(drv, OpenRouterDriver)
             and result.get("stop_reason") in {"tool_round_limit", "tool_stalled", "output_limit"}

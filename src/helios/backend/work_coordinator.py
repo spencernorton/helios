@@ -768,6 +768,30 @@ class WorkCoordinator:
             pending_capsule=pending,
         )
 
+    def acknowledge_steer_capsule(self, driver: Any, capsule: Any) -> None:
+        """Commit the cursor of a capsule a mid-turn steer delivered.
+
+        An ordinary send commits its capsule with its execution attempt's
+        acceptance. A steer has no attempt of its own, so this commits it
+        directly once the provider accepted the steer.
+        """
+
+        participant_id = str(getattr(driver, "_helios_participant_id", "") or "")
+        generation = getattr(driver, "_helios_participant_generation", None)
+        if capsule is None or not participant_id or generation is None:
+            return
+        try:
+            # Cursor only: the steer may be accepted after a model switch, and
+            # it is not a switch or a handoff itself.
+            self.store.advance_continuity_cursor(
+                participant_id,
+                through_seq=int(capsule.through_seq),
+                expected_generation=int(generation),
+            )
+        except Exception as exc:
+            # Worst case is the old behaviour: the next send repeats the delta.
+            _log.warning("could not commit a steered continuity capsule: %s", exc)
+
     def record_user_message(self, driver: Any, text: str) -> WorkEvent | None:
         raw_str = str(text or "")
         bounded, redacted, truncated = _bounded_text(raw_str)

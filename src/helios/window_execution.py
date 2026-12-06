@@ -9,7 +9,7 @@ policy and lane-accounting cluster into one auditable module.
 
 from __future__ import annotations
 
-from helios.backend import model_catalog, session_providers
+from helios.backend import model_catalog, session_providers, switch_telemetry
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence,
     ExecutionDispatchEvidence,
@@ -1193,6 +1193,15 @@ class WindowExecutionMixin:
                 "Helios could not reserve the execution lane. "
                 "The message was not sent."
             )
+        try:
+            switch_telemetry.for_window(self).arm(
+                (
+                    switch_telemetry.telemetry_key(work_id, drv),
+                    switch_telemetry.telemetry_key("", drv),
+                )
+            )
+        except Exception:  # noqa: BLE001 - telemetry never blocks a send
+            pass
         return attempt.attempt_id, ""
 
     def _finish_execution_attempt_for_driver(

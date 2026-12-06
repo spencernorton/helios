@@ -2722,6 +2722,65 @@ def test_steer_injects_into_the_live_turn_without_starting_another(driver_factor
     driver.stop(interrupt=False)
 
 
+def test_accepted_steer_hands_its_capsule_to_the_window_once(driver_factory):
+    """A steer that carried a ContinuityCapsule must let the window commit it.
+
+    An ordinary send commits its capsule with its execution attempt; a steer
+    has none. Before, the delta it delivered stayed unacknowledged and the
+    next send repeated it (seen 2026-11-27, two capsules from baseline 16).
+    """
+    from helios.backend.process.message_queue import (
+        PendingCapsuleDelivery,
+        PreparedPrompt,
+    )
+
+    hub, driver = _busy_native_turn(driver_factory)
+    capsule = PendingCapsuleDelivery(through_seq=21, provider="openai", model="gpt-5.6")
+    driver.set_prompt_context_provider(
+        lambda _driver, text: PreparedPrompt(f"ctx:{text}", None, pending_capsule=capsule)
+    )
+    handed: list[object] = []
+    driver.connect(
+        "prompt-accepted",
+        lambda d, _text: handed.append(d.take_accepted_steer_capsule()),
+    )
+
+    assert driver.steer_user_text("also check the tests") is True
+    _drain_main_context()
+
+    assert handed == [capsule]
+    # Taken once, and not left behind for a later acceptance.
+    assert driver.take_accepted_steer_capsule() is None
+    driver.stop(interrupt=False)
+
+
+def test_steer_with_carryover_images_goes_through_the_queue(driver_factory):
+    """turn/steer carries text only. Committing the capsule of a steer would
+    mark its images seen without sending them, so such a message must take
+    the ordinary path, which attaches them."""
+    from helios.backend.process.message_queue import (
+        PendingCapsuleDelivery,
+        PreparedPrompt,
+    )
+
+    hub, driver = _busy_native_turn(driver_factory)
+    capsule = PendingCapsuleDelivery(through_seq=5, provider="openai")
+    driver.set_prompt_context_provider(
+        lambda _driver, text: PreparedPrompt(
+            f"ctx:{text}",
+            None,
+            carryover_images=(object(),),
+            pending_capsule=capsule,
+        )
+    )
+
+    assert driver.steer_user_text("look at this screenshot") is False
+    _drain_main_context()
+    assert not any(row[0] == "turn/steer" for row in hub.requests)
+    assert driver.take_accepted_steer_capsule() is None
+    driver.stop(interrupt=False)
+
+
 def test_declined_steer_falls_back_to_the_queue_and_never_drops_the_text(
     driver_factory,
 ):

@@ -3489,6 +3489,61 @@ class WorkStore:
                 created_at=_now(),
             )
 
+    def advance_continuity_cursor(
+        self,
+        participant_id: str,
+        *,
+        through_seq: int,
+        expected_generation: int,
+    ) -> NativeBinding | None:
+        """Mark context through ``through_seq`` seen, and change nothing else.
+
+        For a capsule a mid-turn steer delivered. A steer is neither a model
+        switch nor a handoff, and its acceptance can arrive after the user
+        switched models, so it must not touch the binding's model or
+        manifest or open a Work leg; acknowledge_continuity_prompt does all
+        three. The cursor only moves forward.
+        """
+        participant_id = _validate_id(participant_id, "participant_id")
+        if through_seq < 0:
+            raise ValueError("through_seq must be non-negative")
+        with self._transaction() as conn:
+            participant = _participant(self._participant_row(conn, participant_id))
+            _check_participant_expectations(
+                participant,
+                expected_generation=expected_generation,
+            )
+            if not participant.native_id:
+                return None
+            brow = conn.execute(
+                """
+                SELECT * FROM native_bindings
+                WHERE participant_id = ? AND provider = ? AND native_id = ?
+                LIMIT 1
+                """,
+                (participant.participant_id, participant.provider, participant.native_id),
+            ).fetchone()
+            if brow is None:
+                return None
+            binding = _native_binding(brow)
+            new_ack = self._compute_contiguous_binding_ack_conn(
+                conn,
+                work_id=participant.work_id,
+                participant_id=participant.participant_id,
+                generation=participant.generation,
+                starting_seq=max(binding.acked_event_seq, int(through_seq)),
+            )
+            if new_ack != binding.acked_event_seq:
+                conn.execute(
+                    "UPDATE native_bindings SET acked_event_seq = ? WHERE binding_id = ?",
+                    (new_ack, binding.binding_id),
+                )
+            refreshed = conn.execute(
+                "SELECT * FROM native_bindings WHERE binding_id = ?",
+                (binding.binding_id,),
+            ).fetchone()
+            return _native_binding(refreshed) if refreshed is not None else None
+
     def ensure_initial_work_leg(
         self,
         work_id: str,
