@@ -1,5 +1,37 @@
 # Helios — Session Journal
 
+## 2026-12-05 — Mouse-wheel scrolling glides
+
+- **Why:** GTK 4 moves a scrolled view a whole wheel step (`page_size ** 2/3` px) the instant a detent arrives, so mouse-wheel scrolling jumped while a touchpad glided. GTK 4.22 and libadwaita 1.9 offer no setting for it.
+- **Change:** `widgets/smooth_scroll.py`. `HeliosApplication` installs one capture-phase `Gtk.EventControllerScroll` on every application window (`window-added`). The Turn changes window, which is not an application window, installs its own. For a vertical wheel event (`Gdk.ScrollUnit.WHEEL`, no modifiers), the controller picks the widget under the pointer, walks up to the innermost scrolled window that can scroll vertically, and eases that window's adjustment to the destination GTK would have jumped to. The glide is 160 ms, ease-out cubic, on the frame clock. Further notches during a glide add to its target.
+  - Left to GTK:
+    - touchpads, tablets and kinetic flings (`SURFACE` unit);
+    - horizontal wheels and Shift, Ctrl, Alt or Super with the wheel;
+    - scales, spin buttons, carousels, tab bars, VTE and WebKit;
+    - horizontal scrollbars and popovers;
+    - a wheel at an edge with no glide running, so GTK's edge effect still shows;
+    - everything when `gtk-enable-animations` is off.
+  - A glide stops as soon as anything else moves the adjustment: a scrollbar drag, the keyboard, a touchpad or code.
+  - Transcript:
+    - *Jump to latest* glides for 280 ms. From more than two pages back it first cuts to two pages above the end. It follows the end while a reply streams in, and the view stays pinned throughout.
+    - The pin ignores only the jump's own frames (`is_jump_frame`). A scrollbar drag, key or touchpad move during the jump ends it and is judged like any other scroll. A wheel notch during the jump steers from where the view is.
+    - The sticky-bottom follow skips while a glide runs, so streamed content no longer snaps back a wheel turn mid-glide.
+    - The landing scroll and shutdown cancel any glide.
+- **Gotchas** (now `docs/gtk4-gotchas.md` §16):
+  - Scroll events carry no position, so the widget under the pointer comes from `Gdk.Surface.get_device_position()` on the seat's pointer. The event's own device raised a fatal `XI_BadDevice` on X11.
+  - An open `Adw.Dialog` keeps wheel events from reaching the window's capture phase, so each dialog gets the controller through `notify::visible-dialog`. Found when the Settings dialog still jumped.
+  - On Wayland the frame clock reads ahead outside a frame. Glides therefore start one frame in on their first tick; before that, a fast spin stalled for one frame per notch.
+- **Evidence:**
+  - `tests/test_smooth_scroll.py` (24 tests, real GTK, driven by a fake frame clock): curve, step distance, accumulation, the no-stall retarget, edges, yielding, jump cut and growth, target picking, dialog install, and the transcript pin.
+  - Real wheel input, traced per frame in a probe window. On Xvfb with xdotool and on headless GNOME Shell with Mutter RemoteDesktop `NotifyPointerAxisDiscrete`, one notch lands exactly on GTK's step after about 10 frames, and five notches land on five steps. With animations off, the trace is GTK's own instant steps.
+  - The real app on Xvfb: the Settings dialog scrolls five notches to exactly 5 × 70.66 px over 19 frames, with no warnings or tracebacks.
+  - A cross-model review before merge found two bugs, both now covered by tests that fail without the fix:
+    - A notch up during a jump was measured from the bottom, so early in the jump it scrolled down.
+    - The pin skipped every value change during a jump, so a mid-jump scrollbar drag stayed pinned, and the next streamed chunk dragged the view back down.
+  - Its second pass found two ordering bugs, also covered by tests now:
+    - A sticky-bottom follow queued during a jump could run after the user had scrolled away. `_follow_end` now rechecks the pin when it runs; the follow idle never did before.
+    - A notch arriving after an outside move but before the next frame took the glide's stale target. `wheel()` now drops a displaced glide first.
+
 ## 2026-12-05 — The header brand is a symbolic globe, not the app logo
 
 - **Supersedes the entry below:** the globe wanted in the header is the plain symbolic one shown before the brand moved, not the full-colour app logo.

@@ -11,6 +11,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from helios import APP_ID, APP_NAME, __version__
 from helios.backend import appearance, ui_state
 from helios.resources.icons import LAUNCH_ICON_NAME
+from helios.widgets import smooth_scroll
 
 
 _COLOR_SCHEMES = {
@@ -67,6 +68,8 @@ class HeliosApplication(Adw.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.connect("activate", self._on_activate)
+        # Animated mouse-wheel scrolling in every window this app opens.
+        self.connect("window-added", lambda _app, window: smooth_scroll.install(window))
         self._setup_actions()
         self._scheme_watch_id = 0
 
