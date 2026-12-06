@@ -379,6 +379,34 @@ exists, not that the alert supports using it.
 
 ---
 
+## 16. Intercepting the mouse wheel: no position, dialogs, a clock that reads ahead
+
+GTK 4 has no smooth wheel scrolling: a `Gtk.ScrolledWindow` moves
+`page_size ** (2/3)` pixels the instant a wheel detent arrives.
+`widgets/smooth_scroll.py` takes wheel events in a capture-phase
+`Gtk.EventControllerScroll` on the window and animates the adjustment
+instead. Three things were not obvious:
+
+- **Scroll events carry no position.** `Gdk.Event.get_position()` returns
+  `False` for them (GTK 4.22, X11 and Wayland). To find the widget under the
+  pointer, ask `Gdk.Surface.get_device_position()` with the *seat's* pointer
+  (`display.get_default_seat().get_pointer()`), subtract
+  `Gtk.Native.get_surface_transform()` and `pick()`. The event's own device can
+  be a physical device on X11; querying that one raises a fatal
+  `XI_BadDevice`.
+- **An open `Adw.Dialog` stops them.** While a dialog is shown inside the
+  window, wheel events over it never reach the window's capture phase
+  (libadwaita 1.9). Add the controller to each dialog from
+  `notify::visible-dialog`.
+- **The frame clock reads ahead.** Outside a frame, `get_frame_time()` on
+  Wayland already returns the next frame's time. An animation timed from the
+  event spends its first frame at t = 0, which shows as one stalled frame per
+  notch in a fast spin. Start the clock on the first tick, one frame in.
+
+**Where Helios hit this:** [widgets/smooth_scroll.py](../src/helios/widgets/smooth_scroll.py).
+
+---
+
 ## What we haven't hit but should remember
 
 - **Threads:** never touch a GTK widget off the main thread. Marshal back

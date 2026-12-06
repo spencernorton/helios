@@ -379,6 +379,12 @@ session finishes or a tandem mission is gated, the four-choice title backend
 Ollama server/model edits are persisted by *Save and check*.
 *Diagnostics* — the log file.
 
+Scrolling with a mouse wheel glides to where each notch used to jump, in
+every list, pane and dialog; *Jump to latest* glides down to the newest
+message. There is no setting for it: when the desktop turns animations off
+(GNOME's reduced-animation setting, `gtk-enable-animations`), wheel scrolling
+steps instantly again. Touchpads scroll as before.
+
 **Providers.** Each native provider has discovery and account information
 under Settings → Providers. Claude shows the resolved `claude` binary;
 Codex uses its App Server; Google uses Antigravity; Muse uses MSP; and Kimi

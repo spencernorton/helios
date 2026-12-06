@@ -19,6 +19,7 @@ from helios.backend.transcript import Turn, iter_transcript, read_transcript_sin
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
 from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
+from helios.widgets import smooth_scroll  # noqa: E402
 
 
 INITIAL_TURN_LIMIT = 150
@@ -182,6 +183,7 @@ class TranscriptView(Gtk.Box):
         self._destroyed = True
         self._render_token += 1  # invalidates render + landing idle chains
         self._landing_remaining = 0
+        smooth_scroll.cancel(self._scroller)
         self._bulk_loading = False
         self._cancel_pending_stream_flush()
         for source_id in tuple(self._idle_source_ids):
@@ -697,6 +699,14 @@ class TranscriptView(Gtk.Box):
         # land; don't let any of them flip the user's pin state.
         if self._bulk_loading:
             return
+        # "Jump to latest" already pinned us; its frames pass through
+        # positions far from the bottom on the way and must not unpin. Anyone
+        # else moving the view mid-jump (scrollbar, keys, touchpad) ends the
+        # jump and is judged like any other scroll.
+        if smooth_scroll.is_jump_frame(self._scroller):
+            return
+        if smooth_scroll.is_jumping_to_end(self._scroller):
+            smooth_scroll.cancel(self._scroller)
         dist_from_bottom = adj.get_upper() - adj.get_page_size() - adj.get_value()
         self._set_pinned(dist_from_bottom <= self.SCROLL_PIN_SLACK)
 
@@ -714,11 +724,26 @@ class TranscriptView(Gtk.Box):
         if not self._pinned_to_bottom:
             return
         # Defer one tick so any in-progress layout settles before we read upper.
-        self._queue_idle(self._scroll_to_end_now, adj)
+        self._queue_idle(self._follow_end, adj)
+
+    def _follow_end(self, adj) -> bool:
+        """Sticky-bottom follow, unless a glide owns the view.
+
+        A wheel glide away from the bottom would otherwise be snapped back
+        (and then cancelled, losing the user's scroll) by content arriving
+        mid-glide; a glide toward the bottom already tracks the growing end.
+        """
+        if self._destroyed or smooth_scroll.is_gliding(self._scroller):
+            return False
+        # Queued while pinned; the user may have scrolled away since.
+        if not self._pinned_to_bottom:
+            return False
+        return self._scroll_to_end_now(adj)
 
     def _scroll_to_end_now(self, adj) -> bool:
         if self._destroyed:
             return False
+        smooth_scroll.cancel(self._scroller)
         # Suppress the value-changed handler while we programmatically move
         # the scrollbar — otherwise our own move would trigger the pin logic
         # before layout is complete and could flicker.
@@ -736,7 +761,9 @@ class TranscriptView(Gtk.Box):
         if adj is None:
             return
         self._set_pinned(True)
-        self._scroll_to_end_now(adj)
+        # Glides when animations are on (cutting to two pages above the end
+        # first when far back); otherwise lands at once.
+        smooth_scroll.glide_to_end(self._scroller)
 
     # ── Landing scroll (post-bulk-load) ──
     # When a historical transcript finishes loading, we want to land at the

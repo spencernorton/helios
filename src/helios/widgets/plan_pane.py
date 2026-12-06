@@ -28,6 +28,7 @@ from helios.backend.plan_summary import (
 )
 from helios.backend.session_insights import SessionInsight, insights_for_turns
 from helios.backend.transcript import Turn, iter_transcript
+from helios.widgets import smooth_scroll
 
 
 class _PlanLoadRequest(NamedTuple):
@@ -433,6 +434,8 @@ class PlanPane(Gtk.Box):
         if self._diff_window is None:
             window = Gtk.Window(title="Turn changes")
             window.set_default_size(1000, 720)
+            # Not an application window, so the app-wide hook never sees it.
+            smooth_scroll.install(window)
             window.set_modal(True)
             root = self.get_root()
             if isinstance(root, Gtk.Window):
