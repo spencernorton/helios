@@ -80,7 +80,8 @@ TOOLS = [
         "name": "browser_open",
         "description": "Open a page in the Helios browser pane and show it to the person. "
                        "Accepts a file path (relative to the project), localhost:PORT, or an http(s) URL. "
-                       "Returns once the page has loaded.",
+                       "Reports whether the page loaded, with a tab ID for retries. "
+                       "The returned file URL can be linked from chat.",
         "inputSchema": {
             "type": "object",
             "properties": {

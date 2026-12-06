@@ -5,6 +5,20 @@
 - Muse, Gemini and Kimi share the queue flush, pre-dispatch cleanup and stdout reader they previously defined separately. Each still decides how its provider confirms delivery.
 - All 131 driver and queue tests pass on both trees in a private Weston session. The live Muse probe completed a direct turn, delivered a queued turn once, and resumed the same provider session. Live Gemini and Kimi delivery still needs an isolated authenticated session.
 
+## 2026-12-06 — Transcript previews and browser recovery
+
+- Markdown links to workspace paths, file URLs, and web pages use the same
+  browser action as attachments. Markdown image references and bare web
+  addresses are clickable. The browser gives agents the original file URL
+  for links that can be reopened after a restart.
+- Each tab tracks its current navigation through WebKit's commit and finish
+  signals. Replaced requests finish separately. Timeouts, HTTP errors and
+  renderer exits leave a retry action in the pane. Closing a tab releases
+  its view without terminating a renderer shared by another tab.
+- Native tests cover rapid navigation, timeout and late completion, and
+  closing a related tab. The Debian smoke opens a transcript mockup with a
+  relative script through the installed app. The Snap smoke opens a file
+  through the same window action.
 
 ## 2026-12-06 — One Claude model switch no longer counts as two
 
