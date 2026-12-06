@@ -134,11 +134,13 @@ def inspect():
             window._composer.set_text("Synthetic snap-package draft")
             assert window._composer.current_text() == "Synthetic snap-package draft"
             assert window._browser.available, "WebKit browser pane unavailable in Snap"
-            browser.append(window._browser.open(fixture.as_uri()))
+            assert window.activate_action("win.open-media", GLib.Variant.new_string(fixture.as_uri()))
+            browser.append(window._browser.get_visible_child()._selected_view())
+            assert window._browser_btn.get_active(), "The preview action did not reveal the browser"
             phase.append("browser")
             return GLib.SOURCE_CONTINUE
         if phase[-1] == "browser":
-            if browser[0].is_loading() or not browser[0].get_title():
+            if not browser[0].get_mapped() or browser[0].is_loading() or not browser[0].get_title():
                 return GLib.SOURCE_CONTINUE
             assert browser[0].get_title() == "Snap Runtime Fixture", (
                 f"Unexpected WebKit title: {browser[0].get_title()!r}"

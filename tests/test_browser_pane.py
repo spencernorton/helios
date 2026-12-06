@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -46,14 +48,127 @@ def test_open_read_and_refuse(tmp_path, monkeypatch):
 
     opened = _call(pane, "browser_open", url="report.html")
     assert opened["ok"] and opened["status"] == "loaded" and opened["title"] == "Report"
-    assert opened["url"].startswith("helios-file://")
+    stable = (tmp_path / "proj" / "report.html").as_uri()
+    assert opened["url"] == stable and pane._selected_view().get_uri().startswith("helios-file://")
     read = _call(pane, "browser_read", tab=opened["tab"])
+    assert read["url"] == stable
+    assert _call(pane, "browser_wait_for", url_contains=stable, timeout_ms=1000)["matched"]
     assert "Totals →" in read["text"] and "42 rows" in read["text"]  # UTF-8 without <meta charset>
     assert _call(pane, "browser_open", target="report.html")["error"].startswith('browser_open needs "url"')
     assert not _call(pane, "browser_open", url="javascript:alert(1)")["ok"]
     assert _call(pane, "browser_tabs")["tabs"][0]["tab"] == opened["tab"]
     assert not _call(pane, "browser_navigate", tab="99", action="reload")["ok"]
     assert not _call(pane, "browser_nope")["ok"]
+
+
+def _wait_until(predicate, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < deadline, "web view did not reach the expected state"
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def preview_server():
+    hold = Event()
+    requested = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if self.path == "/slow":
+                requested.set()
+                hold.wait(8)
+            try:
+                self.send_response(404 if self.path == "/missing" else 200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(f"<title>{self.path}</title><h1>Preview</h1><p id='section'>Ready</p>".encode())
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", requested, hold
+        finally:
+            hold.set()
+            server.shutdown()
+            worker.join()
+
+
+def test_replacing_a_slow_load_only_reports_success_for_the_new_document(tmp_path, monkeypatch, preview_server):
+    pane = _pane(tmp_path, monkeypatch)
+    host, requested, _ = preview_server
+    assert _call(pane, "browser_open", url=f"{host}/first")["ok"]
+    old = []
+    pane.handle_call("browser_open", {"url": f"{host}/slow", "new_tab": False}, old.append)
+    _wait_until(requested.is_set)
+    newest = _call(pane, "browser_open", url=f"{host}/new", new_tab=False)
+    assert newest["ok"] and newest["title"] == "/new" and newest["url"] == f"{host}/new", (old, newest)
+    assert len(old) == 1 and old[0]["status"] == "superseded" and not old[0]["ok"]
+    assert old[0]["url"] == f"{host}/slow"
+    anchor = _call(pane, "browser_navigate", url=f"{host}/new#section")
+    assert anchor["ok"] and anchor["url"].endswith("#section")
+    assert _call(pane, "browser_navigate", action="back")["url"] == f"{host}/new"
+    assert _call(pane, "browser_navigate", action="forward")["url"] == f"{host}/new#section"
+    pane.close_all_tabs()
+
+
+def test_http_failure_timeout_and_late_success_are_visible_and_reported(tmp_path, monkeypatch, preview_server):
+    from helios.widgets import browser_pane
+
+    host, _, release = preview_server
+    pane = _pane(tmp_path, monkeypatch)
+    missing = _call(pane, "browser_open", url=f"{host}/missing")
+    assert not missing["ok"] and "HTTP 404" in missing["error"]
+    assert pane._banner.get_revealed() and pane._external.get_sensitive()
+    assert _call(pane, "browser_read", tab=missing["tab"])["text"].startswith("Preview")
+    monkeypatch.setattr(browser_pane, "_LOAD_TIMEOUT_MS", 600)
+    slow = _call(pane, "browser_open", url=f"{host}/slow", new_tab=False)
+    assert not slow["ok"] and slow["status"] == "still loading"
+    assert pane._banner.get_revealed()
+    release.set()
+    _wait_until(lambda: pane._selected_view()._helios_navigation.status == "loaded")
+    assert not pane._banner.get_revealed()
+    assert _call(pane, "browser_tabs")["tabs"][0]["title"] == "/slow"
+    pane.close_all_tabs()
+
+
+def test_retry_after_renderer_failure_and_closing_related_tab(tmp_path, monkeypatch):
+    pane = _pane(tmp_path, monkeypatch)
+    project = tmp_path / "proj"
+    project.mkdir()
+    report = project / "report.html"
+    report.write_text("<title>Original</title><p>Ready</p>")
+    first = _call(pane, "browser_open", url="report.html")
+    parent = pane._selected_view()
+    child = pane._on_create(parent, None)
+    child.load_uri(parent.get_uri())
+    _wait_until(lambda: child._helios_navigation.status == "loaded")
+    crashed = []
+    parent.connect("web-process-terminated", lambda _view, reason: crashed.append(reason))
+    assert _call(pane, "browser_close_tab", tab=child._helios_tab_id)["remaining_tabs"] == 1
+    assert _call(pane, "browser_read", tab=first["tab"])["text"] == "Ready"
+    assert not crashed
+
+    parent.terminate_web_process()
+    _wait_until(lambda: crashed)
+    result = _call(pane, "browser_tabs")["tabs"][0]
+    assert not result["ok"] and result["url"] == report.as_uri()
+    assert "renderer stopped" in pane._banner.get_title()
+    assert pane._banner.get_revealed() and pane._external.get_sensitive()
+    assert not _call(pane, "browser_read", tab=first["tab"])["ok"]
+    report.write_text("<title>Recovered</title><p>Ready again</p>")
+    pane._banner.emit("button-clicked")
+    _wait_until(lambda: parent._helios_navigation.status == "loaded")
+    assert parent.get_title() == "Recovered" and not pane._banner.get_revealed()
+    assert _call(pane, "browser_read", tab=first["tab"])["text"] == "Ready again"
+    pane.close_all_tabs()
 
 
 def test_outside_the_project_asks_and_what_the_person_opened_is_redacted(tmp_path, monkeypatch):

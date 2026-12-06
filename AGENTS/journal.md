@@ -1,5 +1,20 @@
 # Helios — Session Journal
 
+## 2026-12-06 — Transcript previews and browser recovery
+
+- Markdown links to workspace paths, file URLs, and web pages use the same
+  browser action as attachments. Markdown image references and bare web
+  addresses are clickable. The browser gives agents the original file URL
+  for links that can be reopened after a restart.
+- Each tab tracks its current navigation through WebKit's commit and finish
+  signals. Replaced requests finish separately. Timeouts, HTTP errors and
+  renderer exits leave a retry action in the pane. Closing a tab releases
+  its view without terminating a renderer shared by another tab.
+- Native tests cover rapid navigation, timeout and late completion, and
+  closing a related tab. The Debian smoke opens a transcript mockup with a
+  relative script through the installed app. The Snap smoke opens a file
+  through the same window action.
+
 ## 2026-12-06 — One Claude model switch no longer counts as two
 
 - **Bug:** switching a Claude chat from Sonnet to Opus made the session list say "3 models", and the transcript showed a second switch divider. The model picker records the switch with the alias the user picked (`opus[1m]`). When Claude Code then started on that model, it reported the id it had resolved the alias to (`claude-opus-5-5`). `bind_work_leg_session` passed that to `append_work_leg`, which only reuses the tail leg when the model strings are equal, so it opened another leg. Every Claude-to-Claude switch did this. The capsule-commit path (`_apply_continuity_commit_conn`) compared models the same way.

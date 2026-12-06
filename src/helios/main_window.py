@@ -1208,7 +1208,7 @@ class MainWindow(
             act.connect("activate", cb)
             self.add_action(act)
             application.set_accels_for_action(f"win.{name}", accels)
-        # Any widget can show a local file (image thumbnails, file paths)
+        # Replies, image thumbnails and tool cards can show a preview
         # with activate_action("win.open-media", path) — no callback plumbing.
         media = Gio.SimpleAction.new("open-media", GLib.VariantType.new("s"))
         media.connect("activate", lambda _a, param: self._open_in_pane(param.get_string()))

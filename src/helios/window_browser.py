@@ -24,6 +24,7 @@ from helios.backend import (
     ui_state,
 )
 from helios.log import get_logger
+from helios.widgets.browser_pane import launch_external
 
 _log = get_logger("window")
 
@@ -39,20 +40,17 @@ def _load_atspi():
 class WindowBrowserMixin:
     """Per-chat browser pane and session D-Bus tool broker for MainWindow."""
 
-    def _open_in_pane(self, path: str) -> None:
-        """Show a local file in the side pane: WebKit renders images (with
-        click-to-zoom), PDFs (built-in PDF.js), HTML and text."""
-        if not self._browser.available:
-            Gtk.FileLauncher.new(Gio.File.new_for_path(path)).launch(self, None, None, None)
-            return
-        cwd = self._current_project_cwd() or ""
+    def _open_in_pane(self, target: str) -> None:
+        """Open the preview from a transcript, attachment or terminal."""
         try:
-            url = browser_target.localize(browser_target.resolve(path, cwd), cwd)
+            url = self._browser.resolve_target(target)
         except browser_target.TargetError as exc:
             self._toast(str(exc))
             return
-        self._browser_btn.set_active(True)
-        self._browser.open(url)
+        if not self._browser.available:
+            launch_external(self, url, self._toast)
+            return
+        self._browser.open(url, reuse=True)
 
     def _on_browser_toggle(self, button: Gtk.ToggleButton) -> None:
         shown = button.get_active()

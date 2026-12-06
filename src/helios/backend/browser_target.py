@@ -33,6 +33,9 @@ _FILE_SUFFIXES = frozenset(
 # Python and WebKit disagree about backslashes and control characters in URLs
 # (``http://evil.com\\@localhost`` is localhost to urlsplit, evil.com to WebKit).
 _AMBIGUOUS = re.compile(r"[\\\x00-\x1f\x7f]")
+# These have document handlers on the desktop. Other local files can be
+# shown as text in the pane, but should not be handed to the OS as launchers.
+_EXTERNAL_FILES = _FILE_SUFFIXES | {"avif", "bmp", "ico", "md", "tif", "tiff"}
 
 #: root key -> real path. Keys are random per run so a page cannot guess one.
 _roots: dict[str, str] = {}
@@ -40,6 +43,26 @@ _roots: dict[str, str] = {}
 
 class TargetError(ValueError):
     """The text names nothing the pane will load."""
+
+
+def is_preview_link(text: str) -> bool:
+    """Whether a chat link names a possible page or file, without touching disk."""
+    return bool(text and not text.startswith(("#", "//")) and not _AMBIGUOUS.search(text)
+                and (text.lower().startswith(("http://", "https://", "file://", f"{SCHEME}://"))
+                     or _LOOPBACK_HOST.match(text) or not _SCHEME.match(text)))
+
+
+def external_uri(url: str) -> str | None:
+    """A document or web page that can be handed to the default desktop app."""
+    uri = delocalize(url)
+    parts = urlsplit(uri)
+    if parts.scheme in {"http", "https"} and parts.hostname:
+        return uri
+    if parts.scheme == "file":
+        path = Path(unquote(parts.path))
+        if path.suffix[1:].lower() in _EXTERNAL_FILES:
+            return uri
+    return None
 
 
 def resolve(target: str, cwd: str = "") -> str:
@@ -52,6 +75,11 @@ def resolve(target: str, cwd: str = "") -> str:
         raise TargetError(f"Not a usable address: {exc}") from None
 
 
+def preview_url(target: str, cwd: str = "") -> str:
+    """Resolve a target and give workspace files their isolated origin."""
+    return localize(resolve(target, cwd), cwd)
+
+
 def _resolve(target: str, cwd: str) -> str:
     text = (target or "").strip()
     if not text:
@@ -60,36 +88,74 @@ def _resolve(target: str, cwd: str) -> str:
         raise TargetError("Addresses may not contain backslashes or control characters.")
     lowered = text.lower()
     if lowered.startswith(f"{SCHEME}://"):
-        if urlsplit(text).hostname not in _roots:
-            raise TargetError("Unknown project file address.")
-        return text
-    if lowered.startswith(("http://", "https://")) or lowered == "about:blank":
+        # Older tool results or bookmarks can carry the address of the
+        # private renderer. Resolve through the original file again.
+        original = delocalize(text)
+        if original == text:
+            raise TargetError("This preview address expired. Open the original file path.")
+        return _resolve(original, cwd)
+    if lowered == "about:blank":
+        return lowered
+    if lowered.startswith(("http://", "https://")):
         if " " in text:
             raise TargetError("A web address may not contain spaces.")
+        parts = urlsplit(text)
+        if not parts.hostname:
+            raise TargetError("A web address must include a host.")
+        _ = parts.port  # Validate a port, if given.
         return text
     if lowered.startswith("file://"):
         parts = urlsplit(text)
-        path = unquote(parts.path)
-        if not path.startswith("/") or _AMBIGUOUS.search(path):
-            raise TargetError("A file URL must name a plain absolute path.")
-        real = urlsplit(Path(os.path.realpath(path)).as_uri()).path
-        return urlunsplit(("file", "", real, parts.query, parts.fragment))
+        if parts.netloc.lower() not in ("", "localhost"):
+            raise TargetError("A file URL must name a file on this computer.")
+        return _file_uri(unquote(parts.path), "", parts.query, parts.fragment)
     if _LOOPBACK_HOST.match(text) and " " not in text:
-        return f"http://{text}"
+        return _resolve(f"http://{text}", cwd)
     if _SCHEME.match(text) and not re.match(r"^[^/:]+:\d", text):
         raise TargetError(f"Unsupported address: {text.split(':', 1)[0]}: pages only.")
-    path = Path(text).expanduser()
+    try:
+        # A literal filename takes priority over Markdown URL escaping.
+        return _file_uri(text, cwd)
+    except TargetError as missing:
+        # A relative Markdown destination may be percent-encoded or have a
+        # fragment, even when the file itself is on disk.
+        name, _, fragment = text.partition("#")
+        name, _, query = name.partition("?")
+        decoded = unquote(name)
+        if decoded != text:
+            try:
+                return _file_uri(decoded, cwd, query, fragment)
+            except TargetError:
+                pass
+        host = text.split("/", 1)[0]
+        suffix = host.rsplit(".", 1)[-1].split(":", 1)[0].lower() if "." in host else ""
+        # "report.html" is a missing file, not a website; a domain has a real TLD.
+        if suffix.isalpha() and suffix not in _FILE_SUFFIXES and " " not in text \
+                and not text.startswith((".", "/", "~")):
+            return _resolve(f"https://{text}", cwd)
+        raise missing from None
+
+
+def _file_uri(text: str, cwd: str, query: str = "", fragment: str = "") -> str:
+    if not text or _AMBIGUOUS.search(text):
+        raise TargetError("A preview needs a valid file path.")
+    try:
+        path = Path(text).expanduser()
+    except RuntimeError as exc:
+        raise TargetError(str(exc)) from None
     if not path.is_absolute():
-        path = Path(cwd or ".") / path
-    if path.exists():
-        return Path(os.path.realpath(path)).as_uri()
-    host = text.split("/", 1)[0]
-    suffix = host.rsplit(".", 1)[-1].split(":", 1)[0].lower() if "." in host else ""
-    # "report.html" is a missing file, not a website; a domain has a real TLD.
-    if suffix.isalpha() and suffix not in _FILE_SUFFIXES and " " not in text \
-            and not text.startswith((".", "/", "~")):
-        return f"https://{text}"
-    raise TargetError(f"No such file: {path}")
+        if not cwd:
+            raise TargetError(f"Open a project first or use an absolute path for {text}.")
+        path = Path(cwd) / path
+    try:
+        if not path.is_file():
+            if path.is_dir():
+                raise TargetError(f"Choose a file to preview inside {path}.")
+            raise TargetError(f"No such file: {path}")
+    except OSError as exc:
+        raise TargetError(f"Cannot open {path}: {exc.strerror}") from None
+    real = urlsplit(Path(os.path.realpath(path)).as_uri()).path
+    return urlunsplit(("file", "", real, query, fragment))
 
 
 def localize(url: str, cwd: str) -> str:
@@ -115,7 +181,9 @@ def delocalize(url: str) -> str:
     root = _roots.get(parts.hostname or "") if parts.scheme == SCHEME else None
     if root is None:
         return url
-    path = os.path.join(root, unquote(parts.path).lstrip("/"))
+    path = os.path.normpath(os.path.join(root, unquote(parts.path).lstrip("/")))
+    if not within(path, root):
+        return url
     return urlunsplit(("file", "", quote(path), parts.query, parts.fragment))
 
 
