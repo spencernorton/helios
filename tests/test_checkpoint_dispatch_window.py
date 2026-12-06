@@ -1602,3 +1602,99 @@ def test_mid_turn_send_never_stops_the_running_driver(monkeypatch, provider):
 
     assert h.driver.stops == 0
     assert h.busy_clears == []
+
+
+class _FakeMuseStdin:
+    def __init__(self):
+        self.frames = []
+
+    def write(self, data):
+        import json
+
+        self.frames.append(json.loads(data.decode("utf-8")))
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def _held_muse_window(monkeypatch, tmp_path):
+    """A real Muse driver resuming with its first prompt held, in the window."""
+    from helios.backend.process.muse_driver import MuseServeDriver
+
+    h = _window(monkeypatch, "muse")
+    drv = MuseServeDriver(
+        cwd=str(tmp_path), model="muse-wonder-1.0", resume_session_id="session-1"
+    )
+    drv._proc = types.SimpleNamespace(
+        pid=123458, stdin=_FakeMuseStdin(), poll=lambda: None
+    )
+    drv.set_execution_attempt_controller(
+        lambda _d: ("attempt-1", ""),
+        None,
+        record_dispatch=lambda *_a: None,
+        record_acceptance=lambda *_a: None,
+        finish_with_evidence=lambda *_a: None,
+        record_contribution=lambda *_a: True,
+    )
+    h.window._driver = drv
+    h.window._current_driver = drv
+    drv.connect(
+        "error", lambda d, message: MainWindow._on_driver_error(h.window, d, message)
+    )
+    h.window._identity_pending_user[id(drv)] = (drv, "next step")
+    assert drv.send_user_text("next step").pending
+    drv._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    drv._pending_rpc[90] = "session/resume"
+    drv._dispatch_message({"id": 90, "result": {"session": {
+        "sessionId": "session-1", "modelId": "muse-wonder-1.0",
+        "workspaceRoot": str(tmp_path), "tools": [], "mcpServers": []}}})
+    return h, drv
+
+
+def _muse_turn_starts(drv):
+    return [f for f in drv._proc.stdin.frames if f.get("method") == "turn/start"]
+
+
+@pytest.mark.parametrize("terminal", ["cancelled", "completed"])
+def test_stop_during_muse_resume_turn_returns_held_prompt_to_composer(
+    monkeypatch, tmp_path, terminal
+):
+    h, drv = _held_muse_window(monkeypatch, tmp_path)
+
+    drv.stop()
+    drv._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": terminal}})
+
+    assert h.composer.text == "next step"
+    assert h.window._identity_pending_user == {}
+    assert _muse_turn_starts(drv) == []
+
+
+def test_failed_muse_resume_turn_returns_held_prompt_once_and_sends_nothing(
+    monkeypatch, tmp_path
+):
+    h, drv = _held_muse_window(monkeypatch, tmp_path)
+
+    drv._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "failed", "error": {"message": "overloaded"}}})
+
+    assert h.composer.text == "next step"
+    assert _muse_turn_starts(drv) == []
+
+
+def test_completed_muse_resume_turn_sends_held_prompt_and_keeps_composer_clear(
+    monkeypatch, tmp_path
+):
+    h, drv = _held_muse_window(monkeypatch, tmp_path)
+
+    drv._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+
+    assert [f["params"]["input"][0]["text"] for f in _muse_turn_starts(drv)] == [
+        "next step"]
+    assert h.composer.text == ""
+    assert h.window._identity_pending_user[id(drv)] == (drv, "next step")

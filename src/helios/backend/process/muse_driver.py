@@ -71,6 +71,11 @@ from helios.log import get_logger
 
 _log = get_logger("muse-driver")
 
+_HELD_PROMPT_STOPPED = "Stopped before your message reached Muse. It is back in the composer."
+_HELD_PROMPT_HOST_FAILED = (
+    "Muse's resumed turn did not finish, so your message was not sent. "
+    "It is back in the composer.")
+
 _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
 # Helios permission mode -> MSP ApprovalMode (selected on the wire).
@@ -195,6 +200,9 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._accounting_failed = False
         self._stderr = ""
         self._startup_pending_text: str | None = None
+        self._startup_model = ""  # resumed-model switch owed before the held prompt
+        # Host turns that finished before session/resume bound the mirror.
+        self._unbound_host_turns: list[tuple[Any, dict]] = []
         self._rpc_seq = 0
         self._pending_rpc: dict[int, str] = {}
         self._root_turn_id = ""
@@ -549,6 +557,14 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         except Exception:
             self._hold_accounting_failure("Helios could not save the Muse session identity. The session remains blocked.")
             return
+        unbound, self._unbound_host_turns = self._unbound_host_turns, []
+        for turn, usage in unbound:
+            try:
+                self._transcript.append_assistant(turn, model=self._model, result={"usage": usage})
+            except Exception:
+                self._hold_accounting_failure(
+                    "Helios could not save the Muse continuation. This Work remains blocked.")
+                return
         raw_tools = session.get("tools")
         if isinstance(raw_tools, list):
             self.init_tools = [
@@ -570,8 +586,9 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._session_id = sid
         self._last_activity = time.monotonic()
         self._accepting_input = True
-        pending, self._startup_pending_text = self._startup_pending_text, None
-        self._is_busy = False
+        # A host turn may already be running; see _advance_startup.
+        self._is_busy = self._streaming is not None
+        self._startup_model = requested_model if needs_model_switch else ""
         announced_model = requested_model if needs_model_switch else self._model
         self.emit("session-started", sid, self._cwd, announced_model)
         self.emit(
@@ -581,40 +598,61 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         # Subscription windows are host-wide and only pushed on change, so
         # read the last observation once rather than waiting for the next one.
         self._send("usage/read")
-        def _fence_startup_model_refusal(detail: str) -> None:
-            sfx = f": {detail}" if detail else "."
-            msg = f"Muse refused model {requested_model}{sfx}"
-            self._helios_requested_model = self._model
-            self._model_change_fenced_reason = msg
-            self.end_input()
-            self.emit("error", msg)
+        self._advance_startup()
 
-        if needs_model_switch and pending:
+    def _advance_startup(self, *, flush_queue: bool = False) -> None:
+        """Apply a resumed session's owed model switch, then send the held prompt.
+
+        Resuming can drain Muse's inbox (for example, a background command
+        that ended while Helios was closed) and start a host turn before or
+        after the session/resume reply. Nothing moves while such a turn or the
+        model switch runs; the end of each calls this again. The prompt stays
+        in ``_startup_pending_text`` until it is sent, so Stop can return it.
+        """
+        if self._stopped or self._accounting_failed or not self._session_id:
+            return
+        if self._streaming is not None or self.model_change_pending:
+            return
+        if self._startup_model:
+            model, self._startup_model = self._startup_model, ""
+
             def _after_startup_model(ok: bool, detail: str) -> None:
-                self._is_busy = False
+                self._is_busy = self._streaming is not None
                 if self._stopped or self._accounting_failed:
                     return
                 if ok:
-                    self.send_user_text(pending, _reuse_execution_attempt=True)
+                    self._advance_startup(flush_queue=True)
                     return
-                if self.execution_attempt_id:
-                    self._finish_execution_with_evidence(ExecutionTerminalEvidence(
-                        evidence_type="local_abort", status="aborted",
-                        reason_code="local_abort", queue_disposition="restored"))
-                _fence_startup_model_refusal(detail)
+                self._finish_predispatch_attempt()
+                self._fence_startup_model_refusal(model, detail)
 
-            if self.set_model(requested_model, _after_startup_model):
+            self._is_busy = False
+            if self.set_model(model, _after_startup_model) \
+                    and self._startup_pending_text is not None:
                 self._is_busy = True
             return
-        if needs_model_switch:
-            def _after_idle_startup_model(ok: bool, detail: str) -> None:
-                if self._stopped or self._accounting_failed or ok:
-                    return
-                _fence_startup_model_refusal(detail)
-
-            self.set_model(requested_model, _after_idle_startup_model)
-        if pending:
+        pending, self._startup_pending_text = self._startup_pending_text, None
+        self._is_busy = False
+        if pending is not None:
             self.send_user_text(pending, _reuse_execution_attempt=True)
+        elif flush_queue:
+            self._flush_user_queue()
+
+    def _fence_startup_model_refusal(self, requested_model: str, detail: str) -> None:
+        sfx = f": {detail}" if detail else "."
+        msg = f"Muse refused model {requested_model}{sfx}"
+        self._helios_requested_model = self._model
+        self._model_change_fenced_reason = msg
+        self.end_input()
+        self.emit("error", msg)
+
+    def _return_held_prompt(self) -> bool:
+        """Settle the unsent startup prompt so the window can restore it."""
+        if self._finish_predispatch_attempt():
+            return True
+        self._hold_accounting_failure(
+            "Helios could not restore the unsent Muse prompt. This Work remains blocked.")
+        return False
 
     # ── sending ─────────────────────────────────────────────────────────────
 
@@ -636,7 +674,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         if self.model_change_pending:
             self.emit("error", "Muse is still applying the selected model.")
             return MessageDelivery("rejected")
-        if self.is_busy and self._startup_pending_text is None:
+        if self.is_busy and (self._startup_pending_text is None or self._session_id):
             self.emit("error", "Muse is still processing the current turn.")
             return MessageDelivery("rejected")
         if not self._session_id:
@@ -853,11 +891,13 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             turn_id = params.get("turnId")
             if isinstance(turn_id, str) and turn_id:
                 self._root_turn_id = turn_id
-                if self.execution_attempt_id:
+                if self.execution_attempt_id and self._execution_dispatch_recorded:
                     self._accept_prompt(turn_id)
                 elif self._streaming is None:
                     # Host-initiated continuation turn: a background workflow,
-                    # subagent, or monitor finished and woke the session.
+                    # subagent, or monitor finished and woke the session. An
+                    # attempt whose prompt was never dispatched (held for
+                    # startup or a model switch) is not accepted by it.
                     self._is_busy = True
                     self._accepted = False
                     self._accepted_turn_id = ""
@@ -1207,7 +1247,15 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
     # ── turn terminal ───────────────────────────────────────────────────────
 
     def _finish_turn(self, terminal: str, *, error_text: str = "") -> None:
-        has_user_attempt = bool(self.execution_attempt_id)
+        # A prompt still held for startup has not been sent, so a turn ending
+        # now is the host's, not that prompt's.
+        startup_held = self._startup_pending_text is not None
+        if startup_held and self._streaming is None:
+            return  # no host turn was seen; nothing of the held prompt's ended
+        has_user_attempt = (
+            bool(self.execution_attempt_id) and self._execution_dispatch_recorded
+        )
+        stop_requested = bool(self._interrupt_requested_turn)
         if not has_user_attempt and self._streaming is None and not self._is_busy:
             return
         if has_user_attempt and not self._accept_prompt(
@@ -1257,9 +1305,13 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                         "Helios could not save the Muse response. This Work remains blocked.")
                     return
                 try:
-                    self._transcript.append_assistant(
-                        turn, model=self._model, result={"usage": resident_usage}
-                    )
+                    if self._session_id:
+                        self._transcript.append_assistant(
+                            turn, model=self._model, result={"usage": resident_usage}
+                        )
+                    else:
+                        # The mirror has no file until session/resume binds it.
+                        self._unbound_host_turns.append((turn, resident_usage))
                 except Exception:
                     if has_user_attempt:
                         self._hold_accounting_failure(
@@ -1282,6 +1334,15 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             self._hold_accounting_failure(
                 "Helios could not finish the Muse execution receipt. This Work remains blocked.")
             return
+        send_held = (
+            startup_held and subtype == "success" and not stop_requested and not error_text
+        )
+        if startup_held and not send_held and not self._stopped:
+            # Stop was pressed, or the host turn failed: the held prompt is not
+            # sent. Settle it now so that the error below finds the driver
+            # idle and the window returns the prompt to the composer.
+            if not self._return_held_prompt():
+                return
         if subtype == "success":
             for entry in self._open_tool_calls.values():
                 entry["background"] = True
@@ -1326,6 +1387,22 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self.emit("turn-status-updated",
                   {"turnId": self._root_turn_id, "status": terminal or subtype})
         self.emit("result", result)
+        if startup_held and not self._stopped and not self._accounting_failed:
+            # The host turn that resume started is over. The held prompt goes
+            # next, ahead of anything queued after it; before the session binds
+            # it keeps waiting for session/resume.
+            if not send_held and not error_text:
+                self.emit("error", _HELD_PROMPT_STOPPED if stop_requested
+                          else _HELD_PROMPT_HOST_FAILED)
+            if self._session_id:
+                self._advance_startup()  # also applies an owed model switch
+            elif send_held:
+                self._is_busy = True
+            return
+        if self._startup_model and not self._stopped and not self._accounting_failed:
+            # A model switch owed since resume waited for this host turn.
+            self._advance_startup()
+            return
         if subtype in ("success", "aborted") and not self._stopped:
             self._flush_user_queue()
 
@@ -1351,6 +1428,13 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             self._stderr = (self._stderr + detail)[-4000:]
 
     def stop(self, *, interrupt: bool = True) -> None:
+        if interrupt and self._session_id and self._startup_pending_text is not None \
+                and self._streaming is None and not self._stopped:
+            # The held prompt waits for the requested model and no turn runs:
+            # return the prompt and let the switch finish.
+            if self._return_held_prompt():
+                self.emit("error", _HELD_PROMPT_STOPPED)
+            return
         if interrupt and self._is_busy and self._session_id and self._root_turn_id:
             # Explicit Stop during a turn: ask Muse to cancel and let its
             # cancelled terminal finish the execution attempt (the Codex
