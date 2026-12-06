@@ -59,6 +59,17 @@ def test_refusals_and_an_unreachable_helios_are_tool_errors_not_crashes():
     assert server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
 
+def test_failed_navigation_keeps_the_tab_id_for_retry():
+    failure = {"ok": False, "error": "The server returned HTTP 404.", "tab": "1",
+               "status": "failed", "url": "http://localhost:8000/missing"}
+    server = BrowserMcpServer(lambda *_: failure, token="t")
+    result = _rpc(server, "tools/call", {
+        "name": "browser_open", "arguments": {"url": failure["url"]},
+    })["result"]
+    assert result["isError"] is True
+    assert json.loads(result["content"][0]["text"]) == failure
+
+
 def test_nothing_is_injected_until_the_window_publishes_the_pane(published):
     scope = object()
     entry = browser_tools.server_entry("/work/proj", "Muse", scope=scope)
