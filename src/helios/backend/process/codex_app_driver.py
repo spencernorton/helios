@@ -61,6 +61,7 @@ from helios.backend.process.message_queue import (
     ExecutionStopEvidence,
     ExecutionTerminalEvidence,
     MessageDelivery,
+    PendingCapsuleDelivery,
     PreparedPrompt,
     RequiredPromptContextError,
 )
@@ -303,6 +304,9 @@ class CodexAppServerDriver(CodexCliDriver):
         # below protects. Refusing here sends the successor down the ordered
         # queue path instead. Set/read/cleared on the GTK main thread only.
         self._steer_inflight = False
+        # The ContinuityCapsule a steer delivered, held from App Server's
+        # acceptance until the window commits it (take_accepted_steer_capsule).
+        self._accepted_steer_capsule: PendingCapsuleDelivery | None = None
         # MainWindow must distinguish definitely-local prompts from a
         # turn/start request whose acceptance is authoritative, rejected, or
         # unknowable. Never infer this from ``busy``: timeout/transport exit
@@ -1860,6 +1864,11 @@ class CodexAppServerDriver(CodexCliDriver):
         except RequiredPromptContextError as exc:
             self.emit("error", exc.user_message)
             return False
+        if prepared.carryover_images:
+            # turn/steer takes text only. Accepting the steer commits its
+            # capsule, which would mark these images seen without sending
+            # them, so let the message go through the queue as its own turn.
+            return False
         params = build_turn_steer_params(
             thread_id=self.session_id,
             turn_id=turn_id,
@@ -1911,9 +1920,21 @@ class CodexAppServerDriver(CodexCliDriver):
         if self._closed:
             return False
         prepared.mark_sent()
+        # A capsule's cursor normally commits with its execution attempt's
+        # acceptance. A steer joins a turn that is already running and has no
+        # attempt of its own, so without this the delta it carried was never
+        # marked seen and the next send delivered it again.
+        self._accepted_steer_capsule = prepared.pending_capsule
         self._mirror.note_user_text(visible_text)
         self.emit("prompt-accepted", visible_text)
+        self._accepted_steer_capsule = None
         return False
+
+    def take_accepted_steer_capsule(self) -> PendingCapsuleDelivery | None:
+        """The capsule of the steer being accepted right now, once."""
+
+        capsule, self._accepted_steer_capsule = self._accepted_steer_capsule, None
+        return capsule
 
     def _finish_steer_failure(self, detail: str, visible_text: str) -> bool:
         """A refused steer must not lose the message — fall back to the queue.

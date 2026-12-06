@@ -20,7 +20,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import GLib  # noqa: E402
 
-from helios.backend import model_catalog, session_goals
+from helios.backend import model_catalog, session_goals, switch_telemetry
 from helios.backend.composer_state import draft_key
 from helios.backend.composite_transcript import HandoffBoundary, human_model_label
 from helios.backend.session_router import switch_work_participant
@@ -578,11 +578,25 @@ class WindowModelsMixin:
         change_token = object()
         model_changes[driver] = change_token
         self._sync_execution_control()
+        telemetry = switch_telemetry.for_window(self)
+        provider_now = self._driver_provider(driver)
+        probe_key = switch_telemetry.telemetry_key(
+            str(getattr(driver, "_helios_work_id", "") or ""), driver
+        )
+        probe = telemetry.begin(
+            path="live",
+            from_provider=provider_now,
+            from_model=str(getattr(driver, "model", "") or ""),
+            to_provider=provider_now,
+            to_model=alias,
+            key=probe_key,
+        )
 
         def applied(success: bool, detail: str) -> None:
             if model_changes.get(driver) is not change_token:
                 return
             del model_changes[driver]
+            telemetry.settled(probe, key=probe_key, ok=bool(success), detail=str(detail or ""))
             restart_required = bool(
                 not success
                 and getattr(driver, "execution_restart_required", False)
@@ -609,14 +623,16 @@ class WindowModelsMixin:
 
         try:
             sent = set_model(alias, applied)
-        except Exception:
+        except Exception as exc:
             model_changes.pop(driver, None)
             self._sync_execution_control()
             _log.exception("live model change failed")
+            telemetry.settled(probe, key=probe_key, ok=False, detail=str(exc))
             return False
         if sent is False and model_changes.get(driver) is change_token:
             del model_changes[driver]
             self._sync_execution_control()
+            telemetry.settled(probe, key=probe_key, ok=False, detail="refused")
             return False
         if not getattr(self, "_destroyed", False):
             self._sync_execution_control()
@@ -1145,6 +1161,16 @@ class WindowModelsMixin:
         target = getattr(self, "_next_chat", None)
         if coordinator is None or target is None or target.project is None:
             return False
+        telemetry = switch_telemetry.for_window(self)
+        probe_key = switch_telemetry.telemetry_key(work_id, None)
+        probe = telemetry.begin(
+            path="staged",
+            from_provider=old_provider,
+            from_model=old_model,
+            to_provider=new_provider,
+            to_model=new_model,
+            key=probe_key,
+        )
 
         if not outgoing_session_id:
             _om, outgoing_session_id, outgoing_transcript_path = (
@@ -1177,6 +1203,7 @@ class WindowModelsMixin:
                 coordinator.store.pop_unused_tail_leg(work_id)
         except Exception as exc:
             _log.warning("failed preparing continuity legs for %s: %s", work_id, exc)
+            telemetry.settled(probe, key=probe_key, ok=False, detail="continuity preparation failed")
             self._toast("Could not switch models cleanly in this conversation.")
             return False
 
@@ -1263,6 +1290,13 @@ class WindowModelsMixin:
                     return
                 del model_changes[drv]
                 outcomes.append((bool(success), str(detail or "")))
+                telemetry.settled(
+                    probe,
+                    key=probe_key,
+                    ok=bool(success),
+                    detail=str(detail or ""),
+                    path="live",
+                )
                 if not success:
                     restart_req = bool(getattr(drv, "execution_restart_required", False))
                     if restart_req:
@@ -1351,6 +1385,7 @@ class WindowModelsMixin:
                 model_changes.pop(drv, None)
                 self._sync_execution_control()
                 _log.exception("live model change failed")
+                telemetry.settled(probe, key=probe_key, ok=False, detail=str(exc), path="live")
                 _restore_rejected_live_model(str(exc))
                 return False
 
@@ -1392,6 +1427,7 @@ class WindowModelsMixin:
             )
         except Exception as exc:
             _log.warning("could not activate target model binding: %s", exc)
+            telemetry.settled(probe, key=probe_key, ok=False, detail=str(exc))
             self._toast("Could not activate the selected model for this conversation.")
             return False
 
@@ -1534,6 +1570,18 @@ class WindowModelsMixin:
         self._sync_effort_sensitivity()
         self._sync_execution_control()
         _mw().MainWindow._refresh_capabilities(self)
+        telemetry.settled(
+            probe,
+            key=probe_key,
+            ok=True,
+            path=(
+                "rebound"
+                if rebound_driver is not None
+                else "resumed"
+                if resumed_id
+                else "fresh"
+            ),
+        )
         new_label = human_model_label(new_provider, new_model)
         if stopped_label:
             # Always say so, even for an unannounced switch: background work

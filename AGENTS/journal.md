@@ -1,5 +1,37 @@
 # Helios — Session Journal
 
+## 2026-12-06 — Model switches are logged, and a steer no longer repeats a capsule
+
+- **Why:** a review of model-switch efficiency found two gaps.
+  - `helios.log` had no line for any switch, so nobody could tell afterwards which path a switch took, how long it took, or what the new model's first reply cost. A model's prompt cache is its own: Opus's first reply after a switch from Sonnet wrote about 75K cache tokens on an 88K-token chat.
+  - A GPT chat received the same ContinuityCapsule delta twice. On 2026-11-27, a steer at 15:41 and the next send at 15:55 both carried a capsule from `baseline_acked_seq` 16.
+- **Cause of the repeat:** a capsule's cursor commits only through `record_execution_dispatch(pending_capsule=…)` followed by the attempt's acceptance. `PreparedPrompt.on_sent` is deliberately `None` for capsule prompts. A `turn/steer` joins a turn that is already running and has no attempt of its own, so `_finish_steer_accepted`'s `prepared.mark_sent()` committed nothing. In this case the running attempt then ended `orphaned.helios_exited`, and the next send delivered the delta again.
+- **Change:**
+  - New `backend/switch_telemetry.py`. `SwitchTelemetry.begin/settled` writes one INFO line per switch: from, to, path (`live`, `rebound`, `resumed` or `fresh`), result and elapsed ms. A failure carries its detail. `first_reply` writes one line for the next turn on that Work: input, cache-write, cache-read and output tokens. It prefers Codex's whole-turn `turn_usage` over the last request's `usage`. Probes are keyed by Work, because a staged switch has no driver until the next send; without a Work they are keyed by driver. Only model names and counts are logged.
+  - The probes are wired into `_try_live_model_change`, all exits of `_execute_in_place_model_switch` and `MainWindow._on_turn_result`.
+  - `CodexAppServerDriver._finish_steer_accepted` exposes the steer's `pending_capsule` while it emits `prompt-accepted`. `MainWindow._on_native_prompt_accepted` takes it (`take_accepted_steer_capsule`) and calls the new `WorkCoordinator.acknowledge_steer_capsule`. That method calls the new `WorkStore.advance_continuity_cursor`, which only moves the binding's `acked_event_seq` forward. Ordinary sends still commit with their attempt, and a commit failure only logs, which is the old behaviour.
+  - A steer whose prepared prompt has carry-over images is declined, so the message goes through the queue as its own turn. `turn/steer` takes text only, and committing its capsule would mark the images seen without sending them.
+  - A result counts as a switch's first reply only when all of these hold:
+    - the probe is armed, meaning the Work admitted its next execution attempt after the switch (`_start_execution_attempt_for_driver` calls `arm`). A Work runs one attempt at a time, so a turn that was already running when the switch happened can't be taken for the reply. Gemini emits `error` before that turn's `result`, and the error handler can complete a queued switch in between. The probe is registered when the switch begins, not when it settles, because Claude's `set_model` answers asynchronously and the next send can be admitted first. A failed switch removes it;
+    - its provider is the switch target;
+    - it is not a background wake-up (`is_background_wakeup`, a finished Claude task). The chat does not need to be visible. A present `turn_usage` is used even when empty, because Gemini sends `{}` when it can't separate this turn from the session total in `usage`. The turn-result hook can't raise.
+- **Gotcha:** `acknowledge_continuity_prompt` is the wrong tool for a steer. It also writes the capsule's model to the binding, replaces its manifest, and can open a Work leg. A steer's acceptance can arrive after a queued same-provider model switch has already run, and the cross-model review reproduced that rolling the chat back to the old model (old → new → old). Five review passes also found the image loss and the first-reply attribution cases above.
+- **Evidence:**
+  - `tests/test_switch_observability.py`, 14 tests:
+    - telemetry lines, timing, whole-turn usage, a failure, a reply with no usage, and the keys;
+    - a committed steer capsule is not delivered again;
+    - without the commit, the same baseline and delta are re-sent, which reproduces the bug;
+    - untagged drivers and missing capsules are ignored;
+    - a steer accepted after a model switch leaves the binding model and legs alone, which fails against the full acknowledge;
+    - an old provider's late result does not count as the first reply;
+    - an empty `turn_usage` is not replaced by session totals;
+    - the turn already running when the switch happened is not the reply;
+    - a send admitted before a live switch settles is the reply.
+  - `tests/test_codex_app_driver.py`:
+    - an accepted steer hands its capsule to a `prompt-accepted` handler exactly once;
+    - a steer carrying images is declined and sends no `turn/steer`.
+  - The full backend and native GTK suites pass.
+
 ## 2026-12-06 — Resumed Muse sessions survive a host turn at startup
 
 - **Bug:** after Helios restarted, sending to a Muse chat whose background command had been stopped by the restart failed with "Muse refused to start: session … is already in use". On resume, Muse drains its inbox and can start a host turn before it answers `session/resume`. The driver took that `turn/started` as acceptance of the prompt it was still holding. The session was not bound yet, so recording acceptance failed and the driver held an accounting failure. Its `muse serve` stayed alive and kept the session lock, and the window no longer counted the driver as usable. The next send spawned a second server, and Muse refused it.
