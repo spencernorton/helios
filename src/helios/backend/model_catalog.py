@@ -384,6 +384,40 @@ def _entries_from_cache(rows: list) -> list[ModelEntry]:
     return out or list(FALLBACK_ANTHROPIC)
 
 
+def current_claude_twins() -> dict[str, str] | None:
+    """Bare Claude alias -> the pinned id it names today, e.g. ``{"opus":
+    "claude-opus-5-5"}``, read from the discovery cache only (never a scan).
+
+    None when there is no cache, its policy revision is old, or the CLI
+    changed since it was written. Callers that delete data on the strength
+    of this mapping must do nothing then: the built-in fallback list names
+    older models and would pair an alias with the wrong pin.
+    """
+    cached = _read_json(_self._CATALOG_CACHE)
+    rows = cached.get("entries")
+    if not rows or cached.get("anthropic_policy_rev") != _ANTHROPIC_POLICY_REV:
+        return None
+    if claude_binary_changed():
+        return None
+    # Parse strictly: _entries_from_cache substitutes the fallback list for
+    # unreadable rows, and a scan that found nothing caches that list too
+    # (build_anthropic_entries). Either way it is not what the CLI resolves.
+    entries: list[ModelEntry] = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < 3:
+            return None
+        entries.append(ModelEntry(str(row[0]), str(row[1]), str(row[2])))
+    fallback = [(e.id, e.label, e.group) for e in FALLBACK_ANTHROPIC]
+    if [(e.id, e.label, e.group) for e in entries] == fallback:
+        return None
+    twins: dict[str, str] = {}
+    for pin in claude_alias_twins(entries):
+        alias = claude_twin_alias(entries, pin)
+        if alias:
+            twins[alias.removesuffix("[1m]")] = pin
+    return twins or None
+
+
 def claude_binary_changed() -> bool:
     """One stat — used by the periodic in-app check to decide whether a
     rescan is worth scheduling (the app runs for days between restarts)."""

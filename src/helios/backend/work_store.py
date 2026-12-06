@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,9 +44,13 @@ from helios.backend.product_brief import (
     UserCorrection,
     enforce_update_authority,
 )
+from helios.backend.model_identity import reported_model_matches
 from helios.backend.project_perms import canonical_cwd
 from helios.backend.sensitive_text import scrub_sensitive
+from helios.log import get_logger
 from helios.paths import state_dir
+
+_log = get_logger(__name__)
 
 SCHEMA_VERSION = 13
 _CLAUDE_PROVIDER = "anthropic"
@@ -379,8 +383,17 @@ def default_work_db_path() -> Path:
 class WorkStore:
     """Thread-safe SQLite store with immutable events and artifacts."""
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | None = None,
+        *,
+        claude_twins: Callable[[], dict[str, str] | None] | None = None,
+    ) -> None:
+        """``claude_twins`` maps a Claude alias (``opus``) to the pinned id it
+        names today; it defaults to model discovery's cache. Only the leg
+        repair on open uses it."""
         self.path = path or default_work_db_path()
+        self._claude_twins = claude_twins or _discovered_claude_twins
         self._root = self.path.parent
         self._root.mkdir(parents=True, exist_ok=True)
         _chmod(self._root, 0o700)
@@ -3563,8 +3576,15 @@ class WorkStore:
         started_turn_index: int = 0,
         handoff_from_leg_seq: int | None = None,
         capsule_manifest: dict[str, Any] | None = None,
+        reported_model: bool = False,
     ) -> WorkLeg | None:
-        """Append or update the active tail leg for work_id."""
+        """Append or update the active tail leg for work_id.
+
+        ``reported_model`` marks ``model`` as what the running CLI says it is
+        on, not a model the user picked. Claude Code reports ``claude-opus-5-5``
+        for a session started with ``opus[1m]``; that is the tail leg's model,
+        not a switch, so it must not open a new leg.
+        """
         work_id = _validate_id(work_id, "work_id")
         provider = _required_text(provider, "provider")
         native_session_id = _text(native_session_id)
@@ -3601,7 +3621,11 @@ class WorkStore:
                 if (
                     tail.provider == provider
                     and tail.native_session_id == native_session_id
-                    and (not resolved_model or not tail.model or tail.model == resolved_model)
+                    and (
+                        reported_model_matches(tail.model, resolved_model)
+                        if reported_model
+                        else (not resolved_model or not tail.model or tail.model == resolved_model)
+                    )
                 ):
                     updates: list[str] = []
                     vals: list[Any] = []
@@ -4679,6 +4703,7 @@ class WorkStore:
                 WHERE model = ''
                 """
             )
+            _collapse_reported_model_legs_conn(conn, self._claude_twins)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
         except Exception:
@@ -5240,13 +5265,16 @@ class WorkStore:
                 if (
                     tail.provider == participant.provider
                     and tail.native_session_id == participant.native_id
-                    and (not resolved_model or not tail.model or tail.model == resolved_model)
+                    and reported_model_matches(tail.model, resolved_model)
                 ):
                     if manifest and manifest != tail.capsule_manifest:
+                        # Keep the tail's own spelling: an alias it was opened
+                        # with stays an alias rather than turning into the
+                        # pinned id the CLI resolved it to.
                         conn.execute(
                             "UPDATE work_legs SET capsule_manifest_json = ?, model = ? "
                             "WHERE work_id = ? AND leg_seq = ?",
-                            (_json(manifest), resolved_model or tail.model, work_id, tail.leg_seq),
+                            (_json(manifest), tail.model or resolved_model, work_id, tail.leg_seq),
                         )
                 else:
                     prior_same_session = conn.execute(
@@ -5718,6 +5746,161 @@ def _native_binding(row: sqlite3.Row) -> NativeBinding:
         acked_event_seq=int(_row_value(row, "acked_event_seq", 0)),
         capsule_manifest=_load_json(str(_row_value(row, "capsule_manifest_json", "{}"))),
     )
+
+
+def _collapse_reported_model_legs_conn(
+    conn: sqlite3.Connection,
+    claude_twins: Callable[[], dict[str, str] | None],
+) -> int:
+    """Fold legs opened only because a CLI reported its resolved model.
+
+    A switch to ``opus[1m]`` used to be followed by a second leg for
+    ``claude-opus-5-5`` (the id Claude Code reported when the session
+    started), so every Claude-to-Claude switch showed as two. Such a leg is
+    folded into the one before it when all of these hold:
+
+    * same provider and native session, and its own ``started_turn_index``
+      is 0;
+    * the earlier leg is a Claude alias and this leg is the exact pinned id
+      that alias names today (``claude_twins()``, from model discovery). That
+      is the same model, which the picker shows as one row, so folding loses
+      no switch. A switch to any other pin, such as an older Opus, is kept;
+    * its manifest has no ``mode: same_session`` marker.
+
+    The surviving leg keeps the folded leg's pinned model, so a reopened chat
+    resumes on the same model as before the repair.
+
+    Turn index 0 alone proves nothing: an explicit switch also records 0
+    when its transcript could not be read. If ``claude_twins()`` returns
+    None (no discovery cache, or the CLI changed since it was written),
+    nothing is folded until a later open.
+
+    A folded leg is deleted, later legs move down one, and handoff references
+    to it, in legs and in capsules still waiting to commit, point at the leg
+    it continued. Returns legs removed; a store with none is untouched, so
+    this is safe on every open.
+    """
+    rows = conn.execute(
+        """
+        SELECT work_id, leg_seq, provider, model, native_session_id,
+               transcript_path, started_turn_index, capsule_manifest_json
+        FROM work_legs ORDER BY work_id, leg_seq
+        """
+    ).fetchall()
+    candidates: list[tuple[sqlite3.Row, sqlite3.Row]] = []
+    previous: sqlite3.Row | None = None
+    for row in rows:
+        if (
+            previous is not None
+            and previous["work_id"] == row["work_id"]
+            and int(row["started_turn_index"] or 0) == 0
+            and str(row["native_session_id"] or "")
+            and row["provider"] == previous["provider"]
+            and row["native_session_id"] == previous["native_session_id"]
+            and _claude_alias(str(previous["model"] or ""))
+            and _load_json(str(row["capsule_manifest_json"] or "{}")).get("mode")
+            != "same_session"
+        ):
+            candidates.append((previous, row))
+        previous = row
+    if not candidates:
+        return 0
+    try:
+        twins = claude_twins()
+    except Exception as exc:  # noqa: BLE001 - a repair must never block opening
+        _log.warning("work leg repair skipped: model discovery unreadable (%s)", exc)
+        return 0
+    if not twins:
+        return 0
+    phantoms: dict[str, dict[int, int]] = {}
+    for base, row in candidates:
+        pin = twins.get(_claude_alias(str(base["model"])))
+        if not pin or str(row["model"] or "").removesuffix("[1m]") != pin:
+            continue
+        phantoms.setdefault(str(row["work_id"]), {})[int(row["leg_seq"])] = int(
+            base["leg_seq"]
+        )
+        # The surviving leg takes the folded leg's pinned model. A reopened
+        # chat resumes on its tail leg's model, so this keeps it on exactly
+        # what it runs today, and an alias is never put back where a pin
+        # (possibly the user's) stood.
+        conn.execute(
+            "UPDATE work_legs SET model = ?, transcript_path = ? "
+            "WHERE work_id = ? AND leg_seq = ?",
+            (
+                row["model"],
+                base["transcript_path"] or row["transcript_path"] or "",
+                row["work_id"],
+                base["leg_seq"],
+            ),
+        )
+    removed = 0
+    for work_id, gone in phantoms.items():
+        for seq in sorted(gone):
+            conn.execute(
+                "DELETE FROM work_legs WHERE work_id = ? AND leg_seq = ?",
+                (work_id, seq),
+            )
+        removed += len(gone)
+        survivors = conn.execute(
+            "SELECT leg_seq, handoff_from_leg_seq FROM work_legs "
+            "WHERE work_id = ? ORDER BY leg_seq",
+            (work_id,),
+        ).fetchall()
+        renumber: dict[int, int] = {
+            int(survivor["leg_seq"]): new_seq
+            for new_seq, survivor in enumerate(survivors, start=1)
+        }
+        for old_seq, into in gone.items():
+            renumber[old_seq] = renumber[into]
+        # Ascending order: each leg moves into a slot already vacated.
+        for survivor in survivors:
+            old_seq = int(survivor["leg_seq"])
+            raw_from = survivor["handoff_from_leg_seq"]
+            new_from = renumber.get(int(raw_from), int(raw_from)) if raw_from is not None else None
+            if renumber[old_seq] != old_seq or new_from != raw_from:
+                conn.execute(
+                    "UPDATE work_legs SET leg_seq = ?, handoff_from_leg_seq = ? "
+                    "WHERE work_id = ? AND leg_seq = ?",
+                    (renumber[old_seq], new_from, work_id, old_seq),
+                )
+        # A capsule accepted but not yet committed names the leg it hands
+        # off from; _commit_pending_capsule_conn reads that number later.
+        for attempt in conn.execute(
+            "SELECT attempt_id, pending_capsule_json FROM execution_attempts "
+            "WHERE work_id = ? AND pending_capsule_json <> '{}'",
+            (work_id,),
+        ).fetchall():
+            capsule = _load_json(str(attempt["pending_capsule_json"] or "{}"))
+            raw_from = capsule.get("handoff_from_leg_seq")
+            if isinstance(raw_from, int) and renumber.get(raw_from, raw_from) != raw_from:
+                capsule["handoff_from_leg_seq"] = renumber[raw_from]
+                conn.execute(
+                    "UPDATE execution_attempts SET pending_capsule_json = ? "
+                    "WHERE attempt_id = ?",
+                    (_json(capsule), attempt["attempt_id"]),
+                )
+    if removed:
+        _log.info(
+            "folded %d reported-model work legs across %d works",
+            removed,
+            len(phantoms),
+        )
+    return removed
+
+
+def _claude_alias(model_id: str) -> str:
+    """The bare family alias (``opus``) for ``opus[1m]``/``opus``, else ""."""
+    bare = model_id.strip().removesuffix("[1m]")
+    if bare.casefold().startswith("anthropic:"):
+        bare = bare.partition(":")[2]
+    return bare if bare.isalpha() and bare.islower() else ""
+
+
+def _discovered_claude_twins() -> dict[str, str] | None:
+    from helios.backend.model_catalog import current_claude_twins
+
+    return current_claude_twins()
 
 
 def _work_leg(row: sqlite3.Row) -> WorkLeg:

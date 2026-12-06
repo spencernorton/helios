@@ -348,12 +348,15 @@ class WorkCoordinator:
     ):
         if not work_id or not native_session_id:
             return None
+        # Called when a running CLI reports its session; ``model`` is what it
+        # resolved, so an alias-vs-pinned difference is not a new leg.
         return self.store.append_work_leg(
             work_id,
             provider=provider,
             model=model,
             native_session_id=native_session_id,
             transcript_path=transcript_path,
+            reported_model=True,
         )
 
     def list_work_legs(self, work_id: str):
