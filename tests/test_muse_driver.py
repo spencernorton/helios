@@ -718,6 +718,7 @@ def test_stop_interrupts_turn_without_killing_serve_then_cancelled_releases_atte
     driver = _driver(tmp_path)
     driver._accepting_input = True
     driver._execution_attempt_id = "attempt-1"
+    driver._execution_dispatch_recorded = True  # accepted implies dispatched
     driver._accepted = True
     driver._accepted_turn_id = "turn-1"
     finished = []
@@ -796,3 +797,265 @@ def test_agent_updates_preserve_native_task_identity(tmp_path):
     assert driver.background_task_rows[0]["task_id"] == "native-workflow"
     assert driver.stop_background_task("native-workflow")
     assert driver._proc.stdin.frames()[-1]["params"]["workflowRunId"] == "native-workflow"
+
+
+def _held_startup_driver(tmp_path):
+    """A resuming driver whose first prompt is held until session/resume binds."""
+    driver = MuseServeDriver(cwd=str(tmp_path), model=MODEL, resume_session_id="session-1")
+    driver._proc = _FakeProcess()
+    log = {"dispatch": [], "accept": [], "finish": []}
+    driver.set_execution_attempt_controller(
+        lambda _d: ("attempt-1", ""),
+        None,
+        record_dispatch=lambda _d, aid, ev: log["dispatch"].append(
+            (aid, ev.wire_prompt_text)),
+        record_acceptance=lambda _d, aid, ev: log["accept"].append(
+            (aid, ev.accepted_turn_id)),
+        finish_with_evidence=lambda _d, aid, ev: log["finish"].append(
+            (aid, ev.status, ev.reason_code, ev.queue_disposition)),
+        record_contribution=lambda _d, turn: True,
+    )
+    assert driver.send_user_text("next step").pending
+    return driver, log
+
+
+def _bind_resumed_session(driver, tmp_path, model=MODEL):
+    driver._pending_rpc[90] = "session/resume"
+    driver._dispatch_message({"id": 90, "result": {"session": {
+        "sessionId": "session-1", "modelId": model,
+        "workspaceRoot": str(tmp_path), "tools": [], "mcpServers": []}}})
+
+
+def _turn_starts(driver):
+    return [f for f in driver._proc.stdin.frames() if f.get("method") == "turn/start"]
+
+
+def test_host_turn_started_during_resume_is_not_the_held_prompt(tmp_path):
+    """Resume can drain Muse's inbox and start a host turn before replying.
+
+    Helios used to take that turn as acceptance of the prompt it had not sent
+    yet. The session was not bound, so recording acceptance failed and the
+    driver stayed blocked while its `muse serve` kept the session lock; the
+    next send spawned a second server that Muse refused with "session ... is
+    already in use".
+    """
+    driver, log = _held_startup_driver(tmp_path)
+    errors = []
+    driver.connect("error", lambda _d, message: errors.append(message))
+
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    assert not driver._accounting_failed
+    assert log["accept"] == []
+    assert driver.execution_attempt_id == "attempt-1"
+
+    _bind_resumed_session(driver, tmp_path)
+    assert driver.session_id == "session-1"
+    assert driver.is_accepting_input
+    assert driver.is_busy
+    assert _turn_starts(driver) == []  # held until the host turn ends
+
+    driver._on_item({"itemId": "m1", "kind": "agentMessage", "turnId": "host-1",
+                     "status": "completed", "text": "Monitor ended."}, terminal=True)
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+
+    sent = _turn_starts(driver)
+    assert len(sent) == 1
+    assert sent[0]["params"]["input"][0]["text"] == "next step"
+    assert log["dispatch"] == [("attempt-1", "next step")]
+    assert log["finish"] == []  # the host turn did not settle the user's attempt
+
+    driver._pending_rpc[91] = "turn/start"
+    driver._dispatch_message({"id": 91, "result": {"turnId": "user-1"}})
+    assert log["accept"] == [("attempt-1", "user-1")]
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "user-1", "terminal": "completed"}})
+    assert log["finish"] == [
+        ("attempt-1", "completed", "provider_result.success", "released")]
+    assert errors == []
+
+
+def test_host_turn_that_ends_before_resume_reply_releases_prompt_on_bind(tmp_path):
+    driver, log = _held_startup_driver(tmp_path)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+    assert log["finish"] == [] and _turn_starts(driver) == []
+
+    _bind_resumed_session(driver, tmp_path)
+
+    assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["next step"]
+    assert not driver._accounting_failed
+
+
+def test_stop_during_resume_host_turn_restores_held_prompt(tmp_path, monkeypatch):
+    driver, log = _held_startup_driver(tmp_path)
+    errors = []
+    driver.connect("error", lambda _d, message: errors.append(message))
+    kills = []
+    monkeypatch.setattr("os.killpg", lambda pid, sig: kills.append((pid, sig)))
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path)
+
+    driver.stop()
+    assert driver._proc.stdin.frames()[-1]["method"] == "turn/interrupt"
+    assert kills == []
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "cancelled"}})
+
+    assert _turn_starts(driver) == []
+    assert log["finish"] == [("attempt-1", "aborted", "local_abort", "restored")]
+    assert driver.execution_attempt_id == ""
+    assert driver.is_busy is False
+    assert driver.is_accepting_input
+    # The window returns an unaccepted prompt to the composer on this error.
+    assert errors == [
+        "Stopped before your message reached Muse. It is back in the composer."]
+
+
+def test_send_while_resume_host_turn_holds_prompt_is_refused(tmp_path):
+    driver, log = _held_startup_driver(tmp_path)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path)
+
+    assert driver.send_user_text("another").rejected
+    assert driver.execution_attempt_id == "attempt-1"
+    assert _turn_starts(driver) == []
+
+
+def test_stop_that_loses_the_race_to_a_completed_host_turn_still_holds(tmp_path):
+    """Stop interrupts the host turn, which may finish normally anyway."""
+    driver, log = _held_startup_driver(tmp_path)
+    errors = []
+    driver.connect("error", lambda _d, message: errors.append(message))
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path)
+
+    driver.stop()
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+
+    assert _turn_starts(driver) == []
+    assert log["finish"] == [("attempt-1", "aborted", "local_abort", "restored")]
+    assert errors == [
+        "Stopped before your message reached Muse. It is back in the composer."]
+    assert driver.is_busy is False
+
+
+def test_failed_host_turn_restores_held_prompt_without_sending_it(tmp_path):
+    driver, log = _held_startup_driver(tmp_path)
+    errors = []
+    busy_at_error = []
+    driver.connect("error", lambda d, message: (
+        errors.append(message), busy_at_error.append(d.is_busy)))
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path)
+
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "failed", "error": {"message": "model overloaded"}}})
+
+    assert _turn_starts(driver) == []
+    assert log["finish"] == [("attempt-1", "aborted", "local_abort", "restored")]
+    # One error, raised while idle, so the window restores the prompt once.
+    assert errors == ["model overloaded"]
+    assert busy_at_error == [False]
+    assert driver.is_accepting_input
+
+
+def test_cancelled_held_prompt_still_applies_requested_model(tmp_path, monkeypatch):
+    driver, log = _held_startup_driver(tmp_path)
+    monkeypatch.setattr("os.killpg", lambda pid, sig: None)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path, model="muse-wonder-full-1.0")
+    assert not [f for f in driver._proc.stdin.frames() if f.get("method") == "session/setModel"]
+
+    driver.stop()
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "cancelled"}})
+
+    switches = [f for f in driver._proc.stdin.frames() if f.get("method") == "session/setModel"]
+    assert [f["params"]["model"]["modelId"] for f in switches] == [MODEL]
+    assert _turn_starts(driver) == []
+
+
+def test_held_prompt_switches_requested_model_before_it_is_sent(tmp_path):
+    driver, log = _held_startup_driver(tmp_path)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path, model="muse-wonder-full-1.0")
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+
+    frames = driver._proc.stdin.frames()
+    switch = [f for f in frames if f.get("method") == "session/setModel"]
+    assert len(switch) == 1 and _turn_starts(driver) == []
+    driver._dispatch_message({"id": switch[0]["id"], "result": {"status": "accepted"}})
+
+    assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["next step"]
+    assert driver.model == MODEL
+
+
+def _switching_after_host_turn(tmp_path):
+    """Host turn done; the held prompt now waits for the requested model."""
+    driver, log = _held_startup_driver(tmp_path)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    _bind_resumed_session(driver, tmp_path, model="muse-wonder-full-1.0")
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+    switch = [f for f in driver._proc.stdin.frames() if f.get("method") == "session/setModel"]
+    assert len(switch) == 1 and _turn_starts(driver) == []
+    return driver, log, switch[0]["id"]
+
+
+def test_stop_while_held_prompt_waits_for_model_switch_returns_it(tmp_path, monkeypatch):
+    driver, log, switch_id = _switching_after_host_turn(tmp_path)
+    errors = []
+    driver.connect("error", lambda d, message: errors.append((message, d.is_busy)))
+    kills = []
+    monkeypatch.setattr("os.killpg", lambda pid, sig: kills.append(sig))
+
+    driver.stop()
+    driver._dispatch_message({"id": switch_id, "result": {"status": "accepted"}})
+
+    assert _turn_starts(driver) == []
+    assert not [f for f in driver._proc.stdin.frames() if f.get("method") == "turn/interrupt"]
+    assert kills == []
+    assert log["finish"] == [("attempt-1", "aborted", "local_abort", "restored")]
+    assert errors == [(
+        "Stopped before your message reached Muse. It is back in the composer.", False)]
+    assert driver.model == MODEL
+    assert driver.is_accepting_input
+
+
+def test_host_turn_during_model_switch_does_not_accept_undispatched_prompt(tmp_path):
+    driver, log, switch_id = _switching_after_host_turn(tmp_path)
+
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-2"}})
+    assert not driver._accounting_failed and log["accept"] == []
+    driver._dispatch_message({"id": switch_id, "result": {"status": "accepted"}})
+    assert _turn_starts(driver) == [] and driver.is_busy
+
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-2", "terminal": "completed"}})
+
+    assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["next step"]
+    assert log["finish"] == [] and not driver._accounting_failed
+
+
+def test_host_turn_finished_before_resume_reply_is_saved_once_bound(tmp_path):
+    import json as _json
+
+    driver, log = _held_startup_driver(tmp_path)
+    driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})
+    driver._on_item({"itemId": "m1", "kind": "agentMessage", "turnId": "host-1",
+                     "status": "completed", "text": "Monitor ended."}, terminal=True)
+    driver._dispatch_message({"method": "turn/completed", "params": {
+        "turnId": "host-1", "terminal": "completed"}})
+
+    _bind_resumed_session(driver, tmp_path)
+
+    records = [_json.loads(line) for line in
+               driver._transcript._path().read_text().splitlines() if line]
+    texts = [block.get("text") for r in records if r.get("type") == "assistant"
+             for block in r["message"]["content"] if isinstance(block, dict)]
+    assert "Monitor ended." in texts
+    assert [f["params"]["input"][0]["text"] for f in _turn_starts(driver)] == ["next step"]
