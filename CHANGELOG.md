@@ -4,6 +4,11 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.1 — 2026-12-06
+
+### Fixes
+- **One model switch counts as one.** Switching a Claude chat from Sonnet to Opus made the conversation list say "3 models", and the transcript showed a second switch divider. Helios recorded the model you picked, then recorded it again under the full model name Claude Code reported when it started. A switch is now recorded once. Conversations that already have the extra record are repaired the first time Helios opens. They keep resuming on the same model as before.
+
 ## 0.129.0 — 2026-12-05
 
 ### Changed
