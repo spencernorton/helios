@@ -4,6 +4,13 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.5 — 2026-12-06
+
+### Fixes
+- **Muse Bypass chats no longer prompt for every subagent tool call.** Helios now selects Muse's matching built-in permission profile (`:unrestricted`, `:read-only`, `:auto-review`, `:ask-me`) on start and reconciles both profile and approval mode when resuming an older session, so spawned subagents and workflows inherit the session's permissions instead of falling back to human approval.
+- **Kimi permission modes now match Kimi Code's actual rules.** Never ask no longer turns on YOLO, Accept edits is hidden where Kimi has no edit-only tier, Auto maps to Kimi's Ask When Needed mode, Bypass auto-approves Kimi's guard prompts while keeping questions working, and resumed Kimi chats now reapply their saved permission mode.
+- **Switching permissions on a live Muse or Google chat works cleanly.** Muse switches in place when sandbox flags stay the same, and both Muse and Google cleanly save and restart an idle session when a permission change needs new sandbox flags instead of failing with an error.
+
 ## 0.129.4 — 2026-12-06
 
 ### Fixes
