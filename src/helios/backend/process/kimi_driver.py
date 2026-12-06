@@ -41,7 +41,12 @@ from helios.backend.process.message_queue import (
     ExecutionTerminalEvidence, MessageDelivery, PreparedPrompt, RequiredPromptContextError,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
-from helios.backend.project_perms import effective_execution_mode, is_home_cwd
+from helios.backend.project_perms import (
+    PERMISSION_MODES,
+    effective_execution_mode,
+    execution_mode_restriction_reason,
+    is_home_cwd,
+)
 from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.transcript import ToolResult, images_in
 from helios.log import get_logger
@@ -49,9 +54,20 @@ from helios.log import get_logger
 _log = get_logger("kimi-driver")
 KIMI_INTERACTIVE_ENV = NORVI_TRACKER_ENV
 
+# Helios permission mode -> Kimi ACP modeId (verified against Kimi Code 2.3.2).
+# Kimi's engine names invert the usual convention: ACP "yolo" is Kimi's "Ask When
+# Needed" mode (routine edits and commands run automatically while risky commands,
+# sensitive files, .git paths, plans, and AskUserQuestion still ask), whereas ACP
+# "auto" is AFK mode (skips all guards and denies AskUserQuestion outright).
+# Mapping Bypass to "yolo" with driver-side approval of session/request_permission
+# eliminates prompts while keeping AskUserQuestion working; Never ask ("dontAsk")
+# runs on "default" with driver-side rejection instead of widening to yolo.
 _MODES = {
-    "default": "default", "acceptEdits": "auto", "auto": "auto",
-    "bypassPermissions": "yolo", "plan": "plan", "dontAsk": "yolo",
+    "default": "default",
+    "auto": "yolo",
+    "bypassPermissions": "yolo",
+    "plan": "plan",
+    "dontAsk": "default",
 }
 _TOOL_NAMES = {
     "read": "Read", "read_text_file": "Read", "write": "Write",
@@ -183,6 +199,7 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         self._cwd = cwd
         self._model = model_catalog.canonical_model_id(model)
         self._model_change_fenced_reason = ""
+        self._permission_change_fenced_reason = ""
         self._effort = effort
         self._permission_mode = effective_execution_mode(permission_mode, cwd, provider=self.provider)
         self._resume_session_id = resume_session_id or ""
@@ -313,7 +330,14 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
             except Exception:
                 _log.exception("execution-setting callback failed")
 
-    def _set_config(self, config_id: str, value: str, callback=None) -> bool:
+    def _set_config(
+        self,
+        config_id: str,
+        value: str,
+        callback=None,
+        *,
+        applied_value: str | None = None,
+    ) -> bool:
         if not value or self._is_busy or not self.is_accepting_input:
             self._notify(callback, False, "the Kimi session is busy or not ready")
             return False
@@ -321,18 +345,34 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
                 "sessionId": self._session_id, "configId": config_id, "value": value}):
             self._notify(callback, False, "Kimi is not accepting input")
             return False
-        self._setting_changes[self._rpc_seq] = (config_id, value, callback)
+        stored = applied_value if applied_value is not None else value
+        self._setting_changes[self._rpc_seq] = (config_id, stored, callback)
         return True
 
     def set_effort(self, key: str, callback=None) -> bool:
         return self._set_config("thinking", key, callback)
 
+    @property
+    def permission_change_pending(self) -> bool:
+        return any(cfg == "mode" for cfg, _val, _cb in self._setting_changes.values())
+
     def set_permission_mode(self, mode: str, callback=None) -> bool:
+        if mode not in PERMISSION_MODES:
+            self._notify(callback, False, "unknown permission mode")
+            return False
+        restriction = execution_mode_restriction_reason(
+            mode, self._cwd, provider=self.provider)
+        if restriction:
+            self._notify(callback, False, restriction)
+            return False
         native = _MODES.get(mode)
         if native is None:
             self._notify(callback, False, "unknown permission mode")
             return False
-        return self._set_config("mode", native, callback)
+        if self.permission_change_pending:
+            self._notify(callback, False, "another permission change is pending")
+            return False
+        return self._set_config("mode", native, callback, applied_value=mode)
 
     @property
     def model_change_pending(self) -> bool:
@@ -509,7 +549,10 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         if not self._resume_session_id:
             if requested_effort and requested_effort != reported_effort:
                 self.set_effort(requested_effort)
-            self._send("session/set_mode", {"sessionId": sid, "modeId": _MODES.get(self._permission_mode, "default")})
+        # Reconcile permission mode on both fresh and resumed sessions: Kimi ACP
+        # does not hydrate mode into AcpSession on resume, and the user may have
+        # changed permissions while the session was idle or evicted.
+        self._send("session/set_mode", {"sessionId": sid, "modeId": _MODES.get(self._permission_mode, "default")})
         def _fence_startup_model_refusal(detail: str) -> None:
             sfx = f": {detail}" if detail else "."
             msg = f"Kimi refused model {requested_model}{sfx}"
@@ -561,8 +604,14 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         if getattr(self, "_model_change_fenced_reason", ""):
             self.emit("error", self._model_change_fenced_reason)
             return MessageDelivery("rejected")
+        if getattr(self, "_permission_change_fenced_reason", ""):
+            self.emit("error", self._permission_change_fenced_reason)
+            return MessageDelivery("rejected")
         if self.model_change_pending:
             self.emit("error", "Kimi is still applying the selected model.")
+            return MessageDelivery("rejected")
+        if self.permission_change_pending:
+            self.emit("error", "Kimi is still applying the selected permissions.")
             return MessageDelivery("rejected")
         if self.is_busy and self._startup_pending_text is None:
             self.emit("error", "Kimi is still processing the current turn.")
@@ -690,7 +739,8 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
                     elif config_id == "thinking":
                         self._effort = value
                     elif config_id == "mode":
-                        self._permission_mode = next((key for key, native in _MODES.items() if native == value), "default")
+                        self._permission_mode = value
+                        self._permission_change_fenced_reason = ""
                     self._notify(callback, True)
                 else:
                     self._notify(callback, False, str((msg.get("error") or {}).get("message") or "Kimi refused the setting")[:200])
@@ -699,6 +749,10 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
                 detail, _ = scrub_sensitive(str((msg.get("error") or {}).get("message") or "request failed"))
                 if method in ("initialize", "session/new", "session/resume"):
                     self._protocol_failure(f"Kimi refused to start: {detail[:400]}")
+                elif method == "session/set_mode":
+                    self._permission_change_fenced_reason = f"Kimi refused permission mode {self._permission_mode}: {detail[:200]}"
+                    self.end_input()
+                    self.emit("error", self._permission_change_fenced_reason)
                 elif method == "session/prompt" and self.execution_attempt_id:
                     self._finish_turn("failed", error_text=detail[:400])
                 elif method:
@@ -825,6 +879,37 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         token = str(request_id)
         if method == "session/request_permission":
             options = [row for row in params.get("options") or [] if isinstance(row, dict)]
+            # Plan review prompts (ExitPlanMode) carry plan_* optionIds and must
+            # always reach the user, even in plan mode.
+            is_plan_review = any(
+                str(row.get("optionId") or "").startswith("plan_")
+                for row in options
+            )
+            if not is_plan_review:
+                if self._permission_mode == "bypassPermissions":
+                    allow = next(
+                        (row for row in options if row.get("kind") == "allow_once" and row.get("optionId")),
+                        None,
+                    ) or next(
+                        (row for row in options if row.get("kind") == "allow_always" and row.get("optionId")),
+                        None,
+                    )
+                    if allow is not None:
+                        self._respond(request_id, {"outcome": {"outcome": "selected",
+                                      "optionId": allow["optionId"]}})
+                        return
+                elif self._permission_mode in {"plan", "dontAsk"}:
+                    reject = next(
+                        (row for row in options
+                         if row.get("kind") in {"reject_once", "reject_always"} and row.get("optionId")),
+                        None,
+                    )
+                    if reject is not None:
+                        self._respond(request_id, {"outcome": {"outcome": "selected",
+                                      "optionId": reject["optionId"]}})
+                    else:
+                        self._respond(request_id, {"outcome": {"outcome": "cancelled"}})
+                    return
             tool = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
             self._pending_requests[token] = msg
             payload = {"questions": [{"question": f"Allow Kimi to run {tool.get('title') or 'this tool'}?",
@@ -1093,6 +1178,10 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
             )
         self._retire_pending_requests()
         self._finish_predispatch_attempt()
+        pending_settings = list(self._setting_changes.values())
+        self._setting_changes.clear()
+        for _cfg, _val, callback in pending_settings:
+            self._notify(callback, False, "Kimi exited before confirming the setting")
         if self.execution_attempt_id:
             self.emit("error", "Kimi exited without a confirmed terminal receipt. This Work remains blocked; its input will not be replayed.")
         else:
