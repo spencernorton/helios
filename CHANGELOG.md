@@ -4,6 +4,15 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.6 — 2026-12-10
+
+### Fixes
+
+- **Accounts refresh when a sign-in finishes.** A sign-in started from Settings refreshes that provider as soon as its CLI finishes. Manual refresh remains available for account changes made elsewhere.
+- **Notices stay clear of the composer.** Short updates appear in a compact, dismissible notice above the conversation. Provider errors stay inline for reading and copying, with no duplicate notice.
+- **The browser and tools start on demand.** WebKit starts when a browser tab needs it. Browser MCP discovery works before connecting to the desktop bridge, and targeted OpenRouter tool searches connect to the requested MCP server on demand.
+- **The context meter follows the active provider.** The meter uses model metadata and live session limits when available. Reopening a conversation keeps its estimated token count without guessing a larger window, and unknown limits display usage without a percentage.
+
 ## 0.129.5 — 2026-12-06
 
 ### Fixes
