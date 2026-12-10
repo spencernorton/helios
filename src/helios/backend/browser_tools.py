@@ -10,6 +10,7 @@ headless tests) :func:`server_entry` returns ``None`` and nothing is injected.
 from __future__ import annotations
 
 import secrets
+import threading
 from pathlib import Path
 
 from helios import APP_ID
@@ -536,14 +537,16 @@ _bus_address = ""
 # The scope is assigned by the window that starts the conversation.
 _sessions: dict[str, tuple[str, str, object | None]] = {}
 _MAX_SESSIONS = 256
+_registry_lock = threading.Lock()
 
 
 def publish(bus_address: str) -> None:
     """Called by the window once the pane's D-Bus object is registered."""
     global _bus_address
-    _bus_address = bus_address or ""
-    if not _bus_address:
-        _sessions.clear()
+    with _registry_lock:
+        _bus_address = bus_address or ""
+        if not _bus_address:
+            _sessions.clear()
 
 
 def launcher_path() -> Path:
@@ -564,24 +567,37 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
     callers cannot choose either by editing their arguments.
     """
     launcher = launcher_path()
-    if not _bus_address or not launcher.is_file():
+    if not launcher.is_file():
         return None
-    token = secrets.token_urlsafe(18)
-    _sessions[token] = (cwd or "", agent, scope)
-    while len(_sessions) > _MAX_SESSIONS:
-        _sessions.pop(next(iter(_sessions)))
-    return {"command": str(launcher), "args": ["--bus", _bus_address, "--token", token]}
+    with _registry_lock:
+        if not _bus_address:
+            return None
+        token = secrets.token_urlsafe(18)
+        _sessions[token] = (cwd or "", agent, scope)
+        while len(_sessions) > _MAX_SESSIONS:
+            _sessions.pop(next(iter(_sessions)))
+        return {"command": str(launcher), "args": ["--bus", _bus_address, "--token", token]}
+
+
+def revoke_entry(entry: dict) -> None:
+    """Retire the registration for a server that has finished its turn."""
+    with _registry_lock:
+        _sessions.pop(entry["args"][-1], None)
 
 
 def unregister_scope(scope: object) -> int:
     """Evict all issued tokens bound to ``scope`` when a session closes."""
     if scope is None:
         return 0
-    stale = [tok for tok, (_cwd, _agent, sc) in _sessions.items() if sc is scope]
-    for tok in stale:
-        _sessions.pop(tok, None)
-    return len(stale)
+    with _registry_lock:
+        stale = [tok for tok, (_cwd, _agent, sc) in _sessions.items() if sc is scope]
+        for tok in stale:
+            _sessions.pop(tok, None)
+        return len(stale)
 
 
 def session_for(token: object) -> tuple[str, str, object | None] | None:
-    return _sessions.get(token) if isinstance(token, str) else None
+    if not isinstance(token, str):
+        return None
+    with _registry_lock:
+        return _sessions.get(token)

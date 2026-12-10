@@ -544,6 +544,18 @@ PYTHONPATH=~/helios/src python3 -c "import helios; print(helios.__version__)"   
 
 Expected: `helios	0.125.0` from `dpkg-query`, `0.125.0` from the other two. `man helios` is also installed by the package.
 
+### Browser and MCP runtime
+
+Helios creates the browser profile and WebKit context when a pane is first
+needed. Querying an unused chat's tab list returns an empty list without
+creating a pane. Browser MCP discovery can list tools before the helper
+connects to the desktop app. A completed tool call is the live check.
+
+OpenRouter discovers MCP tools progressively. A search naming a server
+connects just to that server. A search across servers checks the remaining
+configured servers within the turn's discovery budget. The browser bridge
+logs the issuing provider, tool, outcome, and elapsed time in `helios.log`.
+
 ## 8. Reference
 
 Sections 8–11 are reference and recovery; the procedure continues at section 12.

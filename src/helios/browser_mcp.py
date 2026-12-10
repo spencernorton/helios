@@ -165,7 +165,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bus", required=True)
     parser.add_argument("--token", required=True)
     args = parser.parse_args(argv)
-    return serve(BrowserMcpServer(dbus_caller(args.bus), token=args.token))
+    caller = None
+
+    def call(tool: str, arguments: dict) -> dict:
+        # Most agents list tools at startup. Import Gio and open the bus only
+        # when the agent actually calls a browser tool.
+        nonlocal caller
+        if caller is None:
+            caller = dbus_caller(args.bus)
+        return caller(tool, arguments)
+
+    return serve(BrowserMcpServer(call, token=args.token))
 
 
 if __name__ == "__main__":

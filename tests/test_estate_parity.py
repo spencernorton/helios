@@ -1,5 +1,6 @@
 """Real stdio peers and filesystem fixtures; no live MCP/provider calls."""
 import json
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -61,7 +62,7 @@ for line in sys.stdin:
 def test_real_stdio_initialize_discovery_call_and_close(peer, tmp_path, mode):
     runtime = EstateMcp(str(tmp_path), configs=[peer(mode)])
     try:
-        schemas = runtime._discover_all()
+        schemas = runtime._discover_inventory()
         assert len(schemas) == 1, runtime.statuses
         name = schemas[0]["function"]["name"]
         assert name in runtime._tools
@@ -78,7 +79,7 @@ def test_real_stdio_initialize_discovery_call_and_close(peer, tmp_path, mode):
 @pytest.mark.parametrize("mode", ["version", "cursor-loop", "duplicates", "huge", "invalid-json", "wrong-id"])
 def test_bad_peer_never_exposes_tools(peer, tmp_path, mode):
     runtime = EstateMcp(str(tmp_path), configs=[peer(mode)])
-    assert runtime._discover_all() == []
+    assert runtime._discover_inventory() == []
     assert runtime.statuses[0]["status"] == "failed"
     assert runtime._clients == {}
 
@@ -86,7 +87,7 @@ def test_bad_peer_never_exposes_tools(peer, tmp_path, mode):
 def test_tools_changed_cannot_reuse_stale_inventory(peer, tmp_path):
     runtime = EstateMcp(str(tmp_path), configs=[peer("changed")])
     try:
-        name = runtime._discover_all()[0]["function"]["name"]
+        name = runtime._discover_inventory()[0]["function"]["name"]
         assert runtime._invoke(name, {}) == ("ok", False)
         assert runtime._invoke(name, {})[1] is True
     finally:
@@ -118,7 +119,7 @@ def test_configured_secrets_do_not_reach_metadata_or_result(peer, tmp_path, monk
     assert "UNRELATED_PASSWORD" not in config.child_env()
     runtime = EstateMcp(str(tmp_path), configs=[config])
     try:
-        schemas = runtime._discover_all()
+        schemas = runtime._discover_inventory()
         assert "fixture-private-key" not in json.dumps(schemas)
         text, error = runtime._invoke(schemas[0]["function"]["name"], {})
         assert not error and "fixture-private-key" not in text
@@ -194,6 +195,33 @@ def test_progressive_search_keeps_simple_chat_light_and_pins_call_identity(peer,
     finally:
         runtime.close()
 
+
+
+def test_targeted_mcp_search_starts_only_that_server_and_preserves_clients(peer, tmp_path):
+    browser = replace(peer(), name="helios_browser")
+    other = peer()
+    runtime = EstateMcp(str(tmp_path), configs=[other, browser])
+    try:
+        tools = runtime.discover()
+        assert "browser_open on helios_browser" in tools[0]["function"]["description"]
+        assert not runtime._clients
+        result, error = runtime.call("EstateSearchTools", {"query": "echo", "server": browser.name})
+        assert not error
+        payload = json.loads(result)
+        exact = payload["tools"][0]["function"]["name"]
+        assert [row["name"] for row in payload["servers"]] == [browser.name]
+        assert list(runtime._clients) == [browser.name]
+        assert [row["status"] for row in runtime.statuses] == ["configured", "connected"]
+        client = runtime._clients[browser.name]
+
+        result, error = runtime.call("EstateSearchTools", {"query": "echo"})
+        assert not error
+        assert len(json.loads(result)["tools"]) == 2
+        assert runtime._clients[browser.name] is client
+        assert runtime.call("EstateCallTool", {"name": exact, "arguments": {}}) == ("ok", False)
+        assert len(runtime._clients) == 2
+    finally:
+        runtime.close()
 
 def test_setup_preserves_user_config_and_credentials_and_is_idempotent(tmp_path):
     home = tmp_path / "user"

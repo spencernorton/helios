@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Start browser and MCP resources when used
+
+- Opening Helios and listing an unused chat's tabs no longer create a WebKit context or network session. The browser MCP helper also serves discovery before opening its D-Bus connection.
+- OpenRouter connects only to the MCP server named in a targeted tool search and reuses verified clients for the turn. Browser registrations owned by an OpenRouter turn are revoked on exit.
+- The browser bridge logs provider, operation, outcome, and elapsed time for authenticated tool calls. URLs, commands, page data, and browser registration tokens are excluded.
+
 ## 2026-12-10 — Quieter in-window messages and inline provider errors
 
 - In-window feedback now uses a compact notice above the conversation, with a dismiss button, semantic icons and a short GTK fade. It does not take typing focus or cover the composer or conversation header. A new notice replaces the current one.

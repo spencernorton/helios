@@ -924,6 +924,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
     def _run_turn(self, _user_text: str, *, image_parts: tuple[dict, ...] = ()) -> None:
         """Own progressive MCP discovery and cleanup entirely on the worker."""
         estate = None
+        browser = None
         try:
             try:
                 browser = browser_tools.server_entry(
@@ -963,6 +964,8 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
                 except Exception as exc:  # noqa: BLE001
                     reason, _ = scrub_sensitive(str(exc))
                     _log.warning("Estate cleanup failed: %s", reason)
+            if browser is not None:
+                browser_tools.revoke_entry(browser)
             if self._estate is estate:
                 self._estate = None
 
