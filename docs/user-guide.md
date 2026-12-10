@@ -394,6 +394,10 @@ message. There is no setting for it: when the desktop turns animations off
 (GNOME's reduced-animation setting, `gtk-enable-animations`), wheel scrolling
 steps instantly again. Touchpads scroll as before.
 
+**Accounts.** Sign in, sign out or switch accounts in the provider’s terminal.
+The account row updates when the provider finishes. Use the refresh button
+to check for account changes made outside Helios.
+
 **Providers.** Each native provider has discovery and account information
 under Settings → Providers. Claude shows the resolved `claude` binary;
 Codex uses its App Server; Google uses Antigravity; Muse uses MSP; and Kimi
