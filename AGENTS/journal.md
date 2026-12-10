@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Prepare release 0.129.6
+
+- Bump the package version and document the Accounts refresh, notice presentation, browser and MCP startup, and provider context-limit fixes.
+- Publish through the tagged Release workflow, which verifies and packages the Debian and Snap candidates from the release commit.
+
 ## 2026-12-10 — Context limits follow the provider and selected model
 
 - Codex uses the default window and effective percentage from its model cache until App Server reports the session's budget. Claude Code distinguishes verified pinned model variants from aliases that resolve in the CLI.
