@@ -249,7 +249,7 @@ def _window(
         _stop_following=lambda: None,
         _append_visible_user_turn=visible_turns.append,
         _store_checkpoint=lambda _drv, _sid, point: stored.append(point),
-        _toast=lambda message, timeout=None: toasts.append(message),
+        _toast=lambda message, **_kwargs: toasts.append(message),
     )
 
     def clear_busy() -> None:

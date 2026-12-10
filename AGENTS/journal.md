@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Quieter in-window messages and inline provider errors
+
+- In-window feedback now uses a compact notice above the conversation, with a dismiss button, semantic icons and a short GTK fade. It does not take typing focus or cover the composer or conversation header. A new notice replaces the current one.
+- A provider failure in the current conversation stays inline, with selectable plain text and a copy button. The app no longer repeats the same provider message in a transient notice.
+
 ## 2026-12-10 — Accounts refreshes when the provider finishes
 
 - Account actions opened from Settings now refresh the affected provider as soon as its CLI command completes. Returning focus while sign-in is still running no longer consumes the refresh.
