@@ -4,6 +4,12 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.129.7 — 2026-12-10
+
+### Fixes
+
+- **Release publishing recovers from interrupted GitHub requests.** The workflow resumes the release draft and verifies the Debian package, Snap, tagged source and checksums before making them public.
+
 ## 0.129.6 — 2026-12-10
 
 ### Fixes

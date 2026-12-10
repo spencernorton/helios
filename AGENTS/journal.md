@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Recover release publication after an ambiguous GitHub response
+
+- Create and resume a draft by exact tag and commit. Confirm draft creation, asset uploads and publication by reading GitHub's state, even when a write returns an error.
+- Check SHA-256 digests before and after publication. A rerun accepts an identical published release and fails on unexpected or mismatched assets.
+
 ## 2026-12-10 — Prepare release 0.129.6
 
 - Bump the package version and document the Accounts refresh, notice presentation, browser and MCP startup, and provider context-limit fixes.
