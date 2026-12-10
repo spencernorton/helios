@@ -146,7 +146,7 @@ def _window(current):
         fresh_chats=[],
     )
     win._drv_is_current = lambda drv: drv is current
-    win._toast = lambda message, timeout=None: win._toasts.append(message)
+    win._toast = lambda message, **_kwargs: win._toasts.append(message)
     win._stop_following = lambda: None
 
     def _clear_busy_ui():

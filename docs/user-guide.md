@@ -367,6 +367,11 @@ chat), `/effort` sets this conversation's reasoning level.
 
 ## Settings
 
+**Messages and errors.** Brief confirmations and warnings appear at the top
+edge of the conversation. Dismiss a message with its close button, or wait
+for it to clear. Provider errors appear inline with the affected turn. Select
+the error text or use *Copy error* to get the complete message.
+
 **Accounts.** One row per provider — Claude, GPT, Gemini, Muse, Kimi and
 OpenRouter — showing the account identity and plan where its runtime reports
 them. Native providers use their own authentication checks. *Sign in…*, *Sign out*

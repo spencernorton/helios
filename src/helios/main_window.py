@@ -197,6 +197,7 @@ from helios.window_recovery import WindowRecoveryMixin
 from helios.widgets.plan_progress_strip import PlanProgressStrip
 from helios.widgets.session_list import SessionList
 from helios.widgets.settings_dialog import SettingsDialog
+from helios.widgets.notices import NoticeKind, WindowNotice
 from helios.widgets.transcript_view import TranscriptView
 from helios.widgets.welcome import build_welcome_view
 from helios.widgets._motion import BASE_MS
@@ -534,7 +535,6 @@ class MainWindow(
         self._effort_changes: dict[object, object] = {}
         self._workflow_changes: dict[object, object] = {}
         self._model_changes: dict[object, object] = {}
-        self._live_toast: Adw.Toast | None = None
         # A blank composer is already the user's current conversation even
         # though the provider has not assigned its native id yet.  Keep its
         # explicit execution choices here until session-started can bind them.
@@ -696,9 +696,13 @@ class MainWindow(
         self._main_stack = Gtk.Stack()
         self._main_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self._main_stack.set_transition_duration(BASE_MS)
-        self._main_stack.add_named(self._welcome, "welcome")
+        self._window_notice = WindowNotice()
+        self._welcome_overlay = Gtk.Overlay(child=self._welcome)
+        self._welcome_overlay.add_overlay(self._window_notice)
+        self._main_stack.add_named(self._welcome_overlay, "welcome")
         self._main_stack.add_named(self._transcript_column, "transcript")
         self._main_stack.set_visible_child_name("welcome")
+        self._main_stack.connect("notify::visible-child-name", self._move_window_notice)
 
         # --- Resizable columns via Gtk.Paned ---
         # The old [Projects | Sessions] inner paned is gone — the unified
@@ -947,10 +951,7 @@ class MainWindow(
         self._middle_paned.set_start_child(self._sessions_column)
         self._middle_paned.set_end_child(toolbar)
 
-        # Toast overlay wraps everything so toasts can appear over any pane.
-        self._toast_overlay = Adw.ToastOverlay()
-        self._toast_overlay.set_child(self._middle_paned)
-        self.set_content(self._toast_overlay)
+        self.set_content(self._middle_paned)
         # Let the conversation use the available width on smaller displays.
         # The session toggle remains available, and resizing restores the
         # user's wide-layout preference rather than persisting auto-collapse.
@@ -2828,7 +2829,7 @@ class MainWindow(
             if self._destroyed:
                 return False
             if error:
-                self._toast(f"Couldn't create a worktree: {error[:200]}", timeout=8)
+                self._toast(f"Couldn't create a worktree: {error[:200]}", timeout=8, kind="error")
                 return False
             try:
                 project = ensure_local_project(path)
@@ -5788,7 +5789,8 @@ class MainWindow(
         }.get(method, "Codex notice")
         if len(message) > 320:
             message = message[:319].rstrip() + "…"
-        self._toast(f"{label}: {message}", timeout=8)
+        kind = "info" if method == "deprecationNotice" else "warning"
+        self._toast(f"{label}: {message}", timeout=8, kind=kind)
 
     def _report_cli_degradation(self, provider: str, report: dict) -> bool:
         """Say once, per app run, which features this CLI build cannot do.
@@ -6937,7 +6939,7 @@ class MainWindow(
         if not archived_ids:
             return
         n = len(archived_ids)
-        self._toast(f"Archived {n} session{'s' if n != 1 else ''}.")
+        self._toast(f"Archived {n} session{'s' if n != 1 else ''}.", kind="success")
         browser = getattr(self, "_browser", None)
         close_fn = getattr(browser, "close_session", None)
         if callable(close_fn):
@@ -7021,7 +7023,9 @@ class MainWindow(
             if unknown_delivery:
                 self._toast(
                     "A background GPT prompt has unknown delivery and was not "
-                    "restored. Inspect its native thread before retrying."
+                    "restored. Check its native thread before retrying.",
+                    timeout=8,
+                    kind="warning",
                 )
             elif recovered_prompt:
                 self._toast(
@@ -7033,10 +7037,9 @@ class MainWindow(
         if echo == "refusal":
             # A send refused because OpenAI blocked this thread: the card
             # above says why and how to move on; don't stack error lines.
-            self._toast(message)
+            self._toast(message, kind="warning")
         elif echo != "provider":
             self._transcript.append_error(message)
-            self._toast(message)
         card_state = getattr(self, "_misalignment_card", None)
         if (
             card_state is not None
@@ -7231,7 +7234,7 @@ class MainWindow(
         self._sync_execution_control()
         if code != 0:
             name = getattr(drv, "display_name", "claude")
-            self._toast(f"{name} exited with code {code}")
+            self._toast(f"{name} exited with code {code}", kind="error")
         MainWindow._complete_pending_model_switch_if_ready(
             self,
             drv,
@@ -7282,30 +7285,22 @@ class MainWindow(
         else:
             self.add_css_class("reduced-motion")
 
-    def _toast(self, text: str, *, timeout: int = 4) -> None:
+    def _move_window_notice(self, stack: Gtk.Stack, _property: object) -> None:
+        # Keep the notice below conversation metadata and clear of the composer.
+        # On the welcome page it anchors to that page's top edge instead.
         if self._destroyed:
             return
-        # One toast at a time. Adw.ToastOverlay QUEUES: without this, five
-        # quick changes sit over the composer for 5 x timeout seconds and the
-        # last one shows long after the action that caused it. Dismissing the
-        # outstanding toast keeps the banner honest (it always describes the
-        # most recent event) and bounds the obstruction at one timeout.
-        if self._live_toast is not None:
-            self._live_toast.dismiss()
-        toast = Adw.Toast.new(text)
-        toast.set_timeout(timeout)
-        toast.connect("dismissed", self._on_toast_dismissed)
-        self._live_toast = toast
-        self._toast_overlay.add_toast(toast)
-        if timeout > 0:
-            # Adw pauses a toast's countdown while the pointer rests on it, and
-            # toasts land right where the model picker leaves the pointer, so
-            # they could sit there indefinitely. Our own clock always wins.
-            GLib.timeout_add_seconds(timeout, lambda: toast.dismiss() or False)
+        parent = self._window_notice.get_parent()
+        if parent is not None:
+            parent.remove_overlay(self._window_notice)
+        if stack.get_visible_child_name() == "transcript":
+            self._transcript.add_viewport_overlay(self._window_notice)
+        else:
+            self._welcome_overlay.add_overlay(self._window_notice)
 
-    def _on_toast_dismissed(self, toast) -> None:
-        if self._live_toast is toast:
-            self._live_toast = None
+    def _toast(self, text: str, *, timeout: int = 4, kind: NoticeKind = "info") -> None:
+        if not self._destroyed:
+            self._window_notice.show_message(text, timeout=timeout, kind=kind)
 
     # --- session hand-off ---
 
@@ -7316,13 +7311,13 @@ class MainWindow(
             self,
             session,
             on_written=self._on_handoff_written,
-            on_error=lambda msg: self._toast(f"Hand-off failed: {msg}", timeout=6),
+            on_error=lambda msg: self._toast(f"Hand-off failed: {msg}", timeout=6, kind="error"),
         )
 
     def _on_handoff_written(self, key: str) -> None:
         if self._destroyed:
             return
-        self._toast(f"Handed off → {key}")
+        self._toast(f"Handed off → {key}", kind="success")
         shared = getattr(self, "_shared", None)
         if shared is not None:
             shared.refresh()
@@ -7426,6 +7421,9 @@ class MainWindow(
             return False
         MainWindow._cancel_capacity_retry_send(self, restore_draft=False)
         self._destroyed = True
+        notice = getattr(self, "_window_notice", None)
+        if notice is not None:
+            notice.dismiss()
         app_fn = getattr(self, "get_application", None)
         app = app_fn() if callable(app_fn) else None
         ledger = getattr(self, "_notifications", None)

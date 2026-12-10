@@ -270,10 +270,10 @@ def test_runtime_notice_toast_uses_provider_message_and_deduplicates():
     pytest.importorskip("gi")
     from helios.main_window import MainWindow
 
-    toasts: list[tuple[str, int]] = []
+    toasts: list[tuple[str, int, str]] = []
     window = SimpleNamespace(
         _destroyed=False,
-        _toast=lambda text, *, timeout=4: toasts.append((text, timeout)),
+        _toast=lambda text, *, timeout=4, kind="info": toasts.append((text, timeout, kind)),
     )
     payload = {
         "method": "warning",
@@ -284,7 +284,7 @@ def test_runtime_notice_toast_uses_provider_message_and_deduplicates():
     MainWindow._on_codex_provider_notice(window, None, payload)
     MainWindow._on_codex_provider_notice(window, None, payload)
 
-    assert toasts == [("Codex warning: Model changed.", 8)]
+    assert toasts == [("Codex warning: Model changed.", 8, "warning")]
     assert "cannot do" not in toasts[0][0]
 
 

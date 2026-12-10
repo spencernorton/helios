@@ -692,6 +692,53 @@ window.helios-glass .helios-session-list list {
 }
 
 
+/* ── Window notices and inline failures ─────────────────────── */
+
+.helios-notice {
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border: 1px solid alpha(@popover_fg_color, 0.14);
+    border-radius: 12px;
+    padding: 8px 8px 8px 12px;
+    box-shadow: 0 3px 12px alpha(black, 0.16);
+}
+
+.helios-notice-icon {
+    margin-top: 6px;
+    color: alpha(@popover_fg_color, 0.72);
+}
+
+.helios-notice-success .helios-notice-icon {
+    color: @success_color;
+}
+
+.helios-notice-warning .helios-notice-icon {
+    color: @warning_color;
+}
+
+.helios-notice-error .helios-notice-icon {
+    color: @error_color;
+}
+
+.helios-notice-button {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    border-radius: 7px;
+}
+
+.helios-turn-error {
+    margin: 8px 10px;
+    padding: 10px 10px 10px 12px;
+    border-color: alpha(@error_color, 0.29);
+    box-shadow: none;
+}
+
+.helios-turn-error .helios-notice-icon {
+    margin-top: 2px;
+}
+
+
 /* ── Message bubbles ──────────────────────────────────────────── */
 
 .helios-bubble {

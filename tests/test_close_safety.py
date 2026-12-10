@@ -176,9 +176,8 @@ def test_driver_error_returns_prompt_but_no_toast_or_composer_after_close():
     assert calls == []                             # no toast/composer/toolbar/activity
 
 
-def test_driver_error_appends_a_transcript_row_before_the_toast():
-    """A-7: the row is the durable record, the toast is the attention-getter
-    — both fire, and the row lands first."""
+def test_visible_driver_error_stays_in_the_transcript():
+    """The provider error appears once, alongside its conversation."""
     f, calls = _window_after_close()
     f._destroyed = False
     f._return_native_pending_user = lambda drv: False
@@ -187,8 +186,7 @@ def test_driver_error_appends_a_transcript_row_before_the_toast():
     types.MethodType(MainWindow._on_driver_error, f)(drv, "boom")
 
     assert "transcript.append_error" in calls
-    assert "toast" in calls
-    assert calls.index("transcript.append_error") < calls.index("toast")
+    assert "toast" not in calls
 
 
 def test_driver_exited_completes_cleanup_but_no_widgets_after_close():

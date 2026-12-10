@@ -18,6 +18,7 @@ from helios.backend.projects import Session
 from helios.backend.transcript import Turn, iter_transcript, read_transcript_since
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
+from helios.widgets.notices import TurnError  # noqa: E402
 from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
 from helios.widgets import smooth_scroll  # noqa: E402
 
@@ -172,6 +173,10 @@ class TranscriptView(Gtk.Box):
         self._wire_scroll_signals()
 
     SCROLL_PIN_SLACK = 60  # pixels — within this distance from the bottom counts as "pinned"
+
+    def add_viewport_overlay(self, widget: Gtk.Widget) -> None:
+        """Anchor feedback to the scroll viewport, below the conversation header."""
+        self._loading_overlay.add_overlay(widget)
 
     def shutdown(self) -> None:
         """Cancel every source owned by the transcript and make queued idle
@@ -561,16 +566,15 @@ class TranscriptView(Gtk.Box):
     def append_error(self, message: str) -> None:
         """Record a provider failure in the transcript.
 
-        A toast is gone in four seconds; the error that ended a turn has to
-        stay readable and copyable. Deliberately NOT append_turn(): that
-        clears the streaming bubble, and an error arriving mid-stream must
-        not erase the partial response it is explaining.
+        Leave partial streamed output visible above the failure and keep
+        the provider's full message available in context.
         """
         if self._destroyed:
             return
-        self._append_content(
-            MessageBubble(Turn(role="error", text_parts=[message]), animate_in=True)
-        )
+        error = TurnError(message)
+        self._append_content(error)
+        if hasattr(error, "announce"):
+            error.announce(f"Provider error. {message}", Gtk.AccessibleAnnouncementPriority.HIGH)
         self._set_pinned(True)
 
     def append_notice(self, title: str, detail: str, severity: str) -> None:

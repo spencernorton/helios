@@ -223,6 +223,7 @@ def test_established_non_native_admission_denial_restores_uncommitted_prompt(
     visible: list[str] = []
     recorded: list[tuple[object, str]] = []
     toasts: list[str] = []
+    errors: list[str] = []
     pending_dispatch: list[object] = []
     composer_text = ["Build it"]
     participant = types.SimpleNamespace(
@@ -263,7 +264,7 @@ def test_established_non_native_admission_denial_restores_uncommitted_prompt(
             clear=lambda: None,
         ),
         _toast=toasts.append,
-        _transcript=types.SimpleNamespace(append_error=lambda _message: None),
+        _transcript=types.SimpleNamespace(append_error=errors.append),
         _capture_checkpoint=lambda _drv, _text, dispatch: pending_dispatch.append(
             dispatch
         ),
@@ -294,7 +295,8 @@ def test_established_non_native_admission_denial_restores_uncommitted_prompt(
     assert recorded == []
     assert composer_text == ["Build it"]
     assert window._identity_pending_user == {}
-    assert toasts[-1] == denial
+    assert errors == [denial]
+    assert toasts == []
 
 
 def _redirect(monkeypatch, tmp_path):
