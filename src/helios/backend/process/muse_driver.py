@@ -653,8 +653,9 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             return
         requested_model = self._model
         model_id = session.get("modelId")
-        if isinstance(model_id, str) and model_id:
+        if isinstance(model_id, str) and model_id and model_id != self._model:
             self._model = model_id
+            self._context_window = 0
             self._normalize_model_effort()
         needs_model_switch = bool(
             self._resume_session_id
@@ -977,7 +978,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             return
         window = params.get("windowTokens")
         if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
-            window = model_catalog.context_window_for(self._model)
+            window = self._context_window or model_catalog.context_window_for(self._model)
         self._context_used = used
         self._context_window = window
         self.emit("usage-updated", used, window)
@@ -1014,6 +1015,7 @@ class MuseServeDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                 result = msg.get("result")
                 if isinstance(result, dict) and result.get("status") == "accepted":
                     self._model = model
+                    self._context_window = 0
                     self._model_change_fenced_reason = ""
                     self._normalize_model_effort()
                     self._notify(callback, True)

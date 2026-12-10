@@ -26,7 +26,8 @@ def test_parse_live_acp_config_into_models():
     models = kimi_env._parse_models(_session_result())
     assert [m.id for m in models] == ["kimi-code/k3", "kimi-code/k3-256k", "kimi-code/kimi-for-coding"]
     assert models[0].is_default and models[0].default_effort == "high"
-    assert models[0].context_limit == 1_048_576
+    assert models[0].context_limit == 0
+    assert models[2].context_limit == 0
     assert models[1].context_limit == 262_144
     assert models[0].reasoning_efforts == (("low", "Low"), ("high", "High"), ("max", "Max"))
 

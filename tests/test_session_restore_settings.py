@@ -99,9 +99,10 @@ def test_pending_adoption_revalidates_against_the_arrived_catalog():
     assert fake._pending_session_provider_adoption == ""
 
 
-def test_context_fill_is_sized_with_the_model_selected_when_it_lands():
+def test_context_fill_is_sized_with_the_model_selected_when_it_lands(monkeypatch):
     """The fill was requested under the pre-adoption model; its window must
     be derived from the model on screen at apply time."""
+    monkeypatch.setitem(model_catalog._muse_windows, "muse-wonder-1.0", 1_007_997)
     usage: list = []
     fake = types.SimpleNamespace(
         _destroyed=False,
@@ -117,6 +118,10 @@ def test_context_fill_is_sized_with_the_model_selected_when_it_lands():
 
     assert usage == [(5_000, context_window_for_model("muse-wonder-1.0"))]
     assert usage[0][1] != context_window_for_model("opus")
+
+    fake._model = "claude-opus-4-5"
+    MainWindow._apply_context_fill(fake, "s1", 300_000, "opus")
+    assert usage[-1] == (300_000, 0)
 
 
 class _Toggle:

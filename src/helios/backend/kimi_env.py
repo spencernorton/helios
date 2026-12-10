@@ -49,10 +49,11 @@ class KimiAuthStatus:
 
 
 def context_limit_for(model_id: str) -> int:
-    name = model_id.rsplit("/", 1)[-1]
-    if name.startswith("k3") and name != "k3-256k":
-        return 1_048_576
-    return 262_144
+    """Fixed Kimi Code variants, independent of membership context allowances."""
+    # The current ACP catalog advertises only names and IDs. K3, K3.1, and
+    # the floating kimi-for-coding alias need the active session's usage size.
+    basenames = {"k3-256k": 262_144}
+    return basenames.get(model_id.rsplit("/", 1)[-1], 0)
 
 
 def acp_query(

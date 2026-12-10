@@ -318,7 +318,7 @@ def context_length_for(model_id: str) -> int:
     for row in _read_cache():
         if isinstance(row, dict) and row.get("id") == model_id:
             context = row.get("context_length")
-            return context if isinstance(context, int) and context > 0 else 0
+            return context if type(context) is int and context > 0 else 0
     return 0
 
 

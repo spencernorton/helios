@@ -447,7 +447,7 @@ def _choose(
         model=model,
         provider_slug=slug,
         provider_name=str(best.get("provider_name") or slug),
-        context_length=context if isinstance(context, int) and context > 0 else 0,
+        context_length=context if type(context) is int and context > 0 else 0,
         max_completion_tokens=max_out if isinstance(max_out, int) and max_out > 0 else 0,
         quantization=str(best.get("quantization") or ""),
         supports_tools="tools" in params and "tool_choice" in params,

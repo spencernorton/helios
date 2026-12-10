@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Context limits follow the provider and selected model
+
+- Codex uses the default window and effective percentage from its model cache until App Server reports the session's budget. Claude Code distinguishes verified pinned model variants from aliases that resolve in the CLI.
+- Muse and OpenRouter use their per-model catalogs and live session or route limits. Kimi uses its live ACP budget for membership-dependent models, and Antigravity shows usage without a guessed denominator.
+- Restored context occupancy no longer creates a 1M window. Clearing or changing a model clears stale limits, and the context popover keeps the exact token count.
+
 ## 2026-12-10 — Start browser and MCP resources when used
 
 - Opening Helios and listing an unused chat's tabs no longer create a WebKit context or network session. The browser MCP helper also serves discovery before opening its D-Bus connection.

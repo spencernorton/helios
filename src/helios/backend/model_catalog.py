@@ -42,6 +42,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -679,9 +680,6 @@ def preferred_google_model(entries: list[ModelEntry]) -> str:
 
 _MUSE_PROVIDER_RE = re.compile(r"^(muse-|muse_)")
 
-# Live-proven windows from `model/list` (2026-10-12, muse 1.4.6). The driver
-# replaces this estimate with `session/contextUsage.windowTokens` at runtime.
-_MUSE_CONTEXT_LIMIT = 1_007_997
 _muse_windows: dict[str, int] = {}
 
 
@@ -689,8 +687,7 @@ def build_muse_entries(models: Iterable) -> list[ModelEntry]:
     """Keep exact discovered labels and efforts, without guessing entitlement."""
     entries: list[ModelEntry] = []
     for model in models:
-        if getattr(model, "context_limit", 0):
-            _muse_windows[model.id] = model.context_limit
+        _muse_windows[model.id] = model.context_limit
         entries.append(
             ModelEntry(
                 id=model.id,
@@ -737,8 +734,7 @@ _kimi_windows: dict[str, int] = {}
 def build_kimi_entries(models: Iterable) -> list[ModelEntry]:
     entries: list[ModelEntry] = []
     for model in models:
-        if getattr(model, "context_limit", 0):
-            _kimi_windows[model.id] = model.context_limit
+        _kimi_windows[model.id] = model.context_limit
         entries.append(ModelEntry(
             id=model.id, label=model.label, group="Kimi", provider=PROVIDER_KIMI,
             description="Kimi Code membership · native ACP session",
@@ -971,81 +967,103 @@ def provider_for(model_id: str) -> str:
     return PROVIDER_ANTHROPIC
 
 
-# Best-effort context-window sizes for the gauge denominator. OpenAI's API
-# doesn't expose windows; these are the published figures per family.
-_OPENAI_WINDOWS: tuple[tuple[str, int], ...] = (
-    ("gpt-5.6", 1_050_000),
-    ("gpt-5", 400_000),
-    ("gpt-4.1", 1_000_000),
-    ("gpt-4", 128_000),
-    ("codex", 400_000),
-    ("o3", 200_000),
-    ("o4", 200_000),
-)
+# Pinned Claude Code variants. In the CLI, bare Opus/Sonnet 4.6 use 200K
+# even where the Messages API provides 1M by default; the [1m] variants
+# opt into the larger window. The live control reply is authoritative.
+_CLAUDE_CODE_WINDOWS = {
+    ("fable", (5,)): 1_000_000,
+    ("fable", (5, 1)): 1_000_000,
+    ("fable", (5, 2)): 1_000_000,
+    ("opus", (4, 5)): 200_000,
+    ("opus", (4, 6)): 200_000,
+    ("opus", (4, 7)): 1_000_000,
+    ("opus", (4, 8)): 1_000_000,
+    ("opus", (5,)): 1_000_000,
+    ("opus", (5, 5)): 1_000_000,
+    ("sonnet", (4, 0)): 200_000,
+    ("sonnet", (4, 5)): 200_000,
+    ("sonnet", (4, 6)): 200_000,
+    ("sonnet", (5,)): 1_000_000,
+    ("sonnet", (5, 5)): 1_000_000,
+    ("haiku", (4, 5)): 200_000,
+    ("haiku", (5, 5)): 1_000_000,
+}
 
 
-#: Anthropic ids measured at a 1M window WITHOUT the `[1m]` alias suffix,
-#: 2026-08-07 against claude 2.1.224 via `modelUsage.contextWindow`.
-#: Matched as a SUBSTRING, so entries must carry their version: plain "opus"
-#: would also match `claude-opus-4-5`, which really is 200k.
-_MEASURED_1M_IDS: frozenset[str] = frozenset({"sonnet-5", "opus-5", "fable-5"})
+@lru_cache(maxsize=4)
+def _codex_context_windows(path: Path, mtime_ns: int, size: int) -> dict[str, int]:
+    """Read only the default windows from Codex's own model cache."""
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(size + 1)
+        if len(data) != size:
+            return {}
+        payload = json.loads(data)
+    except (OSError, UnicodeError, ValueError):
+        return {}
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return {}
+    windows = {}
+    for row in models:
+        if not isinstance(row, dict):
+            continue
+        slug = row.get("slug")
+        window = row.get("context_window")
+        percent = row.get("effective_context_window_percent")
+        # Codex's thread/tokenUsage reports the default context window scaled
+        # by this percentage. max_context_window is the configurable ceiling.
+        if isinstance(slug, str) and type(window) is int and window > 0 and type(percent) is int and 0 < percent <= 100:
+            windows[slug] = window * percent // 100
+    return windows
 
-#: Bare family aliases, matched EXACTLY. `--model sonnet` resolved to
-#: claude-sonnet-5 (1M) on 2.1.224 — the alias means "latest in this family",
-#: and the latest of these three is 1M. Exact-match only: a future 200k model
-#: in one of these families would make this wrong, which is survivable because
-#: this whole function is the last resort behind get_context_usage.
-_LATEST_1M_ALIASES: frozenset[str] = frozenset({"sonnet", "opus", "fable"})
+
+def _codex_context_window(model_id: str) -> int:
+    home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+    path = home / "models_cache.json"
+    try:
+        stat = path.stat()
+    except OSError:
+        return 0
+    if not path.is_file() or not 0 < stat.st_size <= 8 * 1024 * 1024:
+        return 0
+    return _codex_context_windows(path, stat.st_mtime_ns, stat.st_size).get(model_id, 0)
 
 
 def context_window_for(model_id: str, default_anthropic: str = "") -> int:
+    """Known catalog or CLI default, with zero for an unreported window."""
     raw = model_id or default_anthropic
     provider = provider_for(raw)
     m = canonical_model_id(raw)
     if provider == PROVIDER_OPENROUTER:
         from helios.backend.openrouter import catalog as or_catalog
 
-        return or_catalog.context_length_for(m) or 200_000
+        return or_catalog.context_length_for(m)
     if provider == PROVIDER_MUSE:
-        return _muse_windows.get(m, _MUSE_CONTEXT_LIMIT)
+        return _muse_windows.get(m, 0)
     if provider == PROVIDER_KIMI:
         from helios.backend.kimi_env import context_limit_for
 
         return _kimi_windows.get(m, context_limit_for(m))
     if provider == PROVIDER_GOOGLE:
-        # agy models currently reports no context-window metadata.
-        return 0
+        return 0  # Antigravity's model list supplies no context budget.
     if provider == PROVIDER_OPENAI:
-        for prefix, window in _OPENAI_WINDOWS:
-            if m.startswith(prefix):
-                return window
-        return 200_000
-    # LAST-RESORT ESTIMATE ONLY. The authoritative window is
-    # `get_context_usage.maxTokens`, which the driver requests before the
-    # first turn and after every result; `modelUsage[...].contextWindow` fills
-    # in when that frame is unavailable. This function is reached only when
-    # neither has answered — a pre-spawn picker label, or an older CLI.
-    #
-    # The `[1m]` rule under-reports: measured 2026-08-07 on claude 2.1.224,
-    # `--model sonnet` (a PLAIN alias, no `[1m]`) resolves to claude-sonnet-5
-    # with contextWindow 1,000,000, so this returned 200,000 for it — wrong by
-    # 5x. The alias is a Helios spelling for "the 1M variant", not a statement
-    # about the base model's window.
-    #
-    # Deliberately NOT replaced with a wider guess: `initialize`'s models[]
-    # does not carry contextWindow (verified — the keys are value,
-    # resolvedModel, displayName, description, supportsEffort,
-    # supportedEffortLevels, supportsAdaptiveThinking, supportsFastMode,
-    # supportsAutoMode), so there is no authoritative per-model source to read
-    # here, and inventing one per family is how the old hardcoded list rotted.
-    # The `_CURRENT_1M_FAMILIES` set records what was actually measured.
-    if "[1m]" in m:
-        return 1_000_000
-    if m in _LATEST_1M_ALIASES:
-        return 1_000_000
-    if any(measured in m for measured in _MEASURED_1M_IDS):
-        return 1_000_000
-    return 200_000
+        return _codex_context_window(m)
+    base = m.removesuffix("[1m]")
+    pinned = _parse_pinned(base)
+    if m != base:
+        if base in KNOWN_FAMILIES:
+            return 1_000_000
+        if pinned is not None:
+            variant = (pinned.family, pinned.version)
+            if _CLAUDE_CODE_WINDOWS.get(variant) == 1_000_000 or variant in {("opus", (4, 6)), ("sonnet", (4, 6))}:
+                return 1_000_000
+        return 0
+    if pinned is None:
+        # Floating aliases and the Claude Code default resolve inside the
+        # CLI, where account and project settings can change the model.
+        return 0
+    return _CLAUDE_CODE_WINDOWS.get((pinned.family, pinned.version), 0)
 
 
 # ── tiny JSON cache I/O (0600, atomic) ─────────────────────────────────────

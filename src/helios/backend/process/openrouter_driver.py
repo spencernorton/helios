@@ -1798,12 +1798,8 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         maximum across all of them, so sizing against it overruns the smaller
         ones. Falls back to the catalog only when no route resolved.
 
-        Deliberately not ``model_catalog.context_window_for``: that substitutes
-        a 200k display default for any model missing from the on-disk cache,
-        and sizing a trim against a fabricated window several times the real one
-        makes compaction silently inert exactly when it is needed. Unknown is
-        reported as unknown, and the CONTEXT_LENGTH path trims relative to the
-        current size instead.
+        When the catalog has no window, the CONTEXT_LENGTH path trims
+        relative to the current size.
         """
         if self._route is not None and self._route.prompt_budget > 0:
             return self._route.prompt_budget

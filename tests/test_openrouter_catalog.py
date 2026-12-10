@@ -54,8 +54,8 @@ class TestContextWindow:
         )
         assert mc.context_window_for("test/model") == 123456
 
-    def test_openrouter_unknown_defaults(self):
-        assert mc.context_window_for("nonexistent/model") == 200_000
+    def test_openrouter_unknown_has_no_default(self):
+        assert mc.context_window_for("nonexistent/model") == 0
 
 
 # ── catalog build_entries ──────────────────────────────────────────────────

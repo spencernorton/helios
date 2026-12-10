@@ -67,11 +67,18 @@ def test_set_api_key_refuses_blank_without_spawning(monkeypatch):
     assert ok is False
 
 
-def test_provider_classification_and_window():
+def test_muse_uses_each_discovered_model_window(monkeypatch):
     assert model_catalog.provider_for("muse-wonder-full-1.0") == model_catalog.PROVIDER_MUSE
     # A vendor/model id is an OpenRouter route, never the native provider.
     assert model_catalog.provider_for("meta/muse-wonder-1.0") == model_catalog.PROVIDER_OPENROUTER
-    assert model_catalog.context_window_for("muse-wonder-1.0") == 1007997
+    monkeypatch.setattr(model_catalog, "_muse_windows", {})
+    assert model_catalog.context_window_for("muse-wonder-1.0") == 0
+    model_catalog.build_muse_entries([
+        muse_env.MuseModel("muse-wonder-1.0", "Wonder", context_limit=1_007_997),
+        muse_env.MuseModel("muse-other", "Other", context_limit=200_000),
+    ])
+    assert model_catalog.context_window_for("muse-wonder-1.0") == 1_007_997
+    assert model_catalog.context_window_for("muse-other") == 200_000
     # Native Muse models stay out of OpenRouter choices.
     assert model_catalog.openrouter_model_selectable("meta/muse-wonder-1.0") is False
 
