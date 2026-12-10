@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-10 — Accounts refreshes when the provider finishes
+
+- Account actions opened from Settings now refresh the affected provider as soon as its CLI command completes. Returning focus while sign-in is still running no longer consumes the refresh.
+- The terminal signals completion before waiting for Enter. The refresh button remains available for account changes made outside Helios.
+
 ## 2026-12-06 — Model switches are logged, and a steer no longer repeats a capsule
 
 - **Why:** a review of model-switch efficiency found two gaps.

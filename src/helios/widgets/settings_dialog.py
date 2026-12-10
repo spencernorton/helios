@@ -18,14 +18,16 @@ with GLib.idle_add and guarded so a late callback can't touch a closed dialog.
 
 from __future__ import annotations
 
+import tempfile
 import threading
+from pathlib import Path
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from helios import APP_ID
 from helios.backend import accounts, claude_env, codex_env, model_catalog
@@ -305,12 +307,12 @@ class SettingsDialog(Adw.PreferencesDialog):
         group.set_title("Signed-in accounts")
         group.set_description(
             "Each provider's own CLI keeps its sign-in; Helios keeps no copy. "
-            "Sign in, out or switch opens that CLI in a terminal — this page "
-            "refreshes when you come back."
+            "Account status updates when the provider finishes. "
+            "Use refresh to check for changes made outside Helios."
         )
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh.add_css_class("flat")
-        refresh.set_tooltip_text("Re-check every account")
+        refresh.set_tooltip_text("Refresh account status")
         refresh.set_valign(Gtk.Align.CENTER)
         refresh.connect("clicked", lambda *_: self._reload_accounts())
         group.set_header_suffix(refresh)
@@ -318,8 +320,8 @@ class SettingsDialog(Adw.PreferencesDialog):
 
         self._account_rows: dict[str, tuple[Adw.ActionRow, Gtk.Box]] = {}
         self._account_seen: dict[str, tuple[bool, str]] = {}
-        self._accounts_pending = False
-        self._return_watch = None
+        self._account_reads: dict[str, object] = {}
+        self._account_watches: dict[str, tuple[tempfile.TemporaryDirectory, Gio.FileMonitor]] = {}
         for provider in accounts.PROVIDERS:
             row = Adw.ActionRow()
             row.set_title(model_catalog.PROVIDER_LABELS.get(provider, provider))
@@ -331,11 +333,21 @@ class SettingsDialog(Adw.PreferencesDialog):
             self._account_rows[provider] = (row, buttons)
 
     def _reload_accounts(self) -> None:
-        self._accounts_pending = False
-        for provider, (row, buttons) in self._account_rows.items():
-            row.set_subtitle("Checking…")
-            self._set_account_buttons(buttons, ())
-            self._run_async(lambda p=provider: accounts.read(p), self._apply_account)
+        for provider in self._account_rows:
+            self._reload_account(provider)
+
+    def _reload_account(self, provider: str) -> None:
+        row, buttons = self._account_rows[provider]
+        row.set_subtitle("Checking…")
+        self._set_account_buttons(buttons, ())
+        request = object()
+        self._account_reads[provider] = request
+
+        def apply(result) -> None:
+            if self._account_reads.get(provider) is request:
+                self._apply_account(result)
+
+        self._run_async(lambda: accounts.read(provider), apply)
 
     def _apply_account(self, account) -> None:
         if self._closed or not isinstance(account, accounts.Account):
@@ -399,27 +411,51 @@ class SettingsDialog(Adw.PreferencesDialog):
             box.append(button)
 
     def _on_account_action(self, provider: str, action: str) -> None:
-        ok, message = accounts.launch(provider, action)
-        row, _buttons = self._account_rows[provider]
-        row.set_subtitle(
-            "Finish in the terminal — this page refreshes when you come back."
-            if ok else message
-        )
-        if ok:
-            self._accounts_pending = True
-            self._watch_for_return()
-
-    def _watch_for_return(self) -> None:
-        """Re-read accounts once the user comes back from the terminal."""
-        root = self.get_root()
-        if root is None or self._return_watch is not None:
+        directory = None
+        try:
+            directory = tempfile.TemporaryDirectory(
+                prefix="helios-auth-", dir=GLib.get_user_runtime_dir()
+            )
+            monitor = Gio.File.new_for_path(directory.name).monitor_directory(
+                Gio.FileMonitorFlags.NONE, None
+            )
+        except (OSError, GLib.Error):
+            if directory is not None:
+                directory.cleanup()
+            ok, message = accounts.launch(provider, action)
+            row, _buttons = self._account_rows[provider]
+            row.set_subtitle("Refresh account status when the provider finishes." if ok else message)
             return
 
-        def on_active(window, _pspec) -> None:
-            if window.is_active() and self._accounts_pending and not self._closed:
-                self._reload_accounts()
+        completion = Path(directory.name) / "finished"
 
-        self._return_watch = (root, root.connect("notify::is-active", on_active))
+        def on_changed(watch, file, _other_file, _event) -> None:
+            active_watch = self._account_watches.get(provider)
+            if active_watch is None or active_watch[1] is not watch:
+                return
+            if file.get_path() == str(completion) and completion.exists():
+                self._stop_account_watch(provider)
+                self._reload_account(provider)
+
+        monitor.connect("changed", on_changed)
+        ok, message = accounts.launch(provider, action, completion=completion)
+        row, _buttons = self._account_rows[provider]
+        if not ok:
+            monitor.cancel()
+            directory.cleanup()
+            row.set_subtitle(message)
+            return
+        self._stop_account_watch(provider)
+        self._account_watches[provider] = (directory, monitor)
+        self._account_reads.pop(provider, None)
+        row.set_subtitle(message)
+
+    def _stop_account_watch(self, provider: str) -> None:
+        watch = self._account_watches.pop(provider, None)
+        if watch is not None:
+            directory, monitor = watch
+            monitor.cancel()
+            directory.cleanup()
 
     def _build_settings_page(self, permission_mode: str, model: str) -> None:
         page = Adw.PreferencesPage()
@@ -2328,7 +2364,5 @@ class SettingsDialog(Adw.PreferencesDialog):
 
     def _on_closed(self, *_args) -> None:
         self._closed = True
-        if self._return_watch is not None:
-            root, handler = self._return_watch
-            root.disconnect(handler)
-            self._return_watch = None
+        for provider in tuple(self._account_watches):
+            self._stop_account_watch(provider)

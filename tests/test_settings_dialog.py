@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import time
 import types
 from contextlib import nullcontext
 
@@ -38,6 +39,56 @@ def test_permission_policy_surfaces_have_no_future_chat_copy():
 
 def _dialog_shell() -> SettingsDialog:
     return SettingsDialog.__new__(SettingsDialog)
+
+
+def test_account_refreshes_when_sign_in_finishes_without_window_focus(monkeypatch):
+    from gi.repository import Adw, GLib, Gtk
+
+    if not Gtk.init_check():
+        pytest.skip("GTK display unavailable")
+    Adw.init()
+    provider = model_catalog.PROVIDER_ANTHROPIC
+    account = settings_module.accounts.Account(provider, False)
+    reads = []
+
+    def read(requested):
+        reads.append(requested)
+        return account
+
+    def launch(requested, action, *, completion):
+        assert (requested, action) == (provider, "sign-in")
+        markers.append(completion)
+        return True, "Finish sign-in in the terminal."
+
+    markers = []
+    monkeypatch.setattr(settings_module.accounts, "read", read)
+    monkeypatch.setattr(settings_module.accounts, "launch", launch)
+    dialog = _dialog_shell()
+    Adw.PreferencesDialog.__init__(dialog)
+    dialog._closed = False
+    dialog._codex_credentials_changed = None
+    dialog._run_async = lambda work, done: done(work())
+    dialog._build_accounts_page()
+    try:
+        dialog._reload_account(provider)
+        row, buttons = dialog._account_rows[provider]
+        buttons.get_first_child().emit("clicked")
+        marker = markers[0]
+        assert len(reads) == 1
+        assert not row.get_root()
+        account = settings_module.accounts.Account(provider, True, "person@example.com", "Max")
+        marker.touch()
+        context = GLib.MainContext.default()
+        deadline = time.monotonic() + 3
+        while len(reads) == 1 and time.monotonic() < deadline:
+            if not context.iteration(False):
+                time.sleep(0.01)
+        assert reads == [provider, provider]
+        assert row.get_subtitle() == "person@example.com · Max"
+        assert buttons.get_first_child().get_label() == "Switch account…"
+        assert not marker.parent.exists()
+    finally:
+        dialog._on_closed()
 
 
 def test_ollama_settings_save_then_check_and_ignore_edited_stale_results(monkeypatch):

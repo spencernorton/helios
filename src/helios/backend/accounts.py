@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shlex
 from dataclasses import dataclass
+from pathlib import Path
 
 from helios.backend import model_catalog
 from helios.log import get_logger
@@ -159,8 +160,7 @@ _READERS = {
 }
 
 
-def terminal_command(provider: str, action: str) -> str:
-    """Shell text for ``action`` ∈ sign-in / sign-out / switch."""
+def _account_command(provider: str, action: str) -> str:
     if provider == model_catalog.PROVIDER_GOOGLE:
         from helios.backend import google_env
 
@@ -171,14 +171,14 @@ def terminal_command(provider: str, action: str) -> str:
             "switch": "Type /logout, then /login and pick the Google account, then /quit.",
         }[action]
         # agy has no login subcommand; its own TUI owns the flow.
-        return f"echo {shlex.quote(hint)}; echo; {agy}{_CLOSE}"
+        return f"echo {shlex.quote(hint)}; echo; {agy}"
     if provider == model_catalog.PROVIDER_KIMI:
         from helios.backend.kimi_binary import find_kimi_binary
 
         if action != "sign-in":
             raise ValueError("Kimi sign-out uses the ACP credential owner directly.")
         cli = shlex.quote(str(find_kimi_binary().path))
-        return f"{cli} login{_CLOSE}"
+        return f"{cli} login"
     if provider == model_catalog.PROVIDER_ANTHROPIC:
         from helios.backend import claude_env
 
@@ -203,10 +203,23 @@ def terminal_command(provider: str, action: str) -> str:
         "sign-in": login,
         "sign-out": logout,
         "switch": f"{logout}; {login}",
-    }[action] + _CLOSE
+    }[action]
 
 
-def launch(provider: str, action: str) -> tuple[bool, str]:
+def terminal_command(provider: str, action: str, completion: Path | None = None) -> str:
+    """Signal completion before the terminal waits for Enter."""
+    command = _account_command(provider, action)
+    if completion is not None:
+        # An early shell exit also refreshes the row. The dialog may already
+        # have removed the private directory, so silence a failed redirect.
+        signal = f": 2>/dev/null > {shlex.quote(str(completion))}"
+        command = f"trap {shlex.quote(signal)} EXIT; {command}; {signal}; trap - EXIT"
+    return command + _CLOSE
+
+
+def launch(
+    provider: str, action: str, *, completion: Path | None = None
+) -> tuple[bool, str]:
     """Open the provider's own flow in a terminal. Returns (ok, message)."""
     from helios.backend.claude_env import _launch_in_terminal
 
@@ -214,10 +227,14 @@ def launch(provider: str, action: str) -> tuple[bool, str]:
         from helios.backend import kimi_env
 
         ok, message = kimi_env.logout()
-        if not ok or action == "sign-out":
-            return ok, message
+        if not ok:
+            return False, message
+        if action == "sign-out":
+            if completion is not None:
+                completion.touch()
+            return True, message
     try:
-        inner = terminal_command(provider, action)
+        inner = terminal_command(provider, action, completion)
     except Exception as exc:  # noqa: BLE001 — a missing CLI is a message, not a crash
         return False, str(exc)
     return _launch_in_terminal(inner, action)

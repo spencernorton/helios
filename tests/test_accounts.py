@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -59,3 +60,20 @@ def test_keyring_sign_in_reads_the_account_from_agys_log(tmp_path, monkeypatch):
     os.utime(log / "cli-1.log", (1, 1))
     assert google_env.signed_in_email() == "new@example.com"
     assert accounts.read(model_catalog.PROVIDER_GOOGLE).identity == "new@example.com"
+
+
+def test_terminal_signals_completion_before_waiting_for_enter(tmp_path, monkeypatch):
+    marker = tmp_path / "flow's marker"
+    monkeypatch.setattr(accounts, "_account_command", lambda *_: "false")
+    command = accounts.terminal_command(model_catalog.PROVIDER_ANTHROPIC, "sign-in", marker)
+    with subprocess.Popen(
+        ["bash", "-c", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as terminal:
+        try:
+            # The pause prints a newline only after the completion file exists.
+            assert terminal.stdout is not None
+            assert terminal.stdout.readline() == b"\n"
+            assert marker.is_file()
+            assert terminal.poll() is None
+        finally:
+            terminal.communicate(b"\n", timeout=3)
