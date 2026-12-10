@@ -1221,10 +1221,7 @@ class TestPersistBoundary:
 
 class TestContextWindow:
     def test_unknown_window_is_reported_as_unknown(self, driver, monkeypatch):
-        """model_catalog.context_window_for substitutes a 200k display default
-        for models missing from the catalog cache. Sizing a trim against that
-        makes compaction silently inert on a model with a smaller real
-        window."""
+        """An absent catalog row must leave relative trimming available."""
         from helios.backend.openrouter import catalog as or_catalog
 
         monkeypatch.setattr(or_catalog, "context_length_for", lambda _m: 0)

@@ -607,6 +607,7 @@ class WindowModelsMixin:
                 return
             if success:
                 driver._helios_requested_model = alias
+                driver._helios_last_usage = None
                 coord = getattr(self, "_work_coordinator", None)
                 wid = str(getattr(driver, "_helios_work_id", "") or _mw().MainWindow._current_work_id(self) or "")
                 prov = self._driver_provider(driver)
@@ -1323,6 +1324,7 @@ class WindowModelsMixin:
                     return
 
                 drv._helios_requested_model = new_model
+                drv._helios_last_usage = None
                 try:
                     coordinator.activate_model_binding(
                         work_id,

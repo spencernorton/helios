@@ -223,6 +223,7 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         self._pending_rpc: dict[int, str] = {}
         self._root_turn_id = ""
         self._turn_usage: dict[str, int] = {}
+        self._reported_context_window: tuple[str, int] = ("", 0)
         self._blocks: dict[str, Block] = {}
         self._tool_outputs: dict[str, str] = {}
         self._tool_images: dict[str, list] = {}
@@ -820,10 +821,14 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         elif kind == "usage_update":
             usage = update.get("usage") if isinstance(update.get("usage"), dict) else update
             self._record_usage(usage)
-            used = usage.get("usedTokens") or usage.get("totalTokens")
+            used = usage.get("usedTokens", usage.get("totalTokens"))
             size = usage.get("size") or usage.get("contextWindow")
-            if isinstance(used, int) and isinstance(size, int) and size > 0:
-                self.emit("usage-updated", used, size)
+            if type(used) is int and used >= 0:
+                if type(size) is int and size > 0:
+                    self._reported_context_window = (self._model, size)
+                model, previous = self._reported_context_window
+                window = previous if model == self._model else model_catalog.context_window_for(self._model)
+                self.emit("usage-updated", used, window)
         elif kind == "compaction":
             self.emit("context-compacted", update)
 

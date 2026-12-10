@@ -105,6 +105,37 @@ def test_legend_shares_follow_a_window_change():
     assert pop._max_label.get_label() == "127.2k / 1M · 12%"
 
 
+def test_unknown_window_clears_the_previous_limit_and_bar():
+    pop = _popover()
+    pop.set_measured_breakdown(PAYLOAD)
+    pop.set_usage(15_000, 0)
+    assert pop._max_label.get_label() == "15.0k used"
+    assert pop._max_label.get_tooltip_text() is None
+    assert pop._bar._window == 0
+    assert not any("%" in label for label in _labels(pop._legend))
+
+
+def test_refreshing_same_model_keeps_the_active_window():
+    toolbar = ct.ChatToolbar()
+    try:
+        toolbar.set_context_model("claude-opus-5-5")
+        toolbar.set_context_usage(100_000, 350_000)
+        toolbar.set_context_model("claude-opus-5-5")
+        assert toolbar._context_popover._window == 350_000
+        assert toolbar._caption_window == 350_000
+
+        toolbar.set_context_usage(0, 0)
+        toolbar.set_context_model("claude-opus-5-5")
+        assert toolbar._context_popover._window == 1_000_000
+    finally:
+        toolbar.shutdown()
+
+
+def test_context_window_format_keeps_non_round_limits_exact():
+    assert ct._format_window(258_400) == "258.4k"
+    assert ct._format_window(1_007_997) == "1,007,997"
+
+
 def test_estimated_split_is_marked_on_every_value():
     pop = _popover()
     breakdown = context_breakdown.Breakdown(

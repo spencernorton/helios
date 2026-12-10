@@ -5999,17 +5999,12 @@ class MainWindow(
             return False
         if self._driver is not None and self._driver.is_running:
             return False
-        # The saved transcript drops the `[1m]` marker, so derive the window
-        # from the selected model — but bump to 1M when the fill exceeds the
-        # 200K base (the session was clearly a 1M-context one). Use the model
-        # selected NOW, not the one captured at submit: on fresh boot the
-        # fill was requested while the header still showed the previous
-        # provider's model, and sizing the restored meter to that window
-        # left it wrong until the next turn even after adoption landed.
+        # The selected model can change while the transcript worker runs.
+        # Past occupancy cannot establish the variant or the cap of this chat.
         model = str(getattr(self, "_model", "") or model)
         window = context_window_for_model(model)
-        if 0 < window < used:
-            window = 1_000_000
+        if used > window:
+            window = 0
         self._chat_toolbar.set_context_usage(used, window)
         return False
 

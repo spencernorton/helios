@@ -121,6 +121,9 @@ def test_old_context_reply_cannot_restore_model_capabilities_after_another_switc
     assert driver.set_model("fable[1m]")
     _control_response(driver, writes[0])
     old_context = writes[1]
+    driver._ctx_usage = {"maxTokens": 1000000}
+    driver._ctx_window = 1000000
+    driver._ctx_window_authoritative = True
     assert driver.set_model("sonnet")
     _control_response(driver, writes[2])
     driver._dispatch_record({"type": "control_response", "response": {
@@ -131,6 +134,8 @@ def test_old_context_reply_cannot_restore_model_capabilities_after_another_switc
     }})
     assert driver.model == driver._requested_model == "sonnet"
     assert driver._ctx_usage == {}
+    assert driver._ctx_window == 0
+    assert not driver._ctx_window_authoritative
 
 
 def test_set_model_write_failure_is_ambiguous_and_fences():

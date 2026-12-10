@@ -107,21 +107,13 @@ def test_a_useless_payload_returns_none_so_the_estimate_survives() -> None:
 # --- the last-resort window estimate ---------------------------------------
 
 
-def test_plain_aliases_are_no_longer_under_reported() -> None:
-    """`--model sonnet` resolved to claude-sonnet-5 with contextWindow
-    1,000,000, but the `[1m] in id` rule returned 200,000 for it — wrong by
-    5x."""
-
-    assert context_window_for("sonnet") == 1_000_000
+def test_current_claude_code_pins_and_extended_variants():
     assert context_window_for("claude-sonnet-5") == 1_000_000
-    assert context_window_for("claude-opus-5[1m]") == 1_000_000
-
-
-def test_older_families_are_still_200k() -> None:
-    """The trap in substring matching: a bare "opus" rule would also match
-    claude-opus-4-5, which really is 200k."""
-
-    assert context_window_for("claude-opus-4-5") == 200_000
-    assert context_window_for("claude-opus-4-8") == 200_000
+    assert context_window_for("claude-opus-4-8") == 1_000_000
+    assert context_window_for("claude-opus-4-6") == 200_000
+    assert context_window_for("claude-opus-4-6[1m]") == 1_000_000
+    assert context_window_for("claude-sonnet-4-6") == 200_000
+    assert context_window_for("claude-sonnet-4-6[1m]") == 1_000_000
+    assert context_window_for("claude-haiku-5-5") == 1_000_000
     assert context_window_for("claude-haiku-4-5-20251001") == 200_000
-    assert context_window_for("haiku") == 200_000
+    assert context_window_for("claude-haiku-4-5[1m]") == 0

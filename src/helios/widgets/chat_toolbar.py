@@ -153,19 +153,17 @@ DEFAULT_MODEL = "fable[1m]"
 
 
 def context_window_for_model(model: str) -> int:
-    """Best-effort context-window size (tokens) for a model alias, used to size
-    the meter for the *selected* model before a turn reports real usage.
-    Delegates to the catalog, which also knows the OpenAI families. A live
-    turn's `usage-updated` later confirms the exact window from the server."""
-    return model_catalog.context_window_for(model, default_anthropic=DEFAULT_MODEL)
+    """Catalog default for the selected model, until the session reports its window."""
+    return model_catalog.context_window_for(model)
 
 
 def _format_window(total: int) -> str:
-    """`1000000 -> '1M'`, `200000 -> '200k'`."""
-    if total >= 1_000_000:
-        v = total / 1_000_000
-        return f"{v:g}M"
-    return f"{total // 1000}k"
+    """Abbreviate exact round values while keeping the full token limit."""
+    if total >= 1_000_000 and total % 1000 == 0:
+        return f"{total / 1_000_000:g}M"
+    if 1000 <= total < 1_000_000 and total % 100 == 0:
+        return f"{total / 1000:g}k"
+    return f"{total:,}"
 
 
 class ChatToolbar(Gtk.Box):
@@ -369,6 +367,7 @@ class ChatToolbar(Gtk.Box):
         self.append(self._usage_caption)
         self._caption_used = 0
         self._caption_window = 0
+        self._context_model: str | None = None
         self._context_meter = _ContextMeter()
         self._context_meter.set_valign(Gtk.Align.CENTER)
         self.append(self._context_meter)
@@ -748,6 +747,8 @@ class ChatToolbar(Gtk.Box):
         self._context_popover.set_usage(used, total)
         self._sync_ring_segments()
         self._caption_used, self._caption_window = used, total
+        if used == total == 0:
+            self._context_model = None
         self._refresh_usage_caption()
 
     def _sync_ring_segments(self) -> None:
@@ -817,14 +818,16 @@ class ChatToolbar(Gtk.Box):
         if self._destroyed:
             return
         self._context_popover.set_model(model)
+        if model == self._context_model and self._context_popover._has_turn:
+            return
+        self._context_model = model
         # Rescale the gauge to THIS model's context window immediately, so
         # switching models (or opening a fresh chat) reflects the right cap
         # even before a turn reports actual usage.
         window = context_window_for_model(model)
         self._context_meter.set_window(window)
         self._context_popover.set_window(window)
-        if window > 0:
-            self._caption_window = window
+        self._caption_window = window
         self._refresh_usage_caption()
 
     def update_rate_limit(self, info: dict) -> None:
@@ -2163,10 +2166,6 @@ class _ContextMeter(Gtk.DrawingArea):
         instant the model changes, before any turn reports real usage."""
         if self._destroyed or total == self._total:
             return
-        if total <= 0:
-            # The provider reports no window (agy): show nothing rather than
-            # the previous model's numbers.
-            self._used = 0
         self._total = total
         new_fraction = max(0.0, min(1.0, (self._used / total) if total > 0 else 0.0))
         self._refresh_summary()
@@ -2435,9 +2434,8 @@ class _StackedContextBar(Gtk.DrawingArea):
         self.queue_draw()
 
     def set_window(self, window: int) -> None:
-        if window > 0:
-            self._window = window
-            self.queue_draw()
+        self._window = window
+        self.queue_draw()
 
     def _draw(self, _area, cr, width: int, height: int) -> None:
         dark = Adw.StyleManager.get_default().get_dark()
@@ -2547,7 +2545,10 @@ def _legend_row(segment, total: int, *, estimated: bool = False) -> Gtk.Widget:
     share = 100 * segment.tokens / total if total else 0
     pct = "<1%" if 0 < share < 1 else f"{int(round(share))}%"
     approx = "≈" if estimated else ""
-    value = Gtk.Label(label=f"{approx}{_format_tokens(segment.tokens)} · {pct}", xalign=1)
+    value_text = f"{approx}{_format_tokens(segment.tokens)}"
+    if total > 0:
+        value_text += f" · {pct}"
+    value = Gtk.Label(label=value_text, xalign=1)
     value.add_css_class("caption")
     value.add_css_class("dim-label")
     row.append(value)
@@ -2889,8 +2890,7 @@ class _ContextPopover(Gtk.Popover):
         if total > 0:
             self._has_turn = True
             self._used = used
-            self._window = total
-            self._refresh_scale_label()
+            self.set_window(total)
             # Usage lands once per API request; the split only once per turn
             # (Claude) or after a transcript read. Keep the last split,
             # stretched to the new total, instead of dropping to one band in
@@ -2904,12 +2904,12 @@ class _ContextPopover(Gtk.Popover):
             # Measured fill, but the provider publishes no window (Google).
             self._has_turn = True
             self._used = used
-            self._refresh_scale_label()
+            self.set_window(0)
         else:
-            # Reset (fresh chat / session switch). Keep showing the selected
-            # model's window cap if we know it, just with no usage yet.
+            # Reset before applying the next session's model and usage.
             self._has_turn = False
             self._used = 0
+            self._window = 0
             # Measured-ness is per-session too, and for exactly the same
             # reason as the compaction line below: leaving it set would make a
             # new session refuse its own estimate while showing the previous
@@ -2984,7 +2984,7 @@ class _ContextPopover(Gtk.Popover):
             return
         # Shares of the WINDOW, matching the bar's widths; an estimated split
         # is marked "≈" on every value, so the two never look alike.
-        total = self._window or sum(s.tokens for s in segments) or 1
+        total = self._window
         for segment in segments:
             self._legend.append(
                 _legend_row(segment, total, estimated=not self._legend_measured)
@@ -3006,6 +3006,9 @@ class _ContextPopover(Gtk.Popover):
         else:
             text = "Window not reported"
         self._max_label.set_label(text)
+        self._max_label.set_tooltip_text(
+            f"{self._window:,} tokens" if self._window > 0 else None
+        )
 
     def _refresh_legend_tooltip(self) -> None:
         """Provenance and the parts list, available on hover, off the page."""
@@ -3042,10 +3045,6 @@ class _ContextPopover(Gtk.Popover):
     def set_window(self, total: int) -> None:
         """Set the selected model's context window. Updates the cap label
         immediately; only rescales the bar/usage line once a turn has run."""
-        if total <= 0:
-            self._window = 0
-            self._refresh_scale_label()
-            return
         changed = total != self._window
         self._window = total
         self._refresh_scale_label()

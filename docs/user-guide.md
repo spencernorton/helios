@@ -281,6 +281,12 @@ auto-compact, and Helios shows the boundary in the transcript when that
 happens. Live rate-limit details for Claude and Codex are in the same
 toolbar.
 
+The displayed window uses known model or CLI metadata until the session
+reports its own limit. A catalog window can differ from a session's effective
+budget. When that limit is unavailable, Helios shows the used tokens without
+a percentage. Hover over the context figure in the popover for the exact
+token limit.
+
 ## Works, goals and plans
 
 A **Work** is Helios's unit of durable work: one objective, one definition of

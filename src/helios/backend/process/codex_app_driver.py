@@ -353,6 +353,7 @@ class CodexAppServerDriver(CodexCliDriver):
         self._thread_fork_pending = False
         self._thread_fork_stop_requested = False
         self._last_context_used = 0
+        self._reported_context_window: tuple[str, int] = ("", 0)
         self._compaction_pre_tokens_by_item: dict[str, int] = {}
         self._recorded_compactions: set[str] = set()
         self._pending_interactions: dict[str, tuple[ServerRequest, str]] = {}
@@ -3102,9 +3103,12 @@ class CodexAppServerDriver(CodexCliDriver):
             used = int(payload.get("usedTokens") or 0)
             window = int(payload.get("contextWindow") or 0)
             self._last_context_used = max(0, used)
-            if not window:
-                window = model_catalog.context_window_for(self._model)
-            if used > 0 and window > 0:
+            if window > 0:
+                self._reported_context_window = (self._model, window)
+            else:
+                model, previous = self._reported_context_window
+                window = previous if model == self._model else model_catalog.context_window_for(self._model)
+            if used > 0 or window > 0:
                 self.emit("usage-updated", used, window)
         elif kind == app_events.ACT_RATE_LIMIT_UPDATED:
             self._emit_rate_limit_snapshot(payload.get("rateLimits") or {})

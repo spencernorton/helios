@@ -1412,6 +1412,9 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 self._model = model
                 self._requested_model = model
                 self._model_revision += 1
+                self._ctx_window = 0
+                self._ctx_window_authoritative = False
+                self._ctx_usage = {}
                 self.request_context_usage()
             elif payload.get("ambiguous"):
                 detail = self._fence_ambiguous_execution_change(detail)
@@ -3303,7 +3306,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         window = self._ctx_window or context_window_for(
             self._requested_model or self._model
         )
-        if window > 0 and self._ctx_request_input > 0:
+        if self._ctx_request_input > 0:
             self.emit(
                 "usage-updated",
                 self._ctx_request_input + self._ctx_request_output,

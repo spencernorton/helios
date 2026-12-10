@@ -177,28 +177,12 @@ def test_fallback_when_binary_missing(monkeypatch):
     assert entries == mc.FALLBACK_ANTHROPIC
 
 
-def test_context_window_reflects_the_selected_alias():
-    """UPDATED 2026-08-07 after measuring, not after reasoning.
-
-    This previously asserted `opus` == 200_000, encoding the era when the
-    latest opus was 4.x and `[1m]` was the extended variant. Measured against
-    claude 2.1.224: `--model opus` resolves to claude-opus-5 reporting
-    `modelUsage.contextWindow` 1,000,000, and `--model sonnet` resolves to
-    claude-sonnet-5 at 1,000,000 too. The bare alias means "latest in this
-    family", and the latest of these families is now 1M — so the old
-    assertion made the fallback under-report by 5x.
-
-    `haiku` stays 200k: it was NOT measured (the probe resolved to a different
-    model), and the conservative default is the right answer for an
-    unmeasured family in a last-resort estimator.
-    """
-
+def test_claude_floating_alias_waits_for_the_cli_to_resolve_it():
     assert mc.context_window_for("opus[1m]") == 1_000_000
-    assert mc.context_window_for("opus") == 1_000_000
     assert mc.context_window_for("fable[1m]") == 1_000_000
-    # Still 200k — versioned older ids must not be caught by the alias rule.
-    assert mc.context_window_for("claude-opus-4-5") == 200_000
-    assert mc.context_window_for("haiku") == 200_000
+    assert mc.context_window_for("opus") == 0
+    assert mc.context_window_for("haiku") == 0
+    assert mc.context_window_for("") == 0
 
 
 def test_cached_rows_round_trip_including_1m_and_settings_default():
@@ -542,18 +526,27 @@ def test_provider_routing():
     assert mc.provider_for("agy-gemini") == mc.PROVIDER_GOOGLE
 
 
-def test_context_windows():
-    assert mc.context_window_for("fable[1m]") == 1_000_000
-    # See test_context_window_reflects_the_selected_alias: measured 1M on
-    # claude 2.1.224, where this used to assert 200_000.
-    assert mc.context_window_for("opus") == 1_000_000
-    assert mc.context_window_for("", default_anthropic="fable[1m]") == 1_000_000
-    assert mc.context_window_for("gpt-5.4-mini") == 400_000
-    assert mc.context_window_for("gpt-5.6-sol") == 1_050_000
-    assert mc.context_window_for("o4-mini") == 200_000
-    assert mc.context_window_for("gpt-4.1") == 1_000_000
-    assert mc.context_window_for("gemini-2.5-pro") == 0
-    assert mc.context_window_for("gemini-2.5-flash") == 0
+def test_codex_windows_use_the_native_cache_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "gpt-6.2-sol", "context_window": 500_000, "max_context_window": 872_000,
+         "effective_context_window_percent": 95},
+        {"slug": "gpt-6.2-astra", "context_window": 272_000, "max_context_window": 872_000,
+         "effective_context_window_percent": 95},
+        {"slug": "gpt-incomplete", "max_context_window": 872_000},
+    ]}))
+    assert mc.context_window_for("gpt-6.2-sol") == 475_000
+    assert mc.context_window_for("openai:gpt-6.2-astra") == 258_400
+    assert mc.context_window_for("gpt-incomplete") == 0
+    assert mc.context_window_for("gpt-5.4-mini") == 0
+
+
+def test_provider_windows_remain_unknown_without_native_or_fixed_metadata():
+    assert mc.context_window_for("gemini-4-neon") == 0
+    assert mc.context_window_for("muse-unlisted") == 0
+    assert mc.context_window_for("kimi-code/k3-256k") == 262_144
+    assert mc.context_window_for("kimi-code/k3.1-pro") == 0
+    assert mc.context_window_for("kimi-code/kimi-for-coding") == 0
 
 
 def test_openrouter_model_selectable_excludes_native_subscription_models():
