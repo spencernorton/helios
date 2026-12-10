@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 
 import gi
 
@@ -184,12 +185,22 @@ class WindowBrowserMixin:
     def _on_browser_bus_call(
         self, _conn, _sender, _path, _iface, _method, params, invocation
     ) -> None:
-        replied: list[bool] = []
+        replied = False
+        agent = ""
+        started = time.monotonic()
 
         def reply(result: dict) -> None:
-            if not replied:
-                replied.append(True)
-                invocation.return_value(GLib.Variant("(s)", (json.dumps(result),)))
+            nonlocal replied
+            if replied:
+                return
+            replied = True
+            if agent and tool in browser_tools.TOOL_NAMES:
+                _log.info(
+                    "browser tool provider=%s tool=%s outcome=%s elapsed_ms=%d",
+                    agent, tool, "ok" if result.get("ok") else "error",
+                    round((time.monotonic() - started) * 1000),
+                )
+            invocation.return_value(GLib.Variant("(s)", (json.dumps(result),)))
 
         tool, raw = params.unpack()
         try:

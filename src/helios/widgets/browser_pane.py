@@ -238,8 +238,8 @@ def _load_webkit():
 
 
 class _BrowserEngine:
-    def __init__(self) -> None:
-        self.webkit = _load_webkit()
+    def __init__(self, webkit=None) -> None:
+        self.webkit = webkit or _load_webkit()
         if self.webkit is None:
             return
         # Keep Python's URI handler on a window-owned context. Reuse the
@@ -269,8 +269,9 @@ class SessionBrowser(Gtk.Stack):
         cwd: Callable[[], str],
     ) -> None:
         super().__init__()
-        self._engine = _BrowserEngine()
-        self.available = self._engine.webkit is not None
+        self._webkit = _load_webkit()
+        self.available = self._webkit is not None
+        self._engine: _BrowserEngine | None = None
         self._on_shown = on_shown
         self._attach = attach
         self._cwd = cwd
@@ -393,6 +394,9 @@ class SessionBrowser(Gtk.Stack):
         return preview_url(target, self._cwd())
 
     def handle_call(self, scope: object, tool: str, args: dict, reply: Reply) -> None:
+        if self.available and tool == "browser_tabs" and scope not in self._panes:
+            reply({"ok": True, "tabs": []})
+            return
         self._pane_for(scope, args["_cwd"]).handle_call(tool, args, reply)
 
     def _pane_for(self, scope: object, cwd: str) -> BrowserPane:
@@ -400,6 +404,8 @@ class SessionBrowser(Gtk.Stack):
             self._scope_cwds[scope] = cwd
         pane = self._panes.get(scope)
         if pane is None:
+            if self._engine is None:
+                self._engine = _BrowserEngine(self._webkit)
             pane = BrowserPane(
                 on_reveal=lambda: self._reveal(scope),
                 on_close=lambda: self._on_shown(False) if scope is self.scope else None,

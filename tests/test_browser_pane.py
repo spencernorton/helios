@@ -258,6 +258,8 @@ def test_browser_tabs_and_sidebar_visibility_follow_their_chat(tmp_path, request
 
     scope_a = browser.scope
     a = for_chat(scope_a)
+    assert _call(a, "browser_tabs") == {"ok": True, "tabs": []}
+    assert browser._engine is None and browser._panes == {}
     alpha = _call(a, "browser_open", url="alpha.html")
     assert alpha["ok"] and browser.get_visible()
     browser.bind_session("native-a", scope_a)

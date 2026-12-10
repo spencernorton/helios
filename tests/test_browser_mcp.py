@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from helios import browser_mcp
 from helios.backend import browser_tools
 from helios.browser_mcp import BrowserMcpServer
 
@@ -101,3 +102,38 @@ def test_interaction_tools_are_advertised():
     from helios.backend.browser_tools import TOOL_NAMES
 
     assert {"browser_click", "browser_type", "browser_console"} <= TOOL_NAMES
+
+
+def test_stdio_catalog_does_not_connect_until_a_tool_call(monkeypatch):
+    opened = []
+    calls = []
+
+    def connect(address):
+        opened.append(address)
+        def call(tool, arguments):
+            calls.append((tool, arguments))
+            return {"ok": True, "tabs": []}
+        return call
+
+    def probe(server):
+        assert _rpc(server, "initialize")["result"]["serverInfo"]["name"] == "helios_browser"
+        assert _rpc(server, "tools/list")["result"]["tools"]
+        assert opened == []
+        for _ in range(2):
+            assert not _rpc(server, "tools/call", {"name": "browser_tabs"})["result"]["isError"]
+        return 0
+
+    monkeypatch.setattr(browser_mcp, "dbus_caller", connect)
+    monkeypatch.setattr(browser_mcp, "serve", probe)
+    assert browser_mcp.main(["--bus", "test-bus", "--token", "test-token"]) == 0
+    assert opened == ["test-bus"]
+    assert calls == [("browser_tabs", {"_token": "test-token"})] * 2
+
+
+def test_releasing_one_browser_entry_preserves_another_in_the_same_chat(published):
+    scope = object()
+    first = browser_tools.server_entry("/work", "OpenRouter", scope=scope)
+    second = browser_tools.server_entry("/work", "Claude", scope=scope)
+    browser_tools.revoke_entry(first)
+    assert browser_tools.session_for(first["args"][-1]) is None
+    assert browser_tools.session_for(second["args"][-1]) == ("/work", "Claude", scope)

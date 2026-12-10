@@ -16,6 +16,7 @@ import signal
 import subprocess
 import time
 
+from helios.backend.browser_tools import MCP_SERVER_NAME as BROWSER_SERVER_NAME
 from helios.backend.estate_config import EstateConfigError, ServerConfig, load_selected
 
 PROTOCOLS = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -23,6 +24,7 @@ MAX_MESSAGE_BYTES = 1024 * 1024
 MAX_SCHEMA_BYTES = 128 * 1024
 # Leave room for the driver's built-ins within a 128-function request.
 MAX_TOOLS = 120
+_DISCOVERY_SECONDS = 20
 MAX_RESULT_CHARS = 60_000
 
 
@@ -252,7 +254,10 @@ class EstateMcp:
         self._clients: dict[str, StdioClient] = {}
         self._tools: dict[str, tuple[str, str]] = {}
         self._configs = configs
-        self._inventory: list[dict] | None = None
+        self._inventory: list[dict] = []
+        self._checked_servers: set[str] = set()
+        self._schema_bytes = 0
+        self._discovery_seconds_left = _DISCOVERY_SECONDS
         self._advertised: set[str] = set()
         self._grant_fingerprints: dict[str, str] = {}
 
@@ -265,32 +270,43 @@ class EstateMcp:
             except EstateConfigError as error:
                 failed = [{"name": "estate", "status": "failed", "reason": str(error), "checked_at": time.time()}]
                 self._configs = []
-            self._configs = [*self._configs, *self._extra]
-        self.statuses = failed
+            own_servers = {config.name for config in self._extra}
+            self._configs = [
+                *(config for config in self._configs if config.name not in own_servers),
+                *self._extra,
+            ]
+        if not self.statuses:
+            self.statuses = failed + [
+                {"name": config.name, "status": "configured", "reason": "Connects when tool search selects it"}
+                for config in self._configs
+            ]
         if not self._configs:
             return []
         names = [config.name for config in self._configs]
-        self.statuses = failed + [{"name": name, "status": "configured", "reason": "Connects when tool search is used"} for name in names]
+        browser_hint = (
+            f" For a local preview, search for browser_open on {BROWSER_SERVER_NAME}."
+            if BROWSER_SERVER_NAME in names else ""
+        )
         return [
             {"type": "function", "function": {"name": "EstateSearchTools",
-             "description": "Discover estate tools on demand. Returns exact tool names and argument schemas; use EstateCallTool to call one. Servers: " + ", ".join(names),
+             "description": "Discover estate tools on demand. Returns exact tool names and argument schemas; use EstateCallTool to call one. Servers: " + ", ".join(names) + "." + browser_hint,
              "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "server": {"type": "string", "enum": names}}, "required": ["query"]}}},
             {"type": "function", "function": {"name": "EstateCallTool",
              "description": "Call an exact tool returned by EstateSearchTools using its argument schema. Calls retain Helios permissions; tools may read or change external systems.",
              "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "arguments": {"type": "object"}}, "required": ["name", "arguments"]}}},
         ]
 
-    def _discover_all(self) -> list[dict]:
-        self.close()
-        self.statuses = []
-        schemas, total_bytes = [], 0
-        deadline = time.monotonic() + 20
-        try:
-            configs = self._configs if self._configs is not None else load_selected()
-        except EstateConfigError as error:
-            self.statuses.append({"name": "estate", "status": "failed", "reason": str(error), "checked_at": time.time()})
-            return []
-        for config in configs:
+    def _discover_inventory(self, server: str | None = None) -> list[dict]:
+        """Inspect the requested server, or all remaining servers for a broad search."""
+        if self._configs is None or not self.statuses:
+            self.discover()
+        started = time.monotonic()
+        deadline = started + self._discovery_seconds_left
+        status_by_name = {row["name"]: row for row in self.statuses}
+        for config in self._configs:
+            if config.name in self._checked_servers or (server is not None and config.name != server):
+                continue
+            self._checked_servers.add(config.name)
             client = None
             try:
                 if time.monotonic() >= deadline:
@@ -319,11 +335,12 @@ class EstateMcp:
                 # as results. Neither path may copy that value to a provider.
                 pending = json.loads(_scrub_server_secrets(json.dumps(pending), config))
                 size = len(json.dumps(pending).encode())
-                if total_bytes + size > MAX_SCHEMA_BYTES or len(schemas) + len(pending) > MAX_TOOLS:
+                if self._schema_bytes + size > MAX_SCHEMA_BYTES or len(self._inventory) + len(pending) > MAX_TOOLS:
                     raise McpError("Estate schema budget exceeded")
+                pending_names = {row["function"]["name"] for row in pending}
                 for tool in native:
                     fn = _function_name(config.name, tool["name"])
-                    if any(p["function"]["name"] == fn for p in pending):
+                    if fn in pending_names:
                         self._tools[fn] = (config.name, tool["name"])
                         # Hash the complete native definition, including
                         # annotations, plus the actual server configuration.
@@ -333,16 +350,22 @@ class EstateMcp:
                         self._grant_fingerprints[fn] = hashlib.sha256(
                             json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
                         ).hexdigest()
-                schemas.extend(pending)
-                total_bytes += size
+                self._inventory.extend(pending)
+                self._schema_bytes += size
                 self._clients[config.name] = client
-                self.statuses.append({"name": config.name, "status": "connected", "tool_count": len(pending), "checked_at": time.time()})
+                status_by_name[config.name] = {
+                    "name": config.name, "status": "connected", "tool_count": len(pending), "checked_at": time.time(),
+                }
             except (McpError, OSError, ValueError, TypeError, RecursionError) as error:
                 if client:
                     client.close()
                 reason = str(error) if isinstance(error, McpError) else "MCP server failed to start or returned invalid data"
-                self.statuses.append({"name": config.name, "status": "failed", "reason": reason, "checked_at": time.time()})
-        return schemas
+                status_by_name[config.name] = {
+                    "name": config.name, "status": "failed", "reason": reason, "checked_at": time.time(),
+                }
+        self._discovery_seconds_left -= time.monotonic() - started
+        self.statuses = list(status_by_name.values())
+        return self._inventory
 
     def owns(self, name: str) -> bool:
         return name in {"EstateSearchTools", "EstateCallTool"} and bool(self._configs)
@@ -377,14 +400,15 @@ class EstateMcp:
             query, server = arguments.get("query"), arguments.get("server")
             if not isinstance(query, str) or not query.strip() or len(query) > 500:
                 return "Search requires a query of 1–500 characters.", True
-            names = {config.name for config in (self._configs or [])}
+            if self._configs is None:
+                self.discover()
+            names = {config.name for config in self._configs}
             if server is not None and (not isinstance(server, str) or server not in names):
                 return "Search server is not in the selected estate configuration.", True
-            if self._inventory is None:
-                self._inventory = self._discover_all()
+            inventory = self._discover_inventory(server)
             words = set(re.findall(r"[a-z0-9]+", query.lower()))
             ranked = []
-            for schema in self._inventory:
+            for schema in inventory:
                 fn = schema["function"]
                 origin, native = self._tools[fn["name"]]
                 if server is not None and origin != server:
@@ -395,7 +419,7 @@ class EstateMcp:
                 if score:
                     ranked.append((score, fn["name"], schema))
             picked, size = [], 0
-            result_cap = 16 if server == "helios_browser" else 6
+            result_cap = 16 if server == BROWSER_SERVER_NAME else 6
             for _, _, schema in sorted(ranked, key=lambda x: (-x[0], x[1]))[:result_cap]:
                 encoded = json.dumps(schema)
                 if size + len(encoded) > 24_000:
@@ -403,7 +427,8 @@ class EstateMcp:
                 picked.append(schema)
                 size += len(encoded)
                 self._advertised.add(schema["function"]["name"])
-            return json.dumps({"tools": picked, "servers": self.statuses,
+            statuses = self.statuses if server is None else [row for row in self.statuses if row["name"] == server]
+            return json.dumps({"tools": picked, "servers": statuses,
                                "note": "Use the exact returned name and arguments with EstateCallTool. Narrow the query or server to find other tools."}), False
         if name != "EstateCallTool":
             return "Unknown estate tool capability.", True
@@ -452,5 +477,9 @@ class EstateMcp:
         self._clients.clear()
         self._tools.clear()
         self._grant_fingerprints.clear()
-        self._inventory = None
+        self._inventory.clear()
+        self._checked_servers.clear()
+        self._schema_bytes = 0
+        self._discovery_seconds_left = _DISCOVERY_SECONDS
+        self.statuses.clear()
         self._advertised.clear()
