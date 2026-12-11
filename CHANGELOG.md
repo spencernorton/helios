@@ -4,6 +4,15 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.130.0 — 2026-12-11
+
+### Added
+
+- **Rich inline chat surfaces for every model.** Standalone local Markdown images render directly in chat as framed media cards and multi-image galleries with an in-app lightbox viewer (zoom, gallery navigation, copy, open in Helios Browser, reveal in Files); remote images stay click-to-open link cards without unsolicited fetches.
+- **Native illustrations, diagrams and charts.** Fenced `svg` blocks render as HiDPI vector illustrations with a `Preview`/`Source` switcher and Auto/Light/Dark canvas toggle. `mermaid` flowcharts and sequence diagrams and `helios-chart` blocks (`hbar`, `bar`, `line`, `progress`) draw natively in Cairo, track dark/light themes and the system accent, and respect reduced motion.
+- **Browser open prompt windows and file browser links.** Fenced `helios-browser` blocks present an in-chat prompt card with Helios Browser, External Browser, Show in Files, Copy URL, and a lazy sandboxed inline preview drawer. Fenced `helios-files` cards show live disk metadata with native **Open Folder** / **Reveal in Files** actions, and directory links in prose open directly in the system file manager.
+- **Richer formatted text and extensible agent cards.** Adds GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), smooth `<details>` disclosures, task checklists, nested lists, strikethrough, `<kbd>` keys, horizontally scrollable wide tables, a Preview button on `html` code blocks, and fenced `helios-metrics`, `helios-steps`, `helios-tabs`, `helios-actions`, `helios-html` and `helios-card` blocks.
+
 ## 0.129.7 — 2026-12-10
 
 ### Fixes
