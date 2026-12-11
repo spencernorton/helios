@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-11 — Prepare release 0.130.0
+
+- Bump the package version to `0.130.0` and document the rich inline chat surfaces, inline media/lightbox, SVG/Mermaid/Cairo visualizations, browser prompt windows, and file browser open links.
+- Publish through the tagged Release workflow (`v0.130.0`), which verifies and packages the Debian and Snap candidates from the release commit.
+
 ## 2026-12-11 — Rich inline chat surfaces for all models
 
 - Add a provider-neutral rich chat parser (`backend/rich_chat.py`) and native GTK4/libadwaita surfaces (`widgets/rich_media.py`, `widgets/rich_charts.py`, `widgets/rich_cards.py`) so every model can present rich content directly inside chat bubbles without provider-specific APIs.
