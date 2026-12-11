@@ -142,10 +142,12 @@ class MessageBubble(Gtk.Box):
         *,
         animate_in: bool = False,
         assistant_label: str = "Claude",
+        cwd: str = "",
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self._destroyed = False
         self._assistant_label = assistant_label
+        self._cwd = cwd
         self._turn = turn
         # Results delivered in a LATER transcript record (attach_tool_result).
         # Deliberately NOT written back into `turn`: plan_pane and
@@ -198,6 +200,7 @@ class MessageBubble(Gtk.Box):
             turn.content,
             activity=activity,
             activity_content_index=turn.activity_content_index,
+            cwd=self._cwd,
         ):
             body.append(widget)
         # Images stay visible: tool results live in the collapsed activity
@@ -340,7 +343,7 @@ class MessageBubble(Gtk.Box):
         )
 
     def shutdown(self) -> None:
-        """Cancel any incremental activity-group build owned by this bubble.
+        """Cancel any incremental activity-group build or rich preview owned by this bubble.
 
         The idle closure retains its expander/box even after the transcript is
         detached, so parent teardown must explicitly invalidate its token.
@@ -349,6 +352,7 @@ class MessageBubble(Gtk.Box):
             return
         self._destroyed = True
         _cancel_activity_builds(self)
+        _shutdown_descendants(self)
 
     def _build_header(self, turn: Turn) -> Gtk.Widget:
         header = self._base_header(turn)
@@ -399,11 +403,11 @@ class MessageBubble(Gtk.Box):
         )
 
 
-def _text_view(text: str, *, selectable: bool = True) -> Gtk.Widget:
+def _text_view(text: str, *, selectable: bool = True, cwd: str = "") -> Gtk.Widget:
     """Phase 2: full markdown rendering via helios.widgets.markdown."""
     from helios.widgets.markdown import render_markdown
 
-    return render_markdown(text)
+    return render_markdown(text, cwd=cwd)
 
 
 # Collapsed content lanes: block type -> (expander label, css class). Both are
@@ -414,7 +418,7 @@ _COLLAPSIBLE_LANES = {
 }
 
 
-def _work_update(text: str) -> Gtk.Widget:
+def _work_update(text: str, *, cwd: str = "") -> Gtk.Widget:
     """Render one commentary/progress item inside a work-update surface."""
     from helios.widgets.markdown import render_markdown
 
@@ -424,22 +428,23 @@ def _work_update(text: str) -> Gtk.Widget:
     caption.add_css_class("caption-heading")
     caption.add_css_class("dim-label")
     box.append(caption)
-    box.append(render_markdown(text))
+    box.append(render_markdown(text, cwd=cwd))
     return box
 
 
-def _work_updates_group(updates: list[str]) -> Gtk.Widget:
+def _work_updates_group(updates: list[str], *, cwd: str = "") -> Gtk.Widget:
     """A collapsed, lazy group for finalized public progress updates."""
     expander = Gtk.Expander()
     expander.set_label(f"Work updates · {len(updates)}")
     expander.add_css_class("helios-commentary")
     _init_lazy_group(expander)
+    expander._helios_cwd = cwd  # type: ignore[attr-defined]
     expander.set_expanded(False)
     expander.connect("notify::expanded", _on_work_updates_expanded, updates)
     return expander
 
 
-def _span_widget(kind: str, text: str) -> Gtk.Widget | None:
+def _span_widget(kind: str, text: str, *, cwd: str = "") -> Gtk.Widget | None:
     """Build the resting widget for one ordered content span (or None if empty)."""
     if not text.strip():
         return None
@@ -448,8 +453,8 @@ def _span_widget(kind: str, text: str) -> Gtk.Widget | None:
         label, css = lane
         return _collapsible(label, text, css=css)
     if kind == "commentary":
-        return _work_update(text)
-    return _text_view(text, selectable=True)  # text / unknown -> final answer
+        return _work_update(text, cwd=cwd)
+    return _text_view(text, selectable=True, cwd=cwd)  # text / unknown -> final answer
 
 
 class _ReasoningOverview(Gtk.Box):
@@ -493,6 +498,7 @@ def _content_widgets(
     *,
     activity: Gtk.Widget | None = None,
     activity_content_index: int | None = None,
+    cwd: str = "",
 ) -> list[Gtk.Widget]:
     """Map ordered spans to widgets, grouping finalized commentary once.
 
@@ -520,7 +526,7 @@ def _content_widgets(
             activity_inserted = True
         if span.kind == "commentary":
             if updates and not updates_inserted:
-                widgets.append(_work_updates_group(updates))
+                widgets.append(_work_updates_group(updates, cwd=cwd))
                 updates_inserted = True
             continue
         if span.kind == "reasoning_summary" and len(summaries) > 1:
@@ -530,7 +536,7 @@ def _content_widgets(
                 widgets.append(overview)
                 reasoning_inserted = True
             continue
-        widget = _span_widget(span.kind, span.text)
+        widget = _span_widget(span.kind, span.text, cwd=cwd)
         if widget is not None:
             widgets.append(widget)
     if activity is not None and not activity_inserted:
@@ -573,9 +579,16 @@ class StreamingBubble(Gtk.Box):
     Markdown by then, that swap is visually inert.
     """
 
-    def __init__(self, *, assistant_label: str = "Claude", model: str = "") -> None:
+    def __init__(
+        self,
+        *,
+        assistant_label: str = "Claude",
+        model: str = "",
+        cwd: str = "",
+    ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self._destroyed = False
+        self._cwd = cwd
         self.add_css_class("helios-bubble")
         self.add_css_class("helios-bubble-assistant")
         self.set_margin_top(6)
@@ -668,11 +681,12 @@ class StreamingBubble(Gtk.Box):
             owner.widget.sync(summaries)
 
     def shutdown(self) -> None:
-        """Cancel lazy detail builders before this live bubble is detached."""
+        """Cancel lazy detail builders and rich previews before detach."""
         if self._destroyed:
             return
         self._destroyed = True
         _cancel_activity_builds(self)
+        _shutdown_descendants(self)
 
 
     # ── per-segment rendering ──
@@ -721,7 +735,7 @@ class StreamingBubble(Gtk.Box):
                 # Lands after the last rendered chunk (position 0 when there is
                 # none, since prev is then None) — always before the tail label.
                 seg.widget.insert_child_after(
-                    _text_view(chunk), seg.label.get_prev_sibling()
+                    _text_view(chunk, cwd=self._cwd), seg.label.get_prev_sibling()
                 )
         if seg.label is not None:
             tail = content[seg.stable_len :]
@@ -751,11 +765,11 @@ class StreamingBubble(Gtk.Box):
                 seg.widget.remove(seg.label)
                 seg.label = None
                 if tail.strip():
-                    seg.widget.append(_text_view(tail))
+                    seg.widget.append(_text_view(tail, cwd=self._cwd))
                 if seg.widget.get_first_child() is None:
                     self._drop_widget(seg)
                 return
-            new = _text_view(content) if content.strip() else None
+            new = _text_view(content, cwd=self._cwd) if content.strip() else None
         if new is None:
             self._drop_widget(seg)
             return
@@ -774,13 +788,13 @@ class StreamingBubble(Gtk.Box):
             return
         from helios.widgets.markdown import render_markdown
 
-        body = render_markdown(content)
+        body = render_markdown(content, cwd=self._cwd)
         if seg.widget is not None and seg.label is not None:
             seg.widget.remove(seg.label)
             seg.widget.append(body)
             seg.label = None
             return
-        new = _work_update(content)
+        new = _work_update(content, cwd=self._cwd)
         if seg.widget is not None:
             self._body.insert_child_after(new, seg.widget)
             self._body.remove(seg.widget)
@@ -1278,9 +1292,10 @@ def _on_work_updates_expanded(
     box.set_margin_start(6)
     box.set_margin_end(6)
 
+    cwd = getattr(expander, "_helios_cwd", "")
     first = updates[:_WORK_UPDATES_FIRST_BATCH]
     for update in first:
-        box.append(_work_update(update))
+        box.append(_work_update(update, cwd=cwd))
     expander.set_child(box)
 
     remaining = updates[_WORK_UPDATES_FIRST_BATCH:]
@@ -1301,7 +1316,7 @@ def _on_work_updates_expanded(
             return GLib.SOURCE_REMOVE
         batch = remaining[offset : offset + _WORK_UPDATES_BATCH]
         for update in batch:
-            box.append(_work_update(update))
+            box.append(_work_update(update, cwd=cwd))
         next_offset = offset + _WORK_UPDATES_BATCH
         if next_offset < len(remaining):
             _queue_activity_idle(expander, _append_batch, next_offset, generation)
@@ -1376,6 +1391,21 @@ def _cancel_activity_builds(widget: Gtk.Widget) -> None:
     while child is not None:
         next_child = child.get_next_sibling()
         _cancel_activity_builds(child)
+        child = next_child
+
+
+def _shutdown_descendants(root: Gtk.Widget) -> None:
+    """Invoke ``shutdown()`` on any rich descendant widgets (e.g. inline previews)."""
+    child = root.get_first_child()
+    while child is not None:
+        next_child = child.get_next_sibling()
+        shutdown = getattr(child, "shutdown", None)
+        if callable(shutdown):
+            try:
+                shutdown()
+            except Exception:
+                pass
+        _shutdown_descendants(child)
         child = next_child
 
 

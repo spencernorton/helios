@@ -1,5 +1,13 @@
 # Helios — Session Journal
 
+## 2026-12-11 — Rich inline chat surfaces for all models
+
+- Add a provider-neutral rich chat parser (`backend/rich_chat.py`) and native GTK4/libadwaita surfaces (`widgets/rich_media.py`, `widgets/rich_charts.py`, `widgets/rich_cards.py`) so every model can present rich content directly inside chat bubbles without provider-specific APIs.
+- Render standalone Markdown images (`![caption](path)`) as framed inline media cards and responsive multi-image galleries with an in-app `Adw.Dialog` lightbox viewer (zoom, gallery navigation, copy, open in browser pane, reveal in Files). Remote and missing images render as compact link cards without unsolicited network fetches.
+- Render inline `svg` vector illustrations with `Preview`/`Source` crossfade and an Auto/Light/Dark canvas toggle, native Cairo `mermaid` flowchart and sequence diagrams, and animated theme-aware Cairo data charts (`hbar`, `bar`, `line`, `progress`) that honor reduced motion.
+- Add structured `helios-*` fenced cards: browser open prompt windows (`helios-browser`) with Helios Browser, External Browser, Show in Files, and a lazy sandboxed inline preview drawer; file/folder browser cards (`helios-files`) with live disk metadata and native `Gtk.FileLauncher` open/reveal actions; plus `helios-metrics`, `helios-steps`, `helios-tabs`, `helios-actions`, `helios-html`, `helios-callout`, and extensible `helios-card` blocks.
+- Upgrade standard Markdown formatting with GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), smooth `Gtk.Revealer` `<details>` disclosures, task checklists, nested lists, strikethrough, `<kbd>` keys, wide-table horizontal scrolling, clickable directory links routed to the system file browser, and a one-click Preview button on `html` code blocks.
+
 ## 2026-12-10 — Recover release publication after an ambiguous GitHub response
 
 - Create and resume a draft by exact tag and commit. Confirm draft creation, asset uploads and publication by reading GitHub's state, even when a write returns an error.

@@ -115,6 +115,7 @@ class TranscriptView(Gtk.Box):
         self._assistant_label = "Claude"
         self._active_model = ""
         self._active_session_id = ""
+        self._cwd = ""
         self._render_token = 0
         # Count of finalized turns currently shown. NOT the follow cursor —
         # `_follow_offset` is. Kept as the render counter (append_turn,
@@ -347,6 +348,7 @@ class TranscriptView(Gtk.Box):
             turn,
             animate_in=animate_in,
             assistant_label=self._assistant_label,
+            cwd=self._cwd,
         )
         self._append_content(bubble)
         self._rendered_turns += 1
@@ -417,6 +419,7 @@ class TranscriptView(Gtk.Box):
                         session_id=source.session_id,
                     ),
                     assistant_label=self._assistant_label,
+                    cwd=self._cwd,
                 )
             )
 
@@ -448,6 +451,7 @@ class TranscriptView(Gtk.Box):
                         session_id=source.session_id,
                     ),
                     assistant_label=self._assistant_label,
+                    cwd=self._cwd,
                 )
             )
 
@@ -527,6 +531,7 @@ class TranscriptView(Gtk.Box):
                 turn,
                 animate_in=True,
                 assistant_label=self._assistant_label,
+                cwd=self._cwd,
             )
         )
         self._rendered_turns += 1
@@ -682,6 +687,7 @@ class TranscriptView(Gtk.Box):
             self._streaming_bubble = StreamingBubble(
                 assistant_label=self._assistant_label,
                 model=self._active_model,
+                cwd=self._cwd,
             )
             self._append_content(self._streaming_bubble)
         self._streaming_bubble.update(streaming)
@@ -863,6 +869,8 @@ class TranscriptView(Gtk.Box):
             self._assistant_label = _assistant_name(model_catalog.provider_for(model))
         self._active_model = model
         self._active_session_id = session_id
+        if cwd:
+            self._cwd = cwd
         self._live_call_ids.clear()
         if self._session is None and cwd:
             self._banner.set_live(cwd=cwd, model=model)
@@ -999,6 +1007,7 @@ class TranscriptView(Gtk.Box):
         self._assistant_label = _assistant_name(model_catalog.provider_for(model))
         self._active_model = model
         self._active_session_id = ""
+        self._cwd = cwd or ""
         self._render_token += 1
         self._session = None
         self._composite_items = None
@@ -1082,6 +1091,7 @@ class TranscriptView(Gtk.Box):
             _assistant_name(resolution.provider) if resolution.known else "Assistant"
         )
         self._active_session_id = session.session_id if session is not None else ""
+        self._cwd = session.project.cwd if session is not None else ""
         self._rendered_turns = 0
         # Cleared here too so the `session is None` return below cannot leave a
         # cursor pointing into a file we are no longer showing.
@@ -1153,6 +1163,7 @@ class TranscriptView(Gtk.Box):
         self._render_token += 1
         token = self._render_token
         self._session = session
+        self._cwd = session.project.cwd if session is not None else ""
         self._composite_items = composite.items
         self._follow_path = composite.tail_path
         tail_leg = composite.tail_leg
@@ -1341,7 +1352,9 @@ class TranscriptView(Gtk.Box):
                 turn = self._pair_tool_results(turn, batch)
                 if turn is None:
                     continue
-            bubble = MessageBubble(turn, assistant_label=self._assistant_label)
+            bubble = MessageBubble(
+                turn, assistant_label=self._assistant_label, cwd=self._cwd
+            )
             self._list.insert_child_after(bubble, prev)
             prev = bubble
             batch.append(bubble)

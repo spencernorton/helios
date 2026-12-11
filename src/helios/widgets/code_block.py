@@ -12,7 +12,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gtk, GtkSource  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk, GtkSource  # noqa: E402
+
+from helios.backend import media  # noqa: E402
+from helios.backend.rich_chat import build_sandboxed_html_document  # noqa: E402
 
 
 # Common language aliases users write in fences vs the canonical GtkSource ID.
@@ -121,6 +124,15 @@ class CodeBlock(Gtk.Box):
         label.set_hexpand(True)
         header.append(label)
 
+        norm_hint = (language_hint or "").strip().split()[0].lower() if language_hint else ""
+        if norm_hint in {"html", "htm", "html5", "xhtml"}:
+            preview_btn = Gtk.Button.new_from_icon_name("web-browser-symbolic")
+            preview_btn.set_tooltip_text("Preview HTML in Helios Browser")
+            preview_btn.add_css_class("flat")
+            preview_btn.add_css_class("circular")
+            preview_btn.connect("clicked", self._on_preview_html)
+            header.append(preview_btn)
+
         copy_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
         copy_btn.set_tooltip_text("Copy code")
         copy_btn.add_css_class("flat")
@@ -166,9 +178,43 @@ class CodeBlock(Gtk.Box):
         _ensure_theme_listener()
         _THEME_SUBSCRIBERS.add(self)
 
-    def _on_copy(self, _btn: Gtk.Button) -> None:
+    def _on_preview_html(self, btn: Gtk.Button) -> None:
+        dark = bool(Adw.StyleManager.get_default().get_dark())
+        doc = build_sandboxed_html_document(self._text, dark=dark)
+        cached = media.cached_document_path(doc, suffix=".html")
+        if cached is not None:
+            btn.activate_action("win.open-media", GLib.Variant.new_string(str(cached)))
+
+    def _on_copy(self, btn: Gtk.Button) -> None:
         display = Gdk.Display.get_default()
         if display is None:
             return
         clip = display.get_clipboard()
         clip.set(self._text)
+        btn.set_icon_name("object-select-symbolic")
+        btn.add_css_class("helios-copy-confirmed")
+        prev = getattr(btn, "_helios_copy_timer", 0)
+        if prev:
+            try:
+                GLib.source_remove(prev)
+            except Exception:
+                pass
+
+        def _restore() -> bool:
+            btn._helios_copy_timer = 0  # type: ignore[attr-defined]
+            btn.set_icon_name("edit-copy-symbolic")
+            btn.remove_css_class("helios-copy-confirmed")
+            return False
+
+        btn._helios_copy_timer = GLib.timeout_add(1200, _restore)  # type: ignore[attr-defined]
+        if not getattr(btn, "_helios_copy_cleanup_wired", False):
+            def _cleanup(_w) -> None:
+                tid = getattr(btn, "_helios_copy_timer", 0)
+                if tid:
+                    btn._helios_copy_timer = 0  # type: ignore[attr-defined]
+                    try:
+                        GLib.source_remove(tid)
+                    except Exception:
+                        pass
+            btn.connect("destroy", _cleanup)
+            btn._helios_copy_cleanup_wired = True  # type: ignore[attr-defined]

@@ -1,22 +1,25 @@
-"""Pragmatic Markdown → GTK widget tree.
+"""Rich Markdown → native GTK4/libadwaita widget tree.
 
-We don't need a CommonMark-complete renderer — Claude's output covers a small
-slice of Markdown and we render that slice well:
+Renders standard Markdown plus rich interactive surfaces for every model in
+Helios (Claude, Codex/GPT, Gemini/Antigravity, Muse, Kimi, OpenRouter):
 
-  * fenced code blocks (```lang)         -> CodeBlock (GtkSourceView5)
-  * ATX headings (# .. ######)            -> Gtk.Label with title-N CSS
-  * unordered lists (-, *, +)             -> bullet rows
-  * ordered lists (1. 2. ...)             -> numbered rows
-  * GFM-style pipe tables                  -> accessible compact row grid
-  * blockquotes (> )                      -> indented italic label
-  * horizontal rules (---, ***, ___)      -> Gtk.Separator
-  * inline: **bold**, *italic*, `code`, [link](url), clickable image references
-  * paragraphs                            -> Gtk.Label with Pango markup
-
-What we deliberately punt on:
-  * footnotes, definition lists, task lists, raw HTML
-  * nested lists deeper than one level (we flatten with indent)
-  * setext headings (==== / ---- under text) — claude doesn't emit them
+  * fenced code blocks (```lang)             -> CodeBlock (GtkSourceView5)
+  * inline SVG illustrations (```svg)        -> SvgIllustrationCard
+  * Mermaid diagrams (```mermaid)            -> MermaidDiagramCard (Cairo)
+  * structured rich blocks (```helios-*)     -> BrowserPromptCard, FilesCard,
+                                                ChartCard, MetricsCard, StepsCard,
+                                                TabsCard, ActionsCard, HtmlPreviewCard,
+                                                GenericRichCard
+  * standalone image paragraphs (![a](p))    -> InlineImageCard / ImageGalleryCard
+  * GitHub-style callouts (> [!NOTE] ...)    -> CalloutCard
+  * collapsible disclosures (<details>)      -> DisclosureCard (Gtk.Revealer)
+  * ATX headings (# .. ######)               -> Gtk.Label with title-N CSS
+  * nested unordered / ordered / task lists  -> indented rows with checkboxes
+  * GFM-style pipe tables                    -> accessible compact row grid
+  * blockquotes (> )                         -> styled accent-rail quote
+  * horizontal rules (---, ***, ___)         -> Gtk.Separator
+  * inline: **bold**, *italic*, ~~strike~~, `code`, <kbd>, [link](url), bare URLs
+  * paragraphs                               -> Gtk.Label with Pango markup
 
 The output is a Gtk.Box of vertically-stacked widgets, ready to slot into a
 MessageBubble.
@@ -33,34 +36,81 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from helios.backend.browser_target import is_preview_link
+from helios.backend.browser_target import is_preview_link, resolve_directory
+from helios.backend.rich_chat import (
+    ActionsBlock,
+    BrowserPromptBlock,
+    CalloutBlock,
+    ChartBlock,
+    DetailsBlock,
+    FilesBlock,
+    HtmlPreviewBlock,
+    ImageGalleryBlock,
+    MermaidDiagram,
+    MetricsBlock,
+    RichCardBlock,
+    StepsBlock,
+    SvgBlock,
+    TabsBlock,
+    classify_rich_fence,
+    extract_standalone_images,
+    parse_callout,
+    parse_fence_info,
+    parse_task_item,
+)
 from helios.widgets.code_block import CodeBlock
+from helios.widgets.rich_cards import (
+    ActionsCard,
+    BrowserPromptCard,
+    CalloutCard,
+    DisclosureCard,
+    FilesCard,
+    GenericRichCard,
+    HtmlPreviewCard,
+    MetricsCard,
+    StepsCard,
+    TabsCard,
+)
+from helios.widgets.rich_charts import ChartCard, MermaidDiagramCard
+from helios.widgets.rich_media import SvgIllustrationCard, build_image_gallery_widget
+
+_MAX_NESTED_DEPTH = 4
 
 
 # --- Block model -----------------------------------------------------------
 
 
 @dataclass(slots=True)
+class _ListItem:
+    text: str
+    indent: int = 0
+    checked: bool | None = None
+    number: int = 0
+
+
+@dataclass(slots=True)
 class _Block:
-    kind: str  # "para" | "heading" | "ul" | "ol" | "table" | "quote" | "rule" | "code"
+    kind: str  # para | heading | ul | ol | table | quote | rule | code | callout | details | gallery
     text: str = ""
     level: int = 0
     lang: str = ""
-    items: list[str] | None = None  # for lists
+    items: list[str] | None = None  # kept for simple/legacy callers
+    list_items: list[_ListItem] | None = None
     table_header: list[str] | None = None
     table_rows: list[list[str]] | None = None
     table_alignments: list[str] | None = None
+    rich: object | None = None
 
 
 # --- Public API ------------------------------------------------------------
 
 
-def render_markdown(text: str) -> Gtk.Widget:
+def render_markdown(text: str, *, cwd: str = "", _depth: int = 0) -> Gtk.Widget:
     """Returns a Gtk.Box stacking all rendered blocks."""
     container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     container.set_hexpand(True)
     for block in _parse(text):
-        widget = _render_block(block)
+        widget = _render_block(block, cwd=cwd, depth=_depth)
         if widget is not None:
             container.append(widget)
     return container
@@ -69,13 +119,16 @@ def render_markdown(text: str) -> Gtk.Widget:
 # --- Block parser ----------------------------------------------------------
 
 
-_FENCE = re.compile(r"^(`{3,}|~{3,})\s*([\w.+\-]*)\s*$")
+_FENCE = re.compile(r"^(?:(`{3,})\s*([^`\r\n]*)|(~{3,})\s*([^\r\n]*))\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _RULE = re.compile(r"^(?:[-*_])(?:\s*[-*_]){2,}\s*$")
-_UL_ITEM = re.compile(r"^\s{0,3}[-*+]\s+(.+)$")
-_OL_ITEM = re.compile(r"^\s{0,3}(\d+)[.)]\s+(.+)$")
+_UL_ITEM = re.compile(r"^(\s{0,8})[-*+]\s+(.+)$")
+_OL_ITEM = re.compile(r"^(\s{0,8})(\d+)[.)]\s+(.+)$")
 _QUOTE = re.compile(r"^>\s?(.*)$")
 _TABLE_DELIMITER = re.compile(r"^(:)?-{3,}(:)?$")
+_DETAILS_OPEN = re.compile(r"^<details(\s+open)?\s*>\s*$", re.IGNORECASE)
+_DETAILS_CLOSE = re.compile(r"^</details>\s*$", re.IGNORECASE)
+_SUMMARY_INLINE = re.compile(r"^<summary>(.*?)</summary>\s*$", re.IGNORECASE)
 
 
 def _split_table_row(line: str) -> list[str] | None:
@@ -162,6 +215,11 @@ def _table_start(lines: list[str], index: int) -> tuple[list[str], list[str]] | 
     return header, alignments
 
 
+def _indent_level(spaces: str) -> int:
+    expanded = spaces.replace("\t", "    ")
+    return min(3, len(expanded) // 2)
+
+
 def _parse(text: str) -> list[_Block]:
     blocks: list[_Block] = []
     lines = text.splitlines()
@@ -171,22 +229,67 @@ def _parse(text: str) -> list[_Block]:
     while i < n:
         line = lines[i]
 
-        # Fenced code block
+        # Fenced code / rich block
         m = _FENCE.match(line)
         if m:
-            fence_char = m.group(1)[0]
-            fence_len = len(m.group(1))
-            lang = m.group(2) or ""
+            fence = m.group(1) or m.group(3)
+            fence_char = fence[0]
+            fence_len = len(fence)
+            info = (m.group(2) if m.group(1) else m.group(4)) or ""
             i += 1
             buf: list[str] = []
             while i < n:
                 close = lines[i]
-                if close.startswith(fence_char * fence_len) and close.strip().count(fence_char) >= fence_len:
+                stripped_close = close.strip()
+                if (
+                    close.startswith(fence_char * fence_len)
+                    and stripped_close.count(fence_char) >= fence_len
+                    and stripped_close.replace(fence_char, "") == ""
+                ):
                     i += 1
                     break
                 buf.append(lines[i])
                 i += 1
-            blocks.append(_Block(kind="code", text="\n".join(buf), lang=lang))
+            blocks.append(_Block(kind="code", text="\n".join(buf), lang=info.strip()))
+            continue
+
+        # Collapsible <details> block
+        dm = _DETAILS_OPEN.match(line.strip())
+        if dm:
+            open_default = bool(dm.group(1))
+            i += 1
+            depth = 1
+            inner: list[str] = []
+            while i < n:
+                cur = lines[i]
+                cur_s = cur.strip()
+                if _DETAILS_OPEN.match(cur_s):
+                    depth += 1
+                elif _DETAILS_CLOSE.match(cur_s):
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                inner.append(cur)
+                i += 1
+            summary = "Details"
+            body_lines = inner
+            for idx, ln in enumerate(inner):
+                sm = _SUMMARY_INLINE.match(ln.strip())
+                if sm:
+                    summary = sm.group(1).strip() or "Details"
+                    body_lines = inner[:idx] + inner[idx + 1:]
+                    break
+            blocks.append(
+                _Block(
+                    kind="details",
+                    rich=DetailsBlock(
+                        summary=summary,
+                        body="\n".join(body_lines).strip(),
+                        open_default=open_default,
+                    ),
+                )
+            )
             continue
 
         # Horizontal rule
@@ -202,47 +305,67 @@ def _parse(text: str) -> list[_Block]:
             i += 1
             continue
 
-        # Blockquote (collect consecutive > lines)
+        # Blockquote or GitHub-style Callout (> [!NOTE] ...)
         if _QUOTE.match(line):
             buf = []
             while i < n and _QUOTE.match(lines[i]):
                 m = _QUOTE.match(lines[i])
                 buf.append(m.group(1))
                 i += 1
-            blocks.append(_Block(kind="quote", text="\n".join(buf).strip()))
+            callout = parse_callout(buf)
+            if callout is not None:
+                blocks.append(_Block(kind="callout", rich=callout))
+            else:
+                blocks.append(_Block(kind="quote", text="\n".join(buf).strip()))
             continue
 
-        # Unordered list
+        # Unordered list (with nesting + task checkboxes)
         if _UL_ITEM.match(line):
             items: list[str] = []
+            rich_items: list[_ListItem] = []
             while i < n and _UL_ITEM.match(lines[i]):
                 m = _UL_ITEM.match(lines[i])
-                items.append(m.group(1))
+                indent = _indent_level(m.group(1))
+                raw_text = m.group(2)
                 i += 1
-                # Allow continuation lines indented 2+ spaces.
-                while i < n and lines[i].startswith("  ") and not _UL_ITEM.match(lines[i]) and not _OL_ITEM.match(lines[i]):
-                    items[-1] += " " + lines[i].strip()
+                while (
+                    i < n
+                    and lines[i].startswith("  ")
+                    and not _UL_ITEM.match(lines[i])
+                    and not _OL_ITEM.match(lines[i])
+                ):
+                    raw_text += " " + lines[i].strip()
                     i += 1
-            blocks.append(_Block(kind="ul", items=items))
+                checked, clean_text = parse_task_item(raw_text)
+                items.append(raw_text)
+                rich_items.append(_ListItem(text=clean_text, indent=indent, checked=checked))
+            blocks.append(_Block(kind="ul", items=items, list_items=rich_items))
             continue
 
-        # Ordered list
+        # Ordered list (with nesting)
         if _OL_ITEM.match(line):
             items = []
+            rich_items = []
             while i < n and _OL_ITEM.match(lines[i]):
                 m = _OL_ITEM.match(lines[i])
-                items.append(m.group(2))
+                indent = _indent_level(m.group(1))
+                num = int(m.group(2))
+                raw_text = m.group(3)
                 i += 1
-                while i < n and lines[i].startswith("  ") and not _UL_ITEM.match(lines[i]) and not _OL_ITEM.match(lines[i]):
-                    items[-1] += " " + lines[i].strip()
+                while (
+                    i < n
+                    and lines[i].startswith("  ")
+                    and not _UL_ITEM.match(lines[i])
+                    and not _OL_ITEM.match(lines[i])
+                ):
+                    raw_text += " " + lines[i].strip()
                     i += 1
-            blocks.append(_Block(kind="ol", items=items))
+                items.append(raw_text)
+                rich_items.append(_ListItem(text=raw_text, indent=indent, number=num))
+            blocks.append(_Block(kind="ol", items=items, list_items=rich_items))
             continue
 
-        # GFM-style table.  Keep this after the established block forms so a
-        # heading, quote, or list item containing a pipe retains its meaning.
-        # Header and delimiter rows must have the same number of cells;
-        # malformed table-looking text remains a paragraph.
+        # GFM-style table
         table = _table_start(lines, i)
         if table is not None:
             header, alignments = table
@@ -252,7 +375,6 @@ def _parse(text: str) -> list[_Block]:
                 row = _split_table_row(lines[i])
                 if row is None:
                     break
-                # GFM pads short rows and ignores surplus cells.
                 normalized = (row + [""] * len(header))[:len(header)]
                 rows.append(normalized)
                 i += 1
@@ -276,18 +398,32 @@ def _parse(text: str) -> list[_Block]:
         i += 1
         while i < n:
             nxt = lines[i]
-            if (not nxt.strip()
-                    or _FENCE.match(nxt)
-                    or _table_start(lines, i) is not None
-                    or _HEADING.match(nxt)
-                    or _RULE.match(nxt.strip())
-                    or _QUOTE.match(nxt)
-                    or _UL_ITEM.match(nxt)
-                    or _OL_ITEM.match(nxt)):
+            if (
+                not nxt.strip()
+                or _FENCE.match(nxt)
+                or _DETAILS_OPEN.match(nxt.strip())
+                or _table_start(lines, i) is not None
+                or _HEADING.match(nxt)
+                or _RULE.match(nxt.strip())
+                or _QUOTE.match(nxt)
+                or _UL_ITEM.match(nxt)
+                or _OL_ITEM.match(nxt)
+            ):
                 break
             buf.append(nxt)
             i += 1
-        blocks.append(_Block(kind="para", text=" ".join(s.strip() for s in buf)))
+        para_text = " ".join(s.strip() for s in buf)
+        standalone_images = extract_standalone_images("\n".join(buf))
+        if standalone_images is not None:
+            blocks.append(
+                _Block(
+                    kind="gallery",
+                    text=para_text,
+                    rich=ImageGalleryBlock(items=standalone_images),
+                )
+            )
+        else:
+            blocks.append(_Block(kind="para", text=para_text))
 
     return blocks
 
@@ -295,41 +431,56 @@ def _parse(text: str) -> list[_Block]:
 # --- Block renderers -------------------------------------------------------
 
 
-def _selectable_text(label: Gtk.Label, markup: str) -> None:
-    """Selectable by pointer, but a tab stop only when it holds a link.
-
-    set_selectable(True) also sets focusable in GTK4; without this every
-    paragraph in a 150-turn transcript is its own Tab stop. Tradeoff, stated
-    honestly: keyboard copy from prose is gone. A widget that can never take
-    focus can never receive the key event, so focus-then-Ctrl+C is dead for
-    every heading, paragraph, quote, list item and table cell. What survives is
-    pointer selection and the right-click Copy item, which is gesture-driven
-    and therefore focus-independent, plus the per-block copy button on code
-    blocks.
-    """
+def _selectable_text(label: Gtk.Label, markup: str, *, cwd: str = "") -> None:
+    """Selectable by pointer, but a tab stop only when it holds a link."""
     label.set_selectable(True)
     has_link = '<a href="' in markup
     label.set_focusable(has_link)
-    # A selectable Gtk.Label can report focus traversal handled even when
-    # focusable=False, leaving Tab stuck on the preceding Copy button. Keep
-    # pointer selection but exclude plain prose from traversal altogether.
     label.set_can_focus(has_link)
     if has_link:
-        label.connect("activate-link", _activate_link)
+        label.connect("activate-link", _activate_link, cwd)
 
 
-def _activate_link(label: Gtk.Label, target: str) -> bool:
-    # Gtk otherwise gives href to the OS, including relative and file paths.
-    # All preview types use the same window action as attached images.
+def _activate_link(label: Gtk.Label, target: str, cwd: str = "") -> bool:
+    # Existing local directories open directly in the system file browser.
+    directory = resolve_directory(target, cwd)
+    if directory is not None:
+        label.activate_action("win.open-file-manager", GLib.Variant.new_string(directory))
+        return True
+    # All previewable files and web URLs use the Helios browser/media action.
     if is_preview_link(target):
         label.activate_action("win.open-media", GLib.Variant.new_string(target))
         return True
     return not target.lower().startswith("mailto:")
 
 
-def _render_block(block: _Block) -> Gtk.Widget | None:
+def _render_block(block: _Block, *, cwd: str = "", depth: int = 0) -> Gtk.Widget | None:
+    def _nested_body(body_text: str) -> Gtk.Widget:
+        if depth >= _MAX_NESTED_DEPTH:
+            lbl = Gtk.Label(label=body_text, xalign=0)
+            lbl.set_wrap(True)
+            lbl.set_wrap_mode(2)
+            _selectable_text(lbl, escape(body_text), cwd=cwd)
+            return lbl
+        return render_markdown(body_text, cwd=cwd, _depth=depth + 1)
+
     if block.kind == "code":
-        return CodeBlock(block.text, block.lang)
+        lang, title = parse_fence_info(block.lang)
+        rich = classify_rich_fence(lang, title, block.text, cwd=cwd)
+        if rich is not None:
+            widget = _render_rich_block(rich, _nested_body, cwd=cwd)
+            if widget is not None:
+                return widget
+        return CodeBlock(block.text, lang)
+
+    if block.kind == "callout" and isinstance(block.rich, CalloutBlock):
+        return CalloutCard(block.rich, _nested_body)
+
+    if block.kind == "details" and isinstance(block.rich, DetailsBlock):
+        return DisclosureCard(block.rich, _nested_body)
+
+    if block.kind == "gallery" and isinstance(block.rich, ImageGalleryBlock):
+        return build_image_gallery_widget(block.rich, cwd=cwd)
 
     if block.kind == "rule":
         sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -342,7 +493,7 @@ def _render_block(block: _Block) -> Gtk.Widget | None:
         lbl = Gtk.Label(label=markup, xalign=0)
         lbl.set_use_markup(True)
         lbl.set_wrap(True)
-        _selectable_text(lbl, markup)
+        _selectable_text(lbl, markup, cwd=cwd)
         css_class = {
             1: "title-2",
             2: "title-3",
@@ -361,7 +512,7 @@ def _render_block(block: _Block) -> Gtk.Widget | None:
         lbl.set_use_markup(True)
         lbl.set_wrap(True)
         lbl.set_wrap_mode(2)  # PANGO_WRAP_WORD_CHAR
-        _selectable_text(lbl, markup)
+        _selectable_text(lbl, markup, cwd=cwd)
         lbl.set_xalign(0)
         lbl.set_hexpand(True)
         return lbl
@@ -372,47 +523,105 @@ def _render_block(block: _Block) -> Gtk.Widget | None:
         lbl.set_use_markup(True)
         lbl.set_wrap(True)
         lbl.set_wrap_mode(2)
-        _selectable_text(lbl, markup)
+        _selectable_text(lbl, markup, cwd=cwd)
         lbl.add_css_class("helios-blockquote")
         return lbl
 
     if block.kind in ("ul", "ol"):
-        return _render_list(block)
+        return _render_list(block, cwd=cwd)
 
     if block.kind == "table":
-        return _render_table(block)
+        return _render_table(block, cwd=cwd)
 
     return None
 
 
-def _render_list(block: _Block) -> Gtk.Widget:
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    for idx, item in enumerate(block.items or []):
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        if block.kind == "ul":
-            bullet = Gtk.Label(label="•", xalign=0)
-        else:
-            bullet = Gtk.Label(label=f"{idx + 1}.", xalign=0)
-        bullet.add_css_class("helios-bullet")
-        bullet.set_valign(Gtk.Align.START)
-        bullet.set_margin_top(0)
-        row.append(bullet)
+def _render_rich_block(rich: object, render_body, *, cwd: str = "") -> Gtk.Widget | None:
+    if isinstance(rich, SvgBlock):
+        return SvgIllustrationCard(rich)
+    if isinstance(rich, MermaidDiagram):
+        return MermaidDiagramCard(rich)
+    if isinstance(rich, ChartBlock):
+        return ChartCard(rich)
+    if isinstance(rich, BrowserPromptBlock):
+        return BrowserPromptCard(rich, cwd=cwd)
+    if isinstance(rich, FilesBlock):
+        return FilesCard(rich, cwd=cwd)
+    if isinstance(rich, ImageGalleryBlock):
+        return build_image_gallery_widget(rich, cwd=cwd)
+    if isinstance(rich, MetricsBlock):
+        return MetricsCard(rich)
+    if isinstance(rich, StepsBlock):
+        return StepsCard(rich, render_body)
+    if isinstance(rich, TabsBlock):
+        return TabsCard(rich, render_body)
+    if isinstance(rich, ActionsBlock):
+        return ActionsCard(rich, render_body)
+    if isinstance(rich, CalloutBlock):
+        return CalloutCard(rich, render_body)
+    if isinstance(rich, HtmlPreviewBlock):
+        return HtmlPreviewCard(rich)
+    if isinstance(rich, RichCardBlock):
+        return GenericRichCard(rich, render_body, cwd=cwd)
+    return None
 
-        markup = _inline_markup(item)
+
+_NESTED_BULLETS = ("•", "◦", "▪", "‣")
+
+
+def _render_list(block: _Block, *, cwd: str = "") -> Gtk.Widget:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    entries = block.list_items
+    if entries is None:
+        entries = [_ListItem(text=it, number=i + 1) for i, it in enumerate(block.items or [])]
+    for idx, entry in enumerate(entries):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        if entry.indent > 0:
+            row.set_margin_start(entry.indent * 18)
+
+        if entry.checked is not None:
+            check = Gtk.Box()
+            check.add_css_class("helios-task-box")
+            check.add_css_class("helios-task-done" if entry.checked else "helios-task-open")
+            check.set_valign(Gtk.Align.START)
+            check.set_margin_top(2)
+            if entry.checked:
+                ic = Gtk.Image.new_from_icon_name("object-select-symbolic")
+                ic.set_pixel_size(11)
+                check.append(ic)
+            row.append(check)
+        elif block.kind == "ul":
+            glyph = _NESTED_BULLETS[min(entry.indent, len(_NESTED_BULLETS) - 1)]
+            bullet = Gtk.Label(label=glyph, xalign=0)
+            bullet.add_css_class("helios-bullet")
+            bullet.set_valign(Gtk.Align.START)
+            bullet.set_margin_top(0)
+            row.append(bullet)
+        else:
+            num = entry.number or (idx + 1)
+            bullet = Gtk.Label(label=f"{num}.", xalign=0)
+            bullet.add_css_class("helios-bullet")
+            bullet.set_valign(Gtk.Align.START)
+            bullet.set_margin_top(0)
+            row.append(bullet)
+
+        markup = _inline_markup(entry.text)
         text_lbl = Gtk.Label(label=markup, xalign=0)
         text_lbl.set_use_markup(True)
         text_lbl.set_wrap(True)
         text_lbl.set_wrap_mode(2)
-        _selectable_text(text_lbl, markup)
+        _selectable_text(text_lbl, markup, cwd=cwd)
         text_lbl.set_hexpand(True)
         text_lbl.set_xalign(0)
+        if entry.checked is True:
+            text_lbl.add_css_class("helios-task-done-text")
         row.append(text_lbl)
 
         box.append(row)
     return box
 
 
-def _render_table(block: _Block) -> Gtk.Widget:
+def _render_table(block: _Block, *, cwd: str = "") -> Gtk.Widget:
     """Render a pipe table as semantic rows rather than raw Markdown text."""
     table = Gtk.ListBox(accessible_role=Gtk.AccessibleRole.TABLE)
     table.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -420,10 +629,17 @@ def _render_table(block: _Block) -> Gtk.Widget:
     table.add_css_class("boxed-list")
     table.add_css_class("helios-markdown-table")
 
+    header = block.table_header or []
     alignments = block.table_alignments or []
-    _append_table_row(table, block.table_header or [], alignments, header=True)
+    _append_table_row(table, header, alignments, header=True, cwd=cwd)
     for cells in block.table_rows or []:
-        _append_table_row(table, cells, alignments, header=False)
+        _append_table_row(table, cells, alignments, header=False, cwd=cwd)
+    if len(header) >= 5:
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_child(table)
+        return scroller
     return table
 
 
@@ -433,10 +649,13 @@ def _append_table_row(
     alignments: list[str],
     *,
     header: bool,
+    cwd: str = "",
 ) -> None:
     row = Gtk.ListBoxRow(accessible_role=Gtk.AccessibleRole.ROW)
     row.set_activatable(False)
     row.set_selectable(False)
+    if header:
+        row.add_css_class("helios-table-header")
 
     columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
     columns.set_homogeneous(True)
@@ -447,7 +666,7 @@ def _append_table_row(
         label.set_markup(f"<b>{markup}</b>" if header else markup)
         label.set_wrap(True)
         label.set_wrap_mode(2)  # PANGO_WRAP_WORD_CHAR
-        _selectable_text(label, markup)
+        _selectable_text(label, markup, cwd=cwd)
         label.set_hexpand(True)
         label.set_halign(Gtk.Align.FILL)
         label.set_valign(Gtk.Align.START)
@@ -471,6 +690,7 @@ def _append_table_row(
 _LINK_ADDRESS = r"(?:https?://|file://|helios-file://|(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]):\d+)"
 _INLINE_TOKEN = re.compile(
     r"(?P<code>`[^`]+`)"
+    r"|(?P<kbd><kbd>[^<\n]{1,32}</kbd>)"
     r"|(?P<image>!)?\[(?P<label>[^\[\]\n]*)\]\("
     r"(?P<destination><[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))+)\)"
     rf"|<(?P<autolink>{_LINK_ADDRESS}[^<>\s]*)>"
@@ -481,6 +701,9 @@ _LINK_TITLE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')$""")
 
 
 def _emphasis(safe: str) -> str:
+    # Strikethrough (~~...~~)
+    safe = re.sub(r"~~([^~\n]+?)~~", r"<s>\1</s>", safe)
+
     # Bold (**...** or __...__) — non-greedy, no line break
     safe = re.sub(r"\*\*([^*]+?)\*\*", r"<b>\1</b>", safe)
     safe = re.sub(r"__([^_]+?)__", r"<b>\1</b>", safe)
@@ -491,7 +714,7 @@ def _emphasis(safe: str) -> str:
 
 
 def _inline_markup(text: str) -> str:
-    # Insert our own markup for complete code/link tokens before applying
+    # Insert our own markup for complete code/kbd/link tokens before applying
     # emphasis, so markup in a URL never changes the actual destination.
     tokens: list[str] = []
 
@@ -502,13 +725,15 @@ def _inline_markup(text: str) -> str:
     def inline(match: re.Match[str]) -> str:
         if code := match["code"]:
             return stash(f"<tt>{escape(code[1:-1], quote=False)}</tt>")
+        if kbd := match["kbd"]:
+            inner = kbd[5:-6].strip()
+            return stash(f"<tt><b>{escape(inner, quote=False)}</b></tt>")
         trailing = ""
         if bare := match["bare"]:
             if bare.lower().startswith(("http://", "https://")):
                 bare = bare.rstrip(".,;:!?\"'")
             while bare.endswith(")") and bare.count(")") > bare.count("("):
                 bare = bare[:-1]
-            # Outside the href, retain sentence punctuation.
             trailing = match["bare"][len(bare):]
             target = bare
         else:
@@ -525,9 +750,6 @@ def _inline_markup(text: str) -> str:
             label = f'<a href="{escape(target)}">{label}</a>'
         return stash(label) + trailing
 
-    # Strip the internal marker characters from model output before stashing.
-    # Escape only the prose between tokens. Token replacements already carry
-    # escaped text and hrefs.
     text = text.replace("\x00", "").replace("\x01", "")
     parts: list[str] = []
     cursor = 0

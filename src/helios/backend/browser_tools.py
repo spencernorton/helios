@@ -48,7 +48,13 @@ INSTRUCTIONS = (
     "Settings -> Tools -> Desktop OS navigation), use desktop_* tools. "
     "Files in your working folder and localhost are immediately available; "
     "remote sites, files outside the workspace, and desktop OS control ask "
-    "the user for approval first."
+    "the user for approval first. "
+    "Within chat replies, Helios also natively renders inline local images "
+    "(`![caption](path)`), `svg` illustrations, `mermaid` diagrams, `> [!NOTE]` "
+    "callouts, `<details>` sections, clickable folder links, and fenced "
+    "`helios-browser`, `helios-files`, `helios-chart`, `helios-metrics`, "
+    "`helios-steps`, `helios-tabs`, `helios-actions`, `helios-html`, and "
+    "`helios-card` blocks."
 )
 
 _TAB = {

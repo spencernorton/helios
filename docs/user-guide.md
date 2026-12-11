@@ -162,13 +162,36 @@ point at that file. A tool card that touched a file (Read, Write, Edit) has an
 open button that shows the file in the side pane.
 
 **Mockups and preview links.** Click a link in any reply to open a project
-file, local server, or web page in the side pane. Markdown image references
-open when clicked, and a relative file path starts in the chat's project.
-Click a mockup's link again to reload it in the same tab. If a page fails to
-load or its renderer closes, use **Retry** in the pane or **Open in your
-browser** in its toolbar. A saved file link works after restarting Helios as
-long as the file is still in place. Agents still need your permission to use
-external sites and files outside the project.
+file, local server, or web page in the side pane. Directory links open directly
+in your system file manager. Click a mockup's link again to reload it in the
+same tab. If a page fails to load or its renderer closes, use **Retry** in the
+pane or **Open in your browser** in its toolbar. A saved file link works after
+restarting Helios as long as the file is still in place. Agents still need your
+permission to use external sites and files outside the project.
+
+**Rich chat surfaces.** Any model in Helios can present rich content directly
+inside the chat window using standard Markdown or fenced `helios-*` blocks:
+
+- **Inline images and galleries:** standalone `![caption](path)` paragraphs
+  referencing local images render directly in the reply with an in-app lightbox
+  (zoom, gallery navigation, copy, open in the browser pane, reveal in Files).
+  Remote image URLs show as click-to-open link cards without unsolicited fetches.
+- **Illustrations and diagrams:** fenced `svg` blocks render as crisp vector
+  illustrations with a Preview/Source switcher and Auto/Light/Dark canvas
+  toggle; `mermaid` flowcharts and sequence diagrams and `helios-chart` blocks
+  (`hbar`, `bar`, `line`, `progress`) draw natively in Cairo and follow the
+  system theme and reduced-motion setting.
+- **Formatted text:** GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`,
+  `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), collapsible `<details>`
+  disclosures, task checklists, nested lists, strikethrough, `<kbd>` shortcuts,
+  horizontally scrollable wide tables, and a Preview button on `html` code blocks.
+- **Browser prompts, file links and agent cards:** fenced `helios-browser`
+  blocks show an in-chat browser prompt window (open in Helios Browser, open in
+  your external browser, reveal local files, or expand a lazy inline preview),
+  `helios-files` cards show live file/folder metadata with **Open Folder** /
+  **Reveal in Files** actions, and `helios-metrics`, `helios-steps`,
+  `helios-tabs`, `helios-actions`, `helios-html` (sandboxed offline CSP) and
+  `helios-card` cover structured summaries and follow-up controls.
 
 ## Permissions
 

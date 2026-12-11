@@ -51,3 +51,22 @@ def image_block(ref: ImageRef) -> dict | None:
     if path is None:
         return None
     return {"type": "image", "source": {"type": "path", "media_type": ref.media_type, "path": str(path)}}
+
+
+def cached_document_path(content: str, *, suffix: str = ".html") -> Path | None:
+    """Write a content-addressed preview document (HTML/SVG) to ``state_dir()/media``."""
+    raw = (content or "").encode("utf-8")
+    if not raw:
+        return None
+    ext = suffix if suffix.startswith(".") else f".{suffix}"
+    target = paths.state_dir() / "media" / f"{hashlib.sha256(raw).hexdigest()[:24]}{ext}"
+    if not target.exists():
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_bytes(raw)
+            tmp.replace(target)
+        except OSError as exc:
+            _log.warning("could not cache preview document: %s", exc)
+            return None
+    return target
