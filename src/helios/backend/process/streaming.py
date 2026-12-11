@@ -131,33 +131,39 @@ _Block = Block
 
 # ── live Markdown settling (T-1) ──
 
-#: Mirrors widgets.markdown._FENCE minus the language capture. Duplicated
+#: Mirrors widgets.markdown._FENCE minus the language/title captures. Duplicated
 #: rather than imported because markdown.py pulls in gi/GtkSource, which this
-#: module exists to stay clear of; test_message_bubble's parse-equivalence
+#: module exists to stay clear of; test_streaming's parse-equivalence
 #: test is the guard against the two drifting apart.
-_FENCE_RE = re.compile(r"^(`{3,}|~{3,})\s*[\w.+\-]*\s*$")
+_FENCE_RE = re.compile(r"^(?:(`{3,})\s*[^`\r\n]*|(~{3,})\s*[^\r\n]*)\s*$")
+_DETAILS_OPEN_RE = re.compile(r"^<details(?:\s+open)?\s*>\s*$", re.IGNORECASE)
+_DETAILS_CLOSE_RE = re.compile(r"^</details>\s*$", re.IGNORECASE)
 
 
 def stable_markdown_prefix(text: str) -> int:
     """Character offset up to which *text* is safe to render as finished
     Markdown: the end of the last blank line that is NOT inside an open code
-    fence. Every block form widgets.markdown._parse recognises (para, heading,
-    ul, ol, table, quote, rule) terminates at a blank line, and a fenced block
-    is the only one that spans one — so _parse(text[:n]) + _parse(text[n:])
+    fence or ``<details>`` block. Every other block form widgets.markdown._parse
+    recognises terminates at a blank line — so _parse(text[:n]) + _parse(text[n:])
     equals _parse(text) exactly. 0 when nothing has settled."""
     safe = offset = 0
     fence: str | None = None
+    details_depth = 0
     for line in text.splitlines(keepends=True):
         stripped = line.rstrip("\r\n")
         if fence is None:
             m = _FENCE_RE.match(stripped)
             if m:
-                fence = m.group(1)
-            elif not stripped.strip():
+                fence = m.group(1) or m.group(2)
+            elif _DETAILS_OPEN_RE.match(stripped.strip()):
+                details_depth += 1
+            elif details_depth > 0 and _DETAILS_CLOSE_RE.match(stripped.strip()):
+                details_depth -= 1
+            elif details_depth == 0 and not stripped.strip():
                 safe = offset + len(line)
         elif stripped.startswith(fence[0] * len(fence)) and stripped.strip().count(
             fence[0]
-        ) >= len(fence):
+        ) >= len(fence) and stripped.strip().replace(fence[0], "") == "":
             fence = None  # close condition copied verbatim from markdown.py
         offset += len(line)
     return safe

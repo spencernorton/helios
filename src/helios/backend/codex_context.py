@@ -32,7 +32,12 @@ PRESENTATION_POLICY = (
     "most one sentence per meaningful milestone; do not use progress updates "
     "to preview or repeat claims that belong in the final response. Keep the "
     "final response concise by default, while retaining material safety "
-    "warnings, blockers, unresolved risks, and decisions the user must make."
+    "warnings, blockers, unresolved risks, and decisions the user must make. "
+    "The Helios chat window natively renders inline local images (`![caption](path)`), "
+    "vector illustrations (`svg`), diagrams (`mermaid`), GitHub callouts (`> [!NOTE]`), "
+    "`<details>` disclosures, directory links, and structured `helios-*` cards "
+    "(`helios-browser`, `helios-files`, `helios-chart`, `helios-metrics`, "
+    "`helios-steps`, `helios-tabs`, `helios-actions`, `helios-html`, `helios-card`)."
 )
 
 

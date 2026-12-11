@@ -158,6 +158,70 @@ def _file_uri(text: str, cwd: str, query: str = "", fragment: str = "") -> str:
     return urlunsplit(("file", "", real, query, fragment))
 
 
+def resolve_local_file_or_dir(target: str, cwd: str = "") -> tuple[str, bool] | None:
+    """Resolve a local path, ``file://``, or ``helios-file://`` URI to ``(real_path, is_dir)``.
+
+    Returns ``None`` for remote URLs, ambiguous strings, or nonexistent paths.
+    Unlike :func:`resolve`, directories are accepted so file-browser links and
+    folder cards can open them in the system file manager.
+    """
+    text = (target or "").strip()
+    if not text or _AMBIGUOUS.search(text):
+        return None
+    lowered = text.lower()
+    if lowered.startswith(f"{SCHEME}://"):
+        original = delocalize(text)
+        if original == text:
+            return None
+        text = original
+        lowered = text.lower()
+    if lowered.startswith(("http://", "https://", "mailto:", "about:")):
+        return None
+    candidates: list[str] = []
+    if lowered.startswith("file://"):
+        parts = urlsplit(text)
+        if parts.netloc.lower() not in ("", "localhost"):
+            return None
+        candidates.append(unquote(parts.path))
+    elif _SCHEME.match(text):
+        return None
+    else:
+        candidates.append(text)
+        name, _, _ = text.partition("#")
+        name, _, _ = name.partition("?")
+        decoded = unquote(name)
+        if decoded != text:
+            candidates.append(decoded)
+
+    for raw in candidates:
+        if not raw or _AMBIGUOUS.search(raw):
+            continue
+        try:
+            path = Path(raw).expanduser()
+        except RuntimeError:
+            continue
+        if not path.is_absolute():
+            if not cwd:
+                continue
+            path = Path(cwd) / path
+        try:
+            if path.is_dir():
+                return os.path.realpath(path), True
+            if path.is_file():
+                return os.path.realpath(path), False
+        except OSError:
+            continue
+    return None
+
+
+def resolve_directory(target: str, cwd: str = "") -> str | None:
+    """Return the real path when *target* points at an existing local directory."""
+    resolved = resolve_local_file_or_dir(target, cwd)
+    if resolved is not None and resolved[1]:
+        return resolved[0]
+    return None
+
+
 def localize(url: str, cwd: str) -> str:
     """Serve a ``file://`` URL inside a free root through ``helios-file``."""
     parts = urlsplit(url)

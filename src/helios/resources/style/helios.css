@@ -2012,3 +2012,399 @@ paned > separator:hover {
 .helios-plan-dialog-step {
     padding: 10px 12px;
 }
+
+
+/* ── Rich chat surfaces (media, illustrations, browser/file prompts, cards) ── */
+
+@keyframes helios-rich-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+.helios-rich-enter {
+    animation: helios-rich-in 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-tabular {
+    font-variant-numeric: tabular-nums;
+}
+
+.helios-copy-confirmed {
+    color: @success_color;
+    transition: color 140ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-rich-card {
+    background-color: @view_bg_color;
+    border: 1px solid @borders;
+    border-radius: 10px;
+    margin: 4px 0;
+    transition:
+        border-color 220ms cubic-bezier(0.4, 0, 0.2, 1),
+        background-color 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-rich-header {
+    background-color: alpha(@view_fg_color, 0.035);
+    border-bottom: 1px solid @borders;
+    padding: 6px 10px;
+}
+
+.helios-rich-action-btn {
+    border-radius: 8px;
+    padding: 4px 10px;
+    min-height: 28px;
+    font-size: 0.9em;
+    transition:
+        background-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+        border-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+        color 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-rich-action-btn:focus-visible,
+.helios-media-stage:focus-visible,
+.helios-disclosure-toggle:focus-visible,
+.helios-segment-btn:focus-visible {
+    outline: 2px solid alpha(@accent_color, 0.55);
+    outline-offset: -2px;
+}
+
+.helios-rich-actions-row {
+    margin-top: 2px;
+}
+
+.helios-segment-btn {
+    min-height: 24px;
+    padding: 2px 9px;
+    border-radius: 7px;
+    font-size: 0.82em;
+    font-weight: 500;
+    transition:
+        background-color 140ms cubic-bezier(0.4, 0, 0.2, 1),
+        color 140ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-segment-btn:checked {
+    background-color: alpha(@accent_color, 0.16);
+    color: @view_fg_color;
+    font-weight: 600;
+}
+
+.helios-segment-btn:hover:not(:checked) {
+    background-color: alpha(@view_fg_color, 0.07);
+}
+
+/* Inline images, galleries, lightbox & SVG illustrations */
+
+.helios-media-stage {
+    padding: 8px;
+    border-radius: 0;
+    background-color: alpha(@view_fg_color, 0.02);
+    transition: background-color 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-media-stage:hover {
+    background-color: alpha(@accent_color, 0.06);
+}
+
+.helios-media-footer {
+    border-top: 1px solid @borders;
+    background-color: alpha(@view_fg_color, 0.025);
+    padding: 6px 10px;
+}
+
+.helios-media-fallback {
+    padding: 10px 12px;
+}
+
+.helios-gallery-tile {
+    background-color: alpha(@view_fg_color, 0.025);
+    border: 1px solid alpha(@view_fg_color, 0.08);
+    border-radius: 8px;
+}
+
+.helios-lightbox-picture {
+    margin: 16px;
+}
+
+.helios-lightbox-caption {
+    border-top: 1px solid @borders;
+    padding: 8px 14px;
+    background-color: alpha(@view_fg_color, 0.03);
+}
+
+.helios-svg-canvas {
+    padding: 6px;
+    transition: background-color 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-svg-canvas-auto {
+    background-color: transparent;
+}
+
+.helios-svg-canvas-light {
+    background-color: #f6f7f9;
+}
+
+.helios-svg-canvas-dark {
+    background-color: #1c1d22;
+}
+
+/* GitHub-style callouts */
+
+.helios-callout {
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin: 4px 0;
+    border: 1px solid alpha(@accent_color, 0.18);
+    border-left: 3px solid @accent_color;
+    background-color: alpha(@accent_color, 0.07);
+}
+
+.helios-callout-icon {
+    color: @accent_color;
+}
+
+.helios-callout-title {
+    color: @view_fg_color;
+}
+
+.helios-callout-tip,
+.helios-callout-success {
+    border-color: alpha(@success_color, 0.20);
+    border-left-color: @success_color;
+    background-color: alpha(@success_color, 0.07);
+}
+
+.helios-callout-tip .helios-callout-icon,
+.helios-callout-success .helios-callout-icon {
+    color: @success_color;
+}
+
+.helios-callout-important {
+    border-color: alpha(@helios_working, 0.22);
+    border-left-color: @helios_working;
+    background-color: alpha(@helios_working, 0.07);
+}
+
+.helios-callout-important .helios-callout-icon {
+    color: @helios_working;
+}
+
+.helios-callout-warning {
+    border-color: alpha(@warning_color, 0.24);
+    border-left-color: @warning_color;
+    background-color: alpha(@warning_color, 0.08);
+}
+
+.helios-callout-warning .helios-callout-icon {
+    color: @warning_color;
+}
+
+.helios-callout-caution,
+.helios-callout-error {
+    border-color: alpha(@error_color, 0.24);
+    border-left-color: @error_color;
+    background-color: alpha(@error_color, 0.08);
+}
+
+.helios-callout-caution .helios-callout-icon,
+.helios-callout-error .helios-callout-icon {
+    color: @error_color;
+}
+
+/* Collapsible disclosures (<details>) */
+
+.helios-disclosure-toggle {
+    padding: 8px 10px;
+    border-radius: 9px;
+    transition: background-color 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-disclosure-toggle:hover {
+    background-color: alpha(@view_fg_color, 0.05);
+}
+
+.helios-disclosure-body {
+    border-top: 1px solid @borders;
+    padding: 10px 12px;
+}
+
+/* Browser open prompt window & inline sandboxed preview */
+
+.helios-browser-prompt-icon {
+    color: @accent_color;
+}
+
+.helios-browser-prompt-body {
+    padding: 10px 12px;
+}
+
+.helios-browser-url-bar {
+    background-color: alpha(@view_fg_color, 0.045);
+    border: 1px solid alpha(@view_fg_color, 0.09);
+    border-radius: 8px;
+    padding: 5px 10px;
+}
+
+.helios-browser-thumb {
+    border-radius: 8px;
+    border: 1px solid @borders;
+}
+
+.helios-inline-preview-frame {
+    border-top: 1px solid @borders;
+    background-color: @view_bg_color;
+}
+
+.helios-inline-preview-gate {
+    padding: 10px 12px;
+    background-color: alpha(@view_fg_color, 0.025);
+}
+
+/* File browser open cards */
+
+.helios-file-row {
+    padding: 9px 12px;
+    transition: background-color 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.helios-file-row:hover {
+    background-color: alpha(@view_fg_color, 0.03);
+}
+
+.helios-file-missing {
+    opacity: 0.65;
+}
+
+.helios-file-icon-plate {
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 8px;
+    background-color: alpha(@accent_color, 0.11);
+    color: @accent_color;
+    padding: 0;
+}
+
+.helios-file-missing .helios-file-icon-plate {
+    background-color: alpha(@view_fg_color, 0.07);
+    color: alpha(@view_fg_color, 0.65);
+}
+
+/* Metrics tiles, semantic pills, steps, tabs, KV grid & generic cards */
+
+.helios-metric-tile {
+    border-radius: 8px;
+    padding: 10px 12px;
+    background-color: alpha(@view_fg_color, 0.035);
+    border: 1px solid alpha(@view_fg_color, 0.08);
+}
+
+.helios-tone-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-weight: 600;
+    color: @view_fg_color;
+    background-color: alpha(@view_fg_color, 0.09);
+    box-shadow: inset 0 0 0 1px alpha(@view_fg_color, 0.16);
+}
+
+.helios-tone-accent {
+    background-color: alpha(@accent_color, 0.15);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.40);
+}
+
+.helios-tone-success {
+    background-color: alpha(@success_color, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@success_color, 0.42);
+}
+
+.helios-tone-warning {
+    background-color: alpha(@warning_color, 0.18);
+    box-shadow: inset 0 0 0 1px alpha(@warning_color, 0.45);
+}
+
+.helios-tone-error {
+    background-color: alpha(@error_color, 0.16);
+    box-shadow: inset 0 0 0 1px alpha(@error_color, 0.42);
+}
+
+.helios-step-dot {
+    min-width: 10px;
+    min-height: 10px;
+    border-radius: 100%;
+    margin: 2px;
+    background-color: alpha(@view_fg_color, 0.28);
+}
+
+.helios-step-dot-active {
+    background-color: @accent_color;
+    box-shadow: 0 0 0 3px alpha(@accent_color, 0.22);
+}
+
+.helios-step-done .helios-step-icon {
+    color: @success_color;
+}
+
+.helios-step-warning .helios-step-icon {
+    color: @warning_color;
+}
+
+.helios-step-error .helios-step-icon {
+    color: @error_color;
+}
+
+.helios-tabs-bar {
+    padding: 0 2px;
+}
+
+.helios-card-tone-accent {
+    border-left: 3px solid @accent_color;
+}
+
+.helios-card-tone-success {
+    border-left: 3px solid @success_color;
+}
+
+.helios-card-tone-warning {
+    border-left: 3px solid @warning_color;
+}
+
+.helios-card-tone-error {
+    border-left: 3px solid @error_color;
+}
+
+.helios-kv-grid {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: alpha(@view_fg_color, 0.03);
+    border: 1px solid alpha(@view_fg_color, 0.07);
+}
+
+/* Task list checkboxes & table header polish */
+
+.helios-task-box {
+    min-width: 15px;
+    min-height: 15px;
+    border-radius: 4px;
+    padding: 2px;
+}
+
+.helios-task-open {
+    border: 1px solid alpha(@view_fg_color, 0.35);
+    background-color: transparent;
+}
+
+.helios-task-done {
+    border: 1px solid alpha(@success_color, 0.65);
+    background-color: alpha(@success_color, 0.18);
+    color: @success_color;
+}
+
+.helios-task-done-text {
+    opacity: 0.72;
+}
+
+.helios-markdown-table .helios-table-header {
+    background-color: alpha(@view_fg_color, 0.045);
+}

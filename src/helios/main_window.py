@@ -1209,11 +1209,20 @@ class MainWindow(
             act.connect("activate", cb)
             self.add_action(act)
             application.set_accels_for_action(f"win.{name}", accels)
-        # Replies, image thumbnails and tool cards can show a preview
-        # with activate_action("win.open-media", path) — no callback plumbing.
+        # Replies, image thumbnails, rich cards and tool cards can trigger
+        # browser/file/composer actions without callback plumbing.
         media = Gio.SimpleAction.new("open-media", GLib.VariantType.new("s"))
         media.connect("activate", lambda _a, param: self._open_in_pane(param.get_string()))
         self.add_action(media)
+        open_ext = Gio.SimpleAction.new("open-external", GLib.VariantType.new("s"))
+        open_ext.connect("activate", lambda _a, param: self._open_external_target(param.get_string()))
+        self.add_action(open_ext)
+        open_fm = Gio.SimpleAction.new("open-file-manager", GLib.VariantType.new("s"))
+        open_fm.connect("activate", lambda _a, param: self._open_in_file_manager(param.get_string()))
+        self.add_action(open_fm)
+        prefill = Gio.SimpleAction.new("prefill-composer", GLib.VariantType.new("s"))
+        prefill.connect("activate", lambda _a, param: self._prefill_composer(param.get_string()))
+        self.add_action(prefill)
         rewind_before = Gio.SimpleAction.new("rewind-before", GLib.VariantType.new("s"))
         rewind_before.connect("activate", lambda _a, p: self._rewind_before(p.get_string()))
         self.add_action(rewind_before)

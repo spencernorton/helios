@@ -41,8 +41,26 @@ def _load_atspi():
 class WindowBrowserMixin:
     """Per-chat browser pane and session D-Bus tool broker for MainWindow."""
 
+    def _active_chat_cwd(self) -> str:
+        browser = getattr(self, "_browser", None)
+        if browser is not None and callable(getattr(browser, "_cwd", None)):
+            cwd = browser._cwd()
+            if cwd:
+                return cwd
+        transcript = getattr(self, "_transcript", None)
+        return str(getattr(transcript, "_cwd", "") or "")
+
     def _open_in_pane(self, target: str) -> None:
-        """Open the preview from a transcript, attachment or terminal."""
+        """Open the preview from a transcript, attachment or terminal.
+
+        Directories open in the system file browser instead of failing as a
+        non-file browser target.
+        """
+        cwd = self._active_chat_cwd()
+        directory = browser_target.resolve_directory(target, cwd)
+        if directory is not None:
+            self._open_in_file_manager(directory)
+            return
         try:
             url = self._browser.resolve_target(target)
         except browser_target.TargetError as exc:
@@ -52,6 +70,61 @@ class WindowBrowserMixin:
             launch_external(self, url, self._toast)
             return
         self._browser.open(url, reuse=True)
+
+    def _open_external_target(self, target: str) -> None:
+        """Open a web URL or safe local document in the user's external browser/app."""
+        cwd = self._active_chat_cwd()
+        try:
+            resolved = browser_target.resolve(target, cwd)
+        except browser_target.TargetError as exc:
+            self._toast(str(exc))
+            return
+        launch_external(self, resolved, self._toast)
+
+    def _open_in_file_manager(self, target: str) -> None:
+        """Open a folder or highlight a file inside the desktop file browser."""
+        cwd = self._active_chat_cwd()
+        resolved = browser_target.resolve_local_file_or_dir(target, cwd)
+        if resolved is None:
+            self._toast(f"File or folder not found: {target}")
+            return
+        real_path, is_dir = resolved
+        gfile = Gio.File.new_for_path(real_path)
+        launcher = Gtk.FileLauncher.new(gfile)
+
+        # Pin the async callback so PyGObject cannot GC it mid-flight.
+        def _finished(source, result) -> None:
+            try:
+                if is_dir:
+                    source.launch_finish(result)
+                else:
+                    source.open_containing_folder_finish(result)
+            except GLib.Error as exc:
+                if not exc.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                    self._toast(f"Could not open Files: {exc.message}")
+            finally:
+                self._active_file_launchers.discard(_finished)
+
+        launchers = getattr(self, "_active_file_launchers", None)
+        if launchers is None:
+            launchers = set()
+            self._active_file_launchers = launchers
+        launchers.add(_finished)
+        if is_dir:
+            launcher.launch(self, None, _finished)
+        else:
+            launcher.open_containing_folder(self, None, _finished)
+
+    def _prefill_composer(self, text: str) -> None:
+        """Insert a suggested follow-up prompt into the composer without sending."""
+        composer = getattr(self, "_composer", None)
+        if composer is None or not text:
+            return
+        if getattr(composer, "_read_only", False):
+            self._toast("This conversation is read-only.")
+            return
+        composer.set_text(text)
+        composer.grab_input_focus()
 
     def _on_browser_toggle(self, button: Gtk.ToggleButton) -> None:
         shown = button.get_active()
