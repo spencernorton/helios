@@ -12,10 +12,12 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("GtkSource", "5")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk, GtkSource  # noqa: E402
+from gi.repository import Adw, GLib, Gtk, GtkSource  # noqa: E402
 
 from helios.backend import media  # noqa: E402
 from helios.backend.rich_chat import build_sandboxed_html_document  # noqa: E402
+from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
+from helios.widgets._signals import weak_callback  # noqa: E402
 
 
 # Common language aliases users write in fences vs the canonical GtkSource ID.
@@ -65,17 +67,10 @@ def _current_scheme() -> GtkSource.StyleScheme | None:
 
 
 # ── Centralized theme tracking ──────────────────────────────────────────
-# Every CodeBlock used to connect its own `notify::dark` handler against the
-# long-lived `Adw.StyleManager`, with a closure holding `self`. GTK4's
-# `destroy` signal isn't reliably fired for widgets removed via
-# `parent.remove()` (which the streaming bubble does on every flush), so
-# those connections leaked.
-#
-# Now there is ONE module-level handler. Each `CodeBlock` registers itself
-# in a `WeakSet`; when the widget is collected the registry auto-drops the
-# reference and the next theme flip simply skips it.
-
-_THEME_SUBSCRIBERS: weakref.WeakSet[CodeBlock] = weakref.WeakSet()
+# The native parent can keep a CodeBlock alive after Python drops its
+# wrapper. Subscribe the buffer held in its instance data instead. A single
+# style listener can then update every visible buffer without owning any.
+_THEME_SUBSCRIBERS: weakref.WeakSet[GtkSource.Buffer] = weakref.WeakSet()
 _THEME_LISTENER_INSTALLED = False
 
 
@@ -84,9 +79,9 @@ def _on_theme_changed(*_args) -> None:
     if scheme is None:
         return
     # Snapshot to a list — items can be GC'd mid-iteration.
-    for cb in list(_THEME_SUBSCRIBERS):
+    for buf in list(_THEME_SUBSCRIBERS):
         try:
-            cb._buf.set_style_scheme(scheme)
+            buf.set_style_scheme(scheme)
         except Exception:
             pass
 
@@ -130,14 +125,14 @@ class CodeBlock(Gtk.Box):
             preview_btn.set_tooltip_text("Preview HTML in Helios Browser")
             preview_btn.add_css_class("flat")
             preview_btn.add_css_class("circular")
-            preview_btn.connect("clicked", self._on_preview_html)
+            preview_btn.connect("clicked", weak_callback(self, type(self)._on_preview_html))
             header.append(preview_btn)
 
         copy_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
         copy_btn.set_tooltip_text("Copy code")
         copy_btn.add_css_class("flat")
         copy_btn.add_css_class("circular")
-        copy_btn.connect("clicked", self._on_copy)
+        copy_btn.connect("clicked", weak_callback(self, type(self)._on_copy))
         header.append(copy_btn)
 
         self.append(header)
@@ -176,7 +171,7 @@ class CodeBlock(Gtk.Box):
         # signal connection — the module-level listener handles every
         # CodeBlock through a WeakSet (see top of file).
         _ensure_theme_listener()
-        _THEME_SUBSCRIBERS.add(self)
+        _THEME_SUBSCRIBERS.add(buf)
 
     def _on_preview_html(self, btn: Gtk.Button) -> None:
         dark = bool(Adw.StyleManager.get_default().get_dark())
@@ -186,35 +181,4 @@ class CodeBlock(Gtk.Box):
             btn.activate_action("win.open-media", GLib.Variant.new_string(str(cached)))
 
     def _on_copy(self, btn: Gtk.Button) -> None:
-        display = Gdk.Display.get_default()
-        if display is None:
-            return
-        clip = display.get_clipboard()
-        clip.set(self._text)
-        btn.set_icon_name("object-select-symbolic")
-        btn.add_css_class("helios-copy-confirmed")
-        prev = getattr(btn, "_helios_copy_timer", 0)
-        if prev:
-            try:
-                GLib.source_remove(prev)
-            except Exception:
-                pass
-
-        def _restore() -> bool:
-            btn._helios_copy_timer = 0  # type: ignore[attr-defined]
-            btn.set_icon_name("edit-copy-symbolic")
-            btn.remove_css_class("helios-copy-confirmed")
-            return False
-
-        btn._helios_copy_timer = GLib.timeout_add(1200, _restore)  # type: ignore[attr-defined]
-        if not getattr(btn, "_helios_copy_cleanup_wired", False):
-            def _cleanup(_w) -> None:
-                tid = getattr(btn, "_helios_copy_timer", 0)
-                if tid:
-                    btn._helios_copy_timer = 0  # type: ignore[attr-defined]
-                    try:
-                        GLib.source_remove(tid)
-                    except Exception:
-                        pass
-            btn.connect("destroy", _cleanup)
-            btn._helios_copy_cleanup_wired = True  # type: ignore[attr-defined]
+        copy_text_with_feedback(btn, self._text)

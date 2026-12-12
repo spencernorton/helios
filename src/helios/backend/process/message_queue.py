@@ -25,6 +25,7 @@ and nothing auto-sends after an interrupt.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -32,6 +33,8 @@ from typing import Literal
 from helios.log import get_logger
 
 _log = get_logger("message-queue")
+
+QUIET_TURN_NOTICE_SECONDS = 20 * 60
 
 
 class RequiredPromptContextError(RuntimeError):
@@ -360,6 +363,11 @@ class UserMessageQueueMixin:
                 "The message was not sent."
             )
         self._execution_attempt_id = attempt_id
+        # Per-attempt progress excludes transport keepalives. A queued turn
+        # starts fresh even if the previous one spent hours waiting.
+        self.turn_progress_at = time.monotonic()
+        self._activity_state = ("", "")
+        self._activity_summary = ""
         self._execution_dispatch_recorded = False
         self._execution_dispatch_evidence = None
         self._execution_contribution_persistence_failed = False

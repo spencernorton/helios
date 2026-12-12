@@ -1063,3 +1063,33 @@ def test_files_changed_lists_only_edits_that_succeeded():
 
     bubble.attach_tool_result(ToolResult(tool_use_id="w1", content="File created"))
     assert line() == "Files changed: kept.py"
+
+
+@_skip_gtk
+@pytest.mark.parametrize("streaming", [False, True])
+def test_detached_bubble_releases_tool_and_text_widgets(streaming):
+    import gc
+
+    from helios.backend.process.streaming import Block, StreamingAssistant
+    from helios.widgets.message_bubble import MessageBubble, StreamingBubble
+
+    if not Gtk.init_check():
+        pytest.skip("no GTK display")
+    if streaming:
+        bubble = StreamingBubble()
+        bubble.update(StreamingAssistant(blocks=[
+            Block(type="tool_use", tool_use_name="Read", tool_use_id="u0"),
+            Block(type="text", text="Reply"),
+        ]))
+    else:
+        turn = _make_turn(1, 1)
+        turn.add("text", "Reply")
+        bubble = MessageBubble(turn)
+    parent = Gtk.Box()
+    parent.append(bubble)
+    ref = bubble.weak_ref()
+    bubble.shutdown()
+    parent.remove(bubble)
+    del bubble
+    gc.collect()
+    assert ref() is None

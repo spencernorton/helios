@@ -25,6 +25,7 @@ from pathlib import Path
 
 from helios.paths import bind_state_paths
 from helios.backend.transcript import (
+    session_content_kind,
     session_has_content,
     session_is_descendant_only,
     strip_injected_context,
@@ -598,12 +599,13 @@ def drop_empty_sessions(
     window before a new driver registers its id."""
     out: list[Session] = []
     for s in sessions:
-        if session_is_descendant_only(s.path):
+        kind = session_content_kind(s.path, sidebar=True)
+        if kind == "descendant":
             continue
         if (
             s.session_id in live_ids
             or (now - s.mtime) < grace_s
-            or session_has_content(s.path)
+            or kind != "empty"
         ):
             out.append(s)
     return out

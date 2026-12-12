@@ -263,3 +263,76 @@ def test_lightbox_dialog_opens_and_closes(tmp_path):
         dialog.force_close()
     finally:
         win.destroy()
+
+
+def test_removing_a_rich_reply_releases_nested_native_widgets():
+    import gc
+
+    from helios.widgets.code_block import _THEME_SUBSCRIBERS
+    from helios.widgets.rich_charts import _CANVAS_SUBSCRIBERS
+
+    _need_display()
+    turn = Turn(role="assistant")
+    turn.add("text", """<details>
+<summary>More</summary>
+
+Details
+</details>
+
+```python
+print(1)
+```
+
+```helios-chart
+{"chart":"bar","title":"Counts","data":[{"label":"A","value":1}]}
+```
+
+```mermaid
+flowchart LR
+ A --> B
+```
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="80" height="66"/></svg>
+```
+
+```helios-html
+<div>Hi</div>
+```
+
+```helios-browser
+title: Example
+url: https://example.com
+```""")
+    bubble = MessageBubble(turn)
+    parent = Gtk.Box()
+    parent.append(bubble)
+    refs = [(type(w).__name__, w.weak_ref()) for w in _walk(bubble)
+            if type(w).__module__.startswith("helios.")]
+    assert {"CodeBlock", "DisclosureCard", "ChartCard", "HtmlPreviewCard"} <= {n for n, _ in refs}
+    # The native parent alone now owns the reply. Both theme tracking and
+    # callbacks must keep working even when GTK recreates a Python wrapper.
+    del bubble
+    gc.collect()
+    assert all(ref()._buf in _THEME_SUBSCRIBERS for n, ref in refs if n == "CodeBlock")
+    assert all(ref() in _CANVAS_SUBSCRIBERS for n, ref in refs if n.endswith("Canvas"))
+    parent.get_first_child().shutdown()
+    parent.remove(parent.get_first_child())
+    gc.collect()
+    assert not [name for name, ref in refs if ref() is not None]
+
+
+def test_copy_feedback_preserves_custom_action_label_and_icon(monkeypatch):
+    from helios.backend.rich_chat import ActionItem
+    from helios.widgets.rich_cards import _build_action_button
+
+    _need_display()
+    button = _build_action_button(ActionItem("Copy", "copy", "text", icon="starred-symbolic"))
+    content = button.get_child()
+    restore = []
+    monkeypatch.setattr(GLib, "timeout_add", lambda ms, callback: restore.append(callback) or 1)
+    button.emit("clicked")
+    assert content.get_first_child().get_icon_name() == "object-select-symbolic"
+    assert restore.pop()() is False
+    assert content.get_first_child().get_icon_name() == "starred-symbolic"
+    assert button.get_child().get_last_child().get_text() == "Copy"

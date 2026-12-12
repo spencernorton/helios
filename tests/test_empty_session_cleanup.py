@@ -349,3 +349,29 @@ def test_sweep_collision_gets_suffix(monkeypatch, tmp_path):
     assert not f.exists()
     assert (archive_root / "-home-user" / "ghost.1.jsonl").exists()
     assert (archive_root / "-home-user" / "ghost.jsonl").exists()  # prior untouched
+
+
+def test_sidebar_reuses_only_unchanged_classifications_and_sweep_reads_afresh(monkeypatch, tmp_path):
+    from helios.backend import transcript
+
+    projects_dir, _ = _setup(monkeypatch, tmp_path)
+    path = _write_sidecar(projects_dir / "-home-user", "empty")
+    sessions = P.discover_local_sessions()
+    scans = []
+    original = transcript._content_kind
+
+    def scan(file):
+        scans.append(file)
+        return original(file)
+
+    monkeypatch.setattr(transcript, "_content_kind", scan)
+    for _ in range(2):
+        assert not P.drop_empty_sessions(sessions, live_ids=set(), now=_NOW)
+    assert scans == [path]
+    assert not session_has_content(path)
+    assert scans == [path, path]
+    path.write_text(_sidechain_line() + "\n")
+    assert not P.drop_empty_sessions(sessions, live_ids={"empty"}, now=_NOW)
+    with path.open("a") as f:
+        f.write(_user_line() + "\n")
+    assert P.drop_empty_sessions(sessions, live_ids=set(), now=_NOW) == sessions

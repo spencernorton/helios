@@ -256,6 +256,11 @@ class ActivityIndicator(Gtk.Revealer):
             return
 
         first_reveal = not self.get_reveal_child()
+        if not first_reveal and state == self._state:
+            # A stream may emit hundreds of deltas with the same activity.
+            # Keep the thinking verb and timers, update only changed detail.
+            self._detail.set_text(_shorten(detail, 80))
+            return
         if first_reveal:
             self._turn_started = time.monotonic()
             self._token_estimate = 0

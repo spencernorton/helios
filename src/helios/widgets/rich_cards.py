@@ -34,13 +34,11 @@ from helios.backend.rich_chat import (  # noqa: E402
     inspect_file_item,
     resolve_local_image,
 )
+from helios.widgets._clipboard import copy_text_with_feedback, flash_copied  # noqa: E402
+from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, FAST_MS  # noqa: E402
 from helios.widgets.code_block import CodeBlock  # noqa: E402
-from helios.widgets.rich_media import (  # noqa: E402
-    copy_text_with_feedback,
-    flash_copied,
-    load_scaled_image,
-)
+from helios.widgets.rich_media import load_scaled_image  # noqa: E402
 
 BodyRenderer = Callable[[str], Gtk.Widget]
 
@@ -107,36 +105,12 @@ def _build_action_button(action: ActionItem) -> Gtk.Button:
         )
     elif action.kind == "copy":
         btn.set_tooltip_text("Copy to clipboard")
-        def _on_copy(b: Gtk.Button, text: str = action.target, ic=icon, original=_action_icon(action)) -> None:
-            display = b.get_display()
-            if display is not None and text:
-                display.get_clipboard().set(text)
-                ic.set_from_icon_name("object-select-symbolic")
-                b.add_css_class("helios-copy-confirmed")
-                prev = getattr(b, "_helios_copy_timer", 0)
-                if prev:
-                    try:
-                        GLib.source_remove(prev)
-                    except Exception:
-                        pass
-                def _reset() -> bool:
-                    b._helios_copy_timer = 0  # type: ignore[attr-defined]
-                    ic.set_from_icon_name(original)
-                    b.remove_css_class("helios-copy-confirmed")
-                    return False
-                b._helios_copy_timer = GLib.timeout_add(1200, _reset)  # type: ignore[attr-defined]
-                if not getattr(b, "_helios_copy_cleanup_wired", False):
-                    def _cleanup(_w) -> None:
-                        tid = getattr(b, "_helios_copy_timer", 0)
-                        if tid:
-                            b._helios_copy_timer = 0  # type: ignore[attr-defined]
-                            try:
-                                GLib.source_remove(tid)
-                            except Exception:
-                                pass
-                    b.connect("destroy", _cleanup)
-                    b._helios_copy_cleanup_wired = True  # type: ignore[attr-defined]
-        btn.connect("clicked", _on_copy)
+        btn.connect(
+            "clicked",
+            lambda b: copy_text_with_feedback(
+                b, action.target, icon=icon, restore_icon=_action_icon(action)
+            ),
+        )
     elif action.kind == "composer":
         btn.set_tooltip_text("Insert prompt into composer")
         btn.connect(
@@ -236,7 +210,7 @@ class DisclosureCard(Gtk.Box):
         self._revealer.set_child(self._body_wrap)
         self.append(self._revealer)
 
-        toggle.connect("toggled", self._on_toggled)
+        toggle.connect("toggled", weak_callback(self, type(self)._on_toggled))
         if block.open_default:
             toggle.set_active(True)
 
@@ -415,7 +389,7 @@ class BrowserPromptCard(Gtk.Box):
             preview_toggle.add_css_class("flat")
             preview_toggle.add_css_class("helios-rich-action-btn")
             preview_toggle.set_tooltip_text("Expand an inline browser preview inside chat")
-            preview_toggle.connect("toggled", self._on_preview_toggled)
+            preview_toggle.connect("toggled", weak_callback(self, type(self)._on_preview_toggled))
             actions_box.append(preview_toggle)
             self._preview_toggle = preview_toggle
         else:
@@ -464,7 +438,7 @@ class BrowserPromptCard(Gtk.Box):
             gate.append(msg)
             load_btn = Gtk.Button(label="Load Preview")
             load_btn.add_css_class("suggested-action")
-            load_btn.connect("clicked", lambda *_: self._mount_webview(resolved))
+            load_btn.connect("clicked", weak_callback(self, lambda owner, *_: owner._mount_webview(resolved)))
             gate.append(load_btn)
             self._preview_slot.append(gate)
             return
@@ -1000,7 +974,7 @@ class HtmlPreviewCard(Gtk.Box):
         pane_btn.add_css_class("flat")
         pane_btn.add_css_class("circular")
         pane_btn.set_tooltip_text("Open in Helios Browser")
-        pane_btn.connect("clicked", self._on_open_in_pane)
+        pane_btn.connect("clicked", weak_callback(self, type(self)._on_open_in_pane))
         header.append(pane_btn)
 
         copy_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
@@ -1060,12 +1034,12 @@ class HtmlPreviewCard(Gtk.Box):
             run_btn = Gtk.Button(label="Render Inline")
             run_btn.add_css_class("suggested-action")
             run_btn.add_css_class("helios-rich-action-btn")
-            run_btn.connect("clicked", lambda *_: self._mount_sandboxed_webview())
+            run_btn.connect("clicked", weak_callback(self, lambda owner, *_: owner._mount_sandboxed_webview()))
             box.append(run_btn)
 
         open_btn = Gtk.Button(label="Open in Browser")
         open_btn.add_css_class("helios-rich-action-btn")
-        open_btn.connect("clicked", self._on_open_in_pane)
+        open_btn.connect("clicked", weak_callback(self, type(self)._on_open_in_pane))
         box.append(open_btn)
         self._preview_container.append(box)
 

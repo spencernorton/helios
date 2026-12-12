@@ -84,3 +84,28 @@ def test_sidebar_dot_follows_the_driver_not_a_mid_turn_tail():
     ready = SessionStatus(STATE_READY, 0.0)
     SessionList._apply_status_updates(fake, 1, {"mine": ready, "other": ready}, {})
     assert painted == {"mine": STATE_WORKING}
+
+
+def test_live_idle_driver_overrides_a_stale_working_tail():
+    from types import SimpleNamespace
+
+    from helios.backend.session_state import STATE_READY, STATE_WORKING, SessionStatus
+    from helios.widgets.session_list import _driver_status
+
+    live = {"old", "current"}
+    group = SimpleNamespace(member_session_ids=("old", "current"))
+    tail = SessionStatus(STATE_WORKING, 12.5)
+    assert _driver_status("current", tail, group, live, set()) == SessionStatus(STATE_READY, 12.5)
+    assert _driver_status("external", tail, None, live, set()) == tail
+    assert _driver_status("current", tail, None, live, None) == tail
+    ready = SessionStatus(STATE_READY, 12.5)
+    assert _driver_status("current", ready, group, live, {"old"}) == tail
+
+
+def test_initializing_resume_remains_working_until_registered():
+    driver = FakeDriver("")
+    driver.is_initializing = True
+    driver._resume_session_id = "resuming"
+    manager = DriverManager(max_live=2, idle_seconds=60)
+    manager.starting = driver
+    assert working_session_ids(manager) == {"resuming"}

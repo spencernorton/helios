@@ -186,3 +186,16 @@ def test_cancelled_response_removes_nothing(tmp_path):
     owner = types.SimpleNamespace(emit=lambda *_a: pytest.fail("nothing to emit"))
     SL.SessionList._on_delete_response(owner, None, "cancel", [session])
     assert session.path.exists()
+
+
+def test_retired_row_is_collectible(tmp_path):
+    import gc
+
+    row, _ = _row(tmp_path)
+    box = Gtk.ListBox()
+    box.append(row)
+    ref = row.weak_ref()
+    box.remove(row)
+    del row
+    gc.collect()
+    assert ref() is None

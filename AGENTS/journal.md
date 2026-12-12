@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-12 — Keep quiet turns visible and reduce repeated work
+
+- Preserve live activity and waiting explanations across chat switches. Show prolonged silence without ending a turn or replaying a prompt. Restore the pending Antigravity response when its background work keeps the turn open.
+- Keep Claude's output readers draining after malformed frames. Share buffered reads, checked input writes and common process state across the three drivers that require native delivery acknowledgment.
+- Cache bounded sidebar facts by transcript revision, refresh provider evidence and keep archival checks uncached. Prefer the live driver's current state when the transcript tail is stale.
+- Let GTK release retired rows, messages and rich content while preserving lazy tool expansion and theme changes. Avoid wrapping very long Shared Context lines and keep full-entry copying intact.
+
 ## 2026-12-11 — Prepare release 0.130.0
 
 - Bump the package version to `0.130.0` and document the rich inline chat surfaces, inline media/lightbox, SVG/Mermaid/Cairo visualizations, browser prompt windows, and file browser open links.

@@ -69,6 +69,13 @@ when a background session is waiting on an answer or an approval. That dialog
 is not raised over the chat you are in: the row's dot changes, a desktop
 notification is posted, and the dialog opens when you switch to that session.
 
+**Waiting for a reply.** After about 20 minutes without progress, a running
+turn shows *Waiting*. Switching away and back keeps the explanation visible.
+Antigravity can report unfinished background work sooner, even when its
+answer is already readable. New progress clears the warning. Helios keeps
+the turn open and never resends a message because of silence. If you want
+to cancel the turn, use `Esc` in that chat.
+
 **Archive.** Local sessions whose transcript is older than four days are moved
 (never deleted) from `~/.claude/projects/<encoded-cwd>/` to
 `~/.helios/session-archive/<encoded-cwd>/<id>.jsonl`, 15 s after launch and

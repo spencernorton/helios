@@ -20,6 +20,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 from helios.backend.media import media_path  # noqa: E402
 from helios.backend.transcript import ImageRef  # noqa: E402
+from helios.widgets._signals import weak_callback  # noqa: E402
 
 THUMB_HEIGHT = 140
 
@@ -93,9 +94,9 @@ class ImageStrip(Gtk.FlowBox):
         button.add_css_class("flat")
         button.add_css_class("helios-image-thumb")
         button.set_tooltip_text(f"{width}×{height} — click to open, right-click to copy")
-        button.connect("clicked", lambda *_: self._open(ref))
+        button.connect("clicked", weak_callback(self, lambda owner, *_: owner._open(ref)))
         menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        menu.connect("pressed", lambda *_: self._copy(ref))
+        menu.connect("pressed", weak_callback(self, lambda owner, *_: owner._copy(ref)))
         button.add_controller(menu)
         self.append(button)
         self.count += 1

@@ -378,7 +378,13 @@ def _is_working(driver: Driver) -> bool:
 
 
 def working_session_ids(manager: "DriverManager") -> set[str]:
-    return {sid for sid, driver in manager.live.items() if _is_working(driver)}
+    ids = {sid for sid, driver in manager.live.items() if _is_working(driver)}
+    # During resume the transcript can be visible before registration.
+    for driver in manager.drivers_for_shutdown():
+        if getattr(driver, "is_initializing", False):
+            if sid := _driver_expected_session_id(driver):
+                ids.add(sid)
+    return ids
 
 
 def _end_input_quietly(driver: Driver) -> None:

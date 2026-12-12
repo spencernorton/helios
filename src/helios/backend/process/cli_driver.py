@@ -200,8 +200,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
     display_name = "claude"
     provider = "anthropic"
 
-    # Tolerate sporadic undecodable stdout lines, but give up (surface an
-    # error) once they're relentless — that's a broken pipe, not a bad byte.
+    # Bound retries of I/O errors that may not consume any bytes.
     _MAX_STDOUT_ERRORS = 20
 
     __gsignals__ = {
@@ -365,7 +364,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         self._stdin: Gio.OutputStream | None = None
         self._stdout: Gio.DataInputStream | None = None
         self._stderr: Gio.DataInputStream | None = None
-        # Consecutive stdout decode/read errors; reset on any good read.
+        # Consecutive stdout I/O errors, reset when a line is consumed.
         self._stdout_err_count = 0
 
         self._streaming: StreamingAssistant | None = None
@@ -2675,11 +2674,12 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         try:
             line, _len = src.read_line_finish_utf8(res)
         except GLib.Error as e:
-            # A single undecodable line (e.g. a tool dumping a non-UTF-8 byte)
-            # must not permanently stall the stream — the old code returned
-            # here without rescheduling, leaving the session hung mid-reply.
-            # Skip it and keep reading; bail out only if errors are relentless
-            # (a genuine broken pipe) to avoid a hot loop.
+            # GIO consumed a whole line before rejecting its encoding.
+            # Keep draining even after a burst of consecutive bad lines.
+            if e.matches(GLib.convert_error_quark(), GLib.ConvertError.ILLEGAL_SEQUENCE):
+                self._stdout_err_count = 0
+                self._read_next_stdout_line()
+                return
             self._stdout_err_count += 1
             if self._stdout_err_count > self._MAX_STDOUT_ERRORS:
                 self.emit("error", f"stdout read failed: {e.message}")
@@ -2691,17 +2691,11 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         if line is None:
             # EOF — wait for exit callback
             return
-        line = line.strip()
-        if line:
-            if _HELIOS_DEBUG:
-                try:
-                    _o = json.loads(line)
-                    _dbg(f"stdout type={_o.get('type')} subtype={_o.get('subtype')}")
-                except json.JSONDecodeError:
-                    _dbg(f"stdout NON-JSON: {line[:120]!r}")
-            self._handle_stdout_line(line)
-        # Continue reading.
-        self._read_next_stdout_line()
+        try:
+            if line:
+                self._handle_stdout_line(line)
+        finally:
+            self._read_next_stdout_line()
 
     def _read_next_stderr_line(self) -> None:
         if self._stderr is None:
@@ -2715,7 +2709,11 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
             return
         try:
             line, _len = src.read_line_finish_utf8(res)
-        except GLib.Error:
+        except GLib.Error as exc:
+            # Stopping here on invalid UTF-8 lets the child fill stderr
+            # and block before it can write the terminal record to stdout.
+            if exc.matches(GLib.convert_error_quark(), GLib.ConvertError.ILLEGAL_SEQUENCE):
+                self._read_next_stderr_line()
             return
         if line is None:
             return
@@ -2827,8 +2825,12 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         self.last_activity = time.monotonic()
         try:
             obj = json.loads(line)
-        except json.JSONDecodeError:
-            return  # ignore garbage; subprocess sometimes prints stray text
+        except (ValueError, RecursionError):
+            return  # malformed JSON or a decoder size/depth limit
+        if not isinstance(obj, dict):
+            return
+        if _HELIOS_DEBUG:
+            _dbg(f"stdout type={obj.get('type')} subtype={obj.get('subtype')}")
         try:
             self._dispatch_record(obj)
         except Exception:
@@ -2838,7 +2840,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
             # shown. Log it and keep streaming.
             _log.exception(
                 "error handling stdout record (type=%r)",
-                obj.get("type") if isinstance(obj, dict) else None,
+                obj.get("type"),
             )
 
     def _dispatch_record(self, obj: dict) -> None:

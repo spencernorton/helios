@@ -27,6 +27,8 @@ from helios.backend.rich_chat import (  # noqa: E402
     format_byte_size,
     resolve_local_image,
 )
+from helios.widgets._clipboard import copy_text_with_feedback, flash_copied  # noqa: E402
+from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS  # noqa: E402
 from helios.widgets.code_block import CodeBlock  # noqa: E402
 
@@ -133,45 +135,6 @@ def load_svg_texture(
     except (GLib.Error, ValueError):
         pass
     return pixbuf_to_texture(base), disp_w, disp_h, nat_w, nat_h
-
-
-def flash_copied(button: Gtk.Button, *, restore_icon: str = "edit-copy-symbolic") -> None:
-    """Brief checkmark confirmation on a copy button, safely cancelling on destroy."""
-    prev_timer = getattr(button, "_helios_copy_timer", 0)
-    if prev_timer:
-        try:
-            GLib.source_remove(prev_timer)
-        except Exception:
-            pass
-    button.set_icon_name("object-select-symbolic")
-    button.add_css_class("helios-copy-confirmed")
-
-    def _restore() -> bool:
-        button._helios_copy_timer = 0  # type: ignore[attr-defined]
-        button.set_icon_name(restore_icon)
-        button.remove_css_class("helios-copy-confirmed")
-        return False
-
-    timer_id = GLib.timeout_add(1200, _restore)
-    button._helios_copy_timer = timer_id  # type: ignore[attr-defined]
-    if not getattr(button, "_helios_copy_cleanup_wired", False):
-        def _cleanup(_w) -> None:
-            tid = getattr(button, "_helios_copy_timer", 0)
-            if tid:
-                button._helios_copy_timer = 0  # type: ignore[attr-defined]
-                try:
-                    GLib.source_remove(tid)
-                except Exception:
-                    pass
-        button.connect("destroy", _cleanup)
-        button._helios_copy_cleanup_wired = True  # type: ignore[attr-defined]
-
-
-def copy_text_with_feedback(button: Gtk.Button, text: str) -> None:
-    display = Gdk.Display.get_default()
-    if display is not None and text:
-        display.get_clipboard().set(text)
-        flash_copied(button)
 
 
 def copy_texture_with_feedback(button: Gtk.Button, texture_fn: Callable[[], Gdk.Texture | None]) -> None:
@@ -761,14 +724,14 @@ class SvgIllustrationCard(Gtk.Box):
             zoom_btn.add_css_class("flat")
             zoom_btn.add_css_class("circular")
             zoom_btn.set_tooltip_text("Expand illustration")
-            zoom_btn.connect("clicked", self._on_expand)
+            zoom_btn.connect("clicked", weak_callback(self, type(self)._on_expand))
             header.append(zoom_btn)
 
         pane_btn = Gtk.Button.new_from_icon_name("web-browser-symbolic")
         pane_btn.add_css_class("flat")
         pane_btn.add_css_class("circular")
         pane_btn.set_tooltip_text("Open SVG in Helios Browser")
-        pane_btn.connect("clicked", self._on_open_in_pane)
+        pane_btn.connect("clicked", weak_callback(self, type(self)._on_open_in_pane))
         header.append(pane_btn)
 
         copy_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
@@ -802,7 +765,7 @@ class SvgIllustrationCard(Gtk.Box):
             stage_btn = Gtk.Button(child=pic)
             stage_btn.add_css_class("flat")
             stage_btn.add_css_class("helios-media-stage")
-            stage_btn.connect("clicked", self._on_expand)
+            stage_btn.connect("clicked", weak_callback(self, type(self)._on_expand))
             stage_wrap.append(stage_btn)
         else:
             err = Gtk.Label(label="Could not rasterize SVG preview; showing source.", xalign=0)
@@ -840,7 +803,7 @@ class SvgIllustrationCard(Gtk.Box):
             if b.get_active()
             else None,
         )
-        canvas_btn.connect("clicked", self._on_cycle_canvas)
+        canvas_btn.connect("clicked", weak_callback(self, type(self)._on_cycle_canvas))
         self.append(stack)
 
     def _on_cycle_canvas(self, _btn: Gtk.Button) -> None:

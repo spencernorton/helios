@@ -35,7 +35,7 @@ from helios.backend.process.child_registry import (
     wake_if_stopped,
 )
 from helios.backend.process.env_scrub import NORVI_TRACKER_ENV, scrubbed_child_env
-from helios.backend.process.acknowledged_delivery import AcknowledgedDeliveryMixin
+from helios.backend.process.acknowledged_delivery import JsonRpcDeliveryMixin
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
     ExecutionTerminalEvidence, MessageDelivery, PreparedPrompt, RequiredPromptContextError,
@@ -163,7 +163,7 @@ class KimiDriverSpawnError(RuntimeError):
     pass
 
 
-class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
+class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
     display_name = "kimi"
     provider = "kimi"
 
@@ -238,90 +238,15 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         self._mcp_servers: list[dict[str, Any]] = []
 
     @property
-    def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
-
-    @property
-    def is_busy(self) -> bool:
-        return self._is_busy
-
-    @property
-    def is_initializing(self) -> bool:
-        return self.is_running and not self._session_id and not self._stopped and not self._accounting_failed
-
-    @property
-    def is_accepting_input(self) -> bool:
-        return self._accepting_input and not self._stopped and not self._accounting_failed and self.is_running
-
-    @property
-    def session_id(self) -> str:
-        return self._session_id
-
-    @property
-    def cwd(self) -> str:
-        return self._cwd
-
-    @property
-    def model(self) -> str:
-        return self._model
-
-    @property
-    def permission_mode(self) -> str:
-        return self._permission_mode
-
-    @property
-    def live_session_id(self) -> str:
-        return self._session_id
-
-    @property
-    def last_activity(self) -> float:
-        return self._last_activity
-
-    @property
-    def effort_key(self) -> str:
-        return self._effort
-
-    @property
     def observed_agent_root_turn_id(self) -> str:
         return self._root_turn_id
 
     def observed_agent_snapshot(self) -> dict:
         return copy.deepcopy(self._agents)
 
-    def _send(self, method: str, params: dict | None = None, *, notify: bool = False) -> bool:
-        if not self._proc or not self._proc.stdin:
-            return False
-        message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            message["params"] = params
-        if not notify:
-            self._rpc_seq += 1
-            message["id"] = self._rpc_seq
-            self._pending_rpc[self._rpc_seq] = method
-        return self._write(message)
-
-    def _respond(self, request_id: Any, result: Any) -> bool:
-        return self._write({"jsonrpc": "2.0", "id": request_id, "result": result})
-
     def _respond_error(self, request_id: Any, code: int, message: str) -> bool:
         return self._write({"jsonrpc": "2.0", "id": request_id,
                             "error": {"code": code, "message": message}})
-
-    def _write(self, message: dict) -> bool:
-        if not self._proc or not self._proc.stdin:
-            return False
-        line = (json.dumps(message) + "\n").encode()
-        try:
-            offset = 0
-            while offset < len(line):
-                written = self._proc.stdin.write(line[offset:])
-                if not isinstance(written, int) or written <= 0:
-                    raise OSError("incomplete input write")
-                offset += written
-            self._proc.stdin.flush()
-        except (OSError, ValueError):
-            return False
-        return True
 
     @staticmethod
     def _notify(callback, success: bool, detail: str = "") -> None:
@@ -1042,14 +967,6 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
         self.emit("error", message)
         self.stop()
 
-    def _read_stderr(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stderr is None:
-            return
-        for line in proc.stderr:
-            detail, _ = scrub_sensitive(line.decode("utf-8", errors="replace"))
-            self._stderr = (self._stderr + detail)[-4000:]
-
     def stop(self, *, interrupt: bool = True) -> None:
         self._stopped = True
         self._accepting_input = False
@@ -1161,15 +1078,6 @@ class KimiAcpDriver(AcknowledgedDeliveryMixin, GObject.Object):
 
     def stop_task(self, actor_id: str) -> bool:
         return False
-
-    def end_input(self) -> None:
-        self._accepting_input = False
-        self._finish_predispatch_attempt()
-        if self._proc is not None and self._proc.stdin is not None:
-            try:
-                self._proc.stdin.close()
-            except OSError:
-                pass
 
     def _on_exit(self, code: int) -> bool:
         self._accepting_input = False

@@ -25,8 +25,8 @@ For each session we want two facts:
         "idle"              -- no bound process; last record is a clean
                                 `result`, conversation finished
 
-We only read the last ~64 KB of each JSONL — sessions can be megabytes and
-we just need to look at the tail. The full scan would block the UI.
+Read a bounded tail of each changed JSONL and cache only its status and
+timestamp. A live driver can override this estimate in the sidebar.
 """
 
 from __future__ import annotations
@@ -35,10 +35,12 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
 from helios.backend.projects import Session
+from helios.backend.transcript import TranscriptRevision, transcript_revision
 
 
 # How much of each transcript we'll scan from the end. We read backward in
@@ -76,11 +78,13 @@ def status_for(session: Session, active_ids: set[str]) -> SessionStatus:
     `claude` process. Pass {} to skip active-process detection.
     """
     bound = session.session_id in active_ids
-    state, last_resp = _scan_tail(session.path, bound=bound)
-    if bound and not last_resp:
-        # Working/ready sessions still need a sort timestamp even if the tail
-        # has no visible assistant text yet (e.g. just-sent turn).
-        last_resp = _parse_tail_response_ts(session.path)
+    try:
+        revision = transcript_revision(session.path)
+        state, last_resp = _scan_tail(session.path, revision, bound=bound)
+        if bound and not last_resp:
+            last_resp = revision.mtime_ns / 1_000_000_000  # no answer timestamp yet
+    except OSError:
+        state, last_resp = (STATE_WORKING if bound else STATE_IDLE), 0.0
     return SessionStatus(state=state, last_response_at=last_resp)
 
 
@@ -97,19 +101,26 @@ def context_fill_for(session: Session) -> int:
     marker and carries no contextWindow, so callers must derive the window
     separately (and bump to 1M when the fill exceeds the base 200K window).
     """
-    for rec in reversed(_read_tail_records(session.path)):
+    try:
+        records = _read_tail_records(session.path)
+    except OSError:
+        return 0
+    for rec in reversed(records):
         if rec.get("type") != "assistant":
             continue
         msg = rec.get("message") or {}
         if msg.get("model") in (None, "<synthetic>"):
             continue
-        u = msg.get("usage") or {}
-        used = (
-            int(u.get("input_tokens") or 0)
-            + int(u.get("cache_read_input_tokens") or 0)
-            + int(u.get("cache_creation_input_tokens") or 0)
-            + int(u.get("output_tokens") or 0)
-        )
+        u = msg.get("usage")
+        if not isinstance(u, dict):
+            continue
+        try:
+            used = sum(int(u.get(key) or 0) for key in (
+                "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+                "output_tokens",
+            ))
+        except (TypeError, ValueError, OverflowError):
+            continue
         if used > 0:
             return used
     return 0
@@ -137,21 +148,21 @@ class LinuxProcActiveSessionProbe:
 
     def detect(self) -> set[str]:
         ids: set[str] = set()
-        proc = Path("/proc")
-        if not proc.is_dir():
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
             return ids
 
-        for entry in proc.iterdir():
-            if not entry.name.isdigit():
+        for pid in entries:
+            if not pid.isdigit():
                 continue
             try:
-                comm = (entry / "comm").read_text(errors="replace").strip()
-            except OSError:
-                continue
-            if not comm.startswith("claude"):
-                continue
-            try:
-                raw = (entry / "cmdline").read_bytes()
+                # One bounded binary read per process. Building a Path and
+                # text decoder per PID dominated idle sidebar refreshes.
+                with open(f"/proc/{pid}/comm", "rb", buffering=0) as comm:
+                    if comm.read(6) != b"claude":
+                        continue
+                raw = Path(f"/proc/{pid}/cmdline").read_bytes()
             except OSError:
                 continue
             argv = [a for a in raw.split(b"\x00") if a]
@@ -190,7 +201,8 @@ def discover_active_session_ids(
 # ── Internals ────────────────────────────────────────────────────────────
 
 
-def _scan_tail(path: Path, *, bound: bool = False) -> tuple[str, float]:
+@lru_cache(maxsize=4096)
+def _scan_tail(path: Path, revision: TranscriptRevision, *, bound: bool) -> tuple[str, float]:
     """Return (state, last_response_timestamp).
 
     `bound` is True when a live `claude` process is attached to this session.
@@ -203,7 +215,7 @@ def _scan_tail(path: Path, *, bound: bool = False) -> tuple[str, float]:
 
     The errored classification is the same either way.
     """
-    records = _read_tail_records(path)
+    records = _read_tail_records(path, size=revision.size)
     if not records:
         # A bound process with an empty/just-created transcript is spinning up
         # a turn; treat it as working rather than idle.
@@ -276,72 +288,35 @@ def _scan_tail(path: Path, *, bound: bool = False) -> tuple[str, float]:
     return (STATE_WORKING if bound else STATE_IDLE), last_response_ts
 
 
-def _read_tail_records(path: Path) -> list[dict]:
-    """Return up to the last `TAIL_MIN_RECORDS` complete JSONL records from
-    the file, scanning backward in chunks so we never accidentally drop the
-    final line just because it's huge.
+def _read_tail_records(path: Path, *, size: int | None = None) -> list[dict]:
+    """Read backwards to a record boundary with a strict byte budget.
 
-    Strategy:
-      1. Read `TAIL_CHUNK_BYTES` from the end into a buffer.
-      2. Walk the buffer back-to-front; collect complete lines (delimited by
-         `\\n`) until we have enough complete records.
-      3. If the first line in the buffer doesn't start at a newline AND we
-         haven't hit `TAIL_MAX_BYTES`, prepend another chunk and retry.
-
-    This is the "tac-with-budget" pattern. ~50µs for a 2MB file on SSD.
+    Count each chunk once, including for very large tool results. Only the
+    status and timestamp survive a sidebar refresh. An I/O error must escape
+    the cached scan so a temporary failure gets retried on the next tick.
     """
-    try:
-        size = path.stat().st_size
-    except OSError:
+    end = path.stat().st_size if size is None else size
+    if not end:
         return []
-    if size == 0:
-        return []
-
-    buf = b""
-    bytes_read = 0
-    leading_complete = False  # True once the buffer starts right after a \n
-
-    try:
-        with path.open("rb") as f:
-            while bytes_read < TAIL_MAX_BYTES and bytes_read < size:
-                step = min(TAIL_CHUNK_BYTES, size - bytes_read)
-                seek_to = size - bytes_read - step
-                f.seek(seek_to, os.SEEK_SET)
-                chunk = f.read(step)
-                buf = chunk + buf
-                bytes_read += step
-
-                # If our buffer either starts at byte 0 of the file OR the
-                # char before it (in the file) is a newline, the first line
-                # in `buf` is complete.
-                if seek_to == 0:
-                    leading_complete = True
-                else:
-                    f.seek(seek_to - 1, os.SEEK_SET)
-                    if f.read(1) == b"\n":
-                        leading_complete = True
-
-                # Count complete records (anything between two \n that
-                # parses as JSON). We don't actually parse here in the loop
-                # — that's the next step — but counting newlines gives us a
-                # cheap "do we have enough?" check.
-                #
-                # If the first byte of the buffer is *not* preceded by a
-                # newline, the first line is partial; subtract one from the
-                # newline count.
-                newlines = buf.count(b"\n")
-                complete_lines = newlines if leading_complete else max(0, newlines - 1)
-                if complete_lines >= TAIL_MIN_RECORDS:
-                    break
-    except OSError:
-        return []
-
-    # Now parse. If the leading line is partial, discard it; otherwise keep
-    # everything.
-    raw = buf
-    if not leading_complete:
-        nl = raw.find(b"\n")
-        raw = raw[nl + 1:] if nl != -1 else b""
+    floor = max(0, end - TAIL_MAX_BYTES)
+    chunks = []
+    newlines = 0
+    with path.open("rb") as stream:
+        while end > floor:
+            start = max(floor, end - TAIL_CHUNK_BYTES)
+            stream.seek(start)
+            chunk = stream.read(end - start)
+            chunks.append(chunk)
+            newlines += chunk.count(b"\n")
+            end = start
+            if newlines > TAIL_MIN_RECORDS:
+                break
+        if end:
+            stream.seek(end - 1)
+            partial = stream.read(1) != b"\n"
+    raw = b"".join(reversed(chunks))
+    if end and partial:
+        raw = raw.partition(b"\n")[2]
 
     records: list[dict] = []
     for line in raw.splitlines():
@@ -350,27 +325,15 @@ def _read_tail_records(path: Path) -> list[dict]:
             continue
         try:
             obj = json.loads(s)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             continue
-        if isinstance(obj, dict):
-            records.append(obj)
+        if not isinstance(obj, dict):
+            continue
+        if (obj.get("type") in ("user", "assistant")
+                and "message" in obj and not isinstance(obj["message"], dict)):
+            continue
+        records.append(obj)
     return records
-
-
-def _parse_tail_response_ts(path: Path) -> float:
-    """For sessions in the ACTIVE state we still want a sort timestamp."""
-    records = _read_tail_records(path)
-    for rec in reversed(records):
-        if rec.get("type") != "assistant":
-            continue
-        msg = rec.get("message") or {}
-        if _has_visible_text(msg.get("content")):
-            return _parse_ts(rec.get("timestamp"))
-    # Fall back to file mtime.
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
 
 
 def _assistant_ends_with_tool_use(content) -> bool:
@@ -392,7 +355,7 @@ def _has_visible_text(content) -> bool:
     if isinstance(content, list):
         for blk in content:
             if isinstance(blk, dict) and blk.get("type") == "text":
-                if (blk.get("text") or "").strip():
+                if isinstance(blk.get("text"), str) and blk["text"].strip():
                     return True
     return False
 

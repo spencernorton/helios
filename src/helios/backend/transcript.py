@@ -24,8 +24,9 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator, NamedTuple
+from typing import Any, Iterator, Literal, NamedTuple
 
 from helios.backend.continuity_capsule import strip_continuity_capsule
 from helios.backend.session_goals import strip_goal_envelope
@@ -467,85 +468,63 @@ def parse_transcript(path: Path, *, include_sidechain: bool = False) -> list[Tur
     return turns
 
 
-def session_has_content(path: Path) -> bool:
-    """True if the transcript holds at least one real (non-sidechain, content-
-    bearing) turn.
+class TranscriptRevision(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
 
-    Errs on the side of "has content" for anything it cannot positively confirm
-    as empty: an unreadable file, or a line that will not parse, returns True.
-    This matters because callers HIDE or ARCHIVE sessions this reports False
-    for — so an "unknown" state must never be treated as empty (a transiently
-    locked/half-written real session would otherwise get swept into the
-    archive). Only a fully-readable transcript whose every record is a
-    sidecar/meta/empty line (e.g. an `ai-title` stub) returns False.
 
-    Short-circuits on the first content-bearing turn, so it stays cheap on
-    large transcripts."""
-    try:
-        f = path.open("r", encoding="utf-8", errors="replace")
-    except OSError:
-        return True  # can't read → unknown → conservative (keep/don't sweep)
-    try:
-        for raw in f:
-            raw = raw.strip()
-            if not raw:
+def transcript_revision(path: Path) -> TranscriptRevision:
+    """Display cache key. Include replacement and same-size rewrites."""
+    st = path.stat()
+    return TranscriptRevision(st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _content_kind(path: Path) -> Literal["primary", "descendant", "empty"]:
+    """One pass for both sidebar decisions. Read errors propagate past caches."""
+    kind = "empty"
+    with path.open("r", encoding="utf-8", errors="replace") as stream:
+        for raw in stream:
+            if not raw.strip():
                 continue
-            try:
-                obj = json.loads(raw)
-            except json.JSONDecodeError:
-                return True  # malformed line → can't be sure it's empty
-            turn = turn_from_record(obj)
-            if turn is None:
-                continue  # sidecar/meta record (ai-title, mode, …) → not content
-            if turn.is_sidechain:
-                continue
-            if turn.has_content:
-                return True
-        return False
-    except OSError:
-        return True  # read error mid-stream → unknown → conservative
-    finally:
-        f.close()
-
-
-def session_is_descendant_only(path: Path) -> bool:
-    """Prove that a transcript contains descendant activity and no root turn.
-
-    SessionList is reserved for primary conversations.  Claude sidechain
-    records normally share their root transcript, but a provider/version can
-    materialize a child-only JSONL beside it.  Such a file must not become a
-    primary sidebar row, including during the new-file grace window.
-
-    This is intentionally conservative: unreadable or malformed input returns
-    ``False`` so an uncertain real conversation is never hidden.  A mixed file
-    containing even one primary content turn is also a primary session.
-    """
-
-    try:
-        f = path.open("r", encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    saw_descendant_content = False
-    try:
-        for raw in f:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                obj = json.loads(raw)
-            except json.JSONDecodeError:
-                return False
+            obj = json.loads(raw)
+            if not isinstance(obj, dict):
+                raise ValueError("Invalid transcript record")
             turn = turn_from_record(obj)
             if turn is None or not turn.has_content:
                 continue
             if not turn.is_sidechain:
-                return False
-            saw_descendant_content = True
-        return saw_descendant_content
-    except OSError:
-        return False
-    finally:
-        f.close()
+                return "primary"
+            kind = "descendant"
+    return kind
+
+
+@lru_cache(maxsize=8192)
+def _sidebar_content_kind(path: Path, revision: TranscriptRevision) -> str:
+    # Keep only the classification, never the prompt or parsed turns.
+    return _content_kind(path)
+
+
+def session_content_kind(path: Path, *, sidebar: bool = False) -> str:
+    """Uncertain content stays visible. Destructive cleanup always reads afresh."""
+    try:
+        if sidebar:
+            return _sidebar_content_kind(path, transcript_revision(path))
+        return _content_kind(path)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return "unknown"
+
+
+def session_has_content(path: Path) -> bool:
+    """Never sweep a real chat or one we could not positively classify."""
+    return session_content_kind(path) in ("primary", "unknown")
+
+
+def session_is_descendant_only(path: Path) -> bool:
+    """Only proven sidechain-only transcripts belong outside the sidebar."""
+    return session_content_kind(path) == "descendant"
 
 
 def _turn_from_line(raw: str, include_sidechain: bool) -> Turn | None:

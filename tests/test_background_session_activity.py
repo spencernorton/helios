@@ -320,3 +320,55 @@ def test_dropping_the_driver_on_teardown_touches_no_row() -> None:
     window, sessions = _fake_window(visible=object())
     MainWindow._driver.fset(window, None)
     assert sessions.pushed == []
+
+
+def test_real_session_bind_restores_a_quiet_background_turn():
+    """A one-shot stall signal may be the last event for hours."""
+    drv = _bg_driver("quiet")
+    drv.is_busy = True
+    window, sessions = _fake_window()
+    class Window(types.SimpleNamespace):
+        _driver = MainWindow._driver
+
+    window = Window(**vars(window))
+    window._goal_strip = types.SimpleNamespace(clear_native_goal=lambda: None)
+    window._restore_native_unsent_drafts = lambda d: None
+    window._sync_effort_sensitivity = window._sync_execution_control = lambda: None
+    window._composer = window._chat_toolbar = types.SimpleNamespace(set_busy=lambda b: None)
+    window._clear_busy_ui = lambda: None
+    shown = []
+    window._activity.set_activity = lambda state, detail="": shown.append((state, detail))
+    window._activity.clear = lambda: None
+    MainWindow._on_native_activity_updated(
+        window, drv, {"category": "stalled", "message": "No output for 21 minutes"}
+    )
+    MainWindow._bind_visible_driver(window, drv)
+    assert shown[-1] == ("stalled", "No output for 21 minutes")
+    assert sessions.pushed[-1] == ("quiet", "")
+    MainWindow._bind_visible_driver(window, None)
+    assert sessions.pushed[-1] == ("quiet", "Waiting No output for 21 minutes")
+
+
+def test_quiet_turn_warns_once_without_replaying_or_interrupting():
+    window, sessions = _fake_window()
+    window._on_native_activity_updated = functools.partial(MainWindow._on_native_activity_updated, window)
+    drv = _bg_driver()
+    drv.is_busy = True
+    drv.execution_attempt_id = "live"
+    drv.turn_progress_at = 10
+    window._question_active_key = None
+    window._question_queue = [(drv, {}, "ask")]
+    MainWindow._check_quiet_turn(window, drv, 2000)
+    window._question_queue.clear()
+    MainWindow._check_quiet_turn(window, drv, 2001)
+    assert sessions.pushed == []
+    MainWindow._check_quiet_turn(window, drv, 3200)
+    MainWindow._check_quiet_turn(window, drv, 3200 + 2 * 86400)
+    assert sessions.pushed == [("bg-1", "Waiting No new output for 20+ minutes")]
+    assert drv.is_busy and drv.execution_attempt_id == "live"
+    window._on_native_activity_updated(drv, {"category": "command", "command": "make"})
+    assert sessions.pushed[-1] == ("bg-1", "Running make")
+    drv.is_busy = False
+    window._on_native_activity_updated(drv, {"category": "phase", "phase": "requesting"})
+    MainWindow._check_quiet_turn(window, drv, time.monotonic() + 86400)
+    assert len(sessions.pushed) == 2

@@ -836,8 +836,8 @@ def assess_turn_completion(
         elif snap.in_progress or now - snap.last_write_epoch < quiet:
             busy_child = f"subagent {child[:8]} is still working"
 
-    def not_finished(reason: str) -> TurnEvidence:
-        return TurnEvidence(False, reason, progress, trajectory)
+    def not_finished(reason: str, summary: ConversationIdleSnapshot | None = None) -> TurnEvidence:
+        return TurnEvidence(False, reason, progress, trajectory, summary)
 
     if children is None:
         return not_finished("its subagent list could not be read")
@@ -867,7 +867,8 @@ def assess_turn_completion(
         return not_finished(
             f"its summary reports {summary.status or 'no status'}"
             + (" with work outstanding" if summary.not_fully_idle else "")
-            + (" (killed)" if summary.killed else "")
+            + (" (killed)" if summary.killed else ""),
+            summary,
         )
     if summary.last_modified_epoch < turn_started_epoch - _EVIDENCE_SKEW_SECONDS:
         return not_finished("its summary record predates this turn")
