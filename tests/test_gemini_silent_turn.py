@@ -464,3 +464,42 @@ def test_stdout_progress_retracts_the_stall_notice_and_rearms_it(driver, agy_hom
     _tick(driver, monkeypatch)
     assert sum(p.get("category") == "stalled" for p in activity) == 2
     assert _still_running(driver, attempt)
+
+
+def test_quiet_reply_with_a_running_command_is_visible_but_never_released(
+    driver, agy_home, monkeypatch
+):
+    activity = []
+    driver.connect("activity-updated", lambda _d, payload: activity.append(payload))
+    _start_turn(driver, 10, started_ago=300)
+    attempt = driver.execution_attempt_id
+    driver._dispatch_message(_step(11, "tool", "RUNNING", tool_name="watch"))
+    driver._dispatch_message(_step(12, "agent_response", text_delta="Watcher started"))
+    now = time.time()
+    _summary(agy_home, [(CID, "CASCADE_RUN_STATUS_IDLE", 1, 13, 10, now - 180, "")])
+    _trajectory(agy_home, CID, [
+        (10, USER_INPUT, DONE), (11, GENERIC, 2), (12, PLANNER, DONE)
+    ], written=now - 150)
+    _go_quiet(driver, 120)
+    _tick(driver, monkeypatch)
+    _tick(driver, monkeypatch)
+    assert _still_running(driver, attempt)
+    assert driver.pending_response.blocks[0].text == "Watcher started"
+    notices = [p for p in activity if p.get("category") == "stalled"]
+    assert len(notices) == 1
+    assert "background work" in notices[0]["message"]
+    driver._dispatch_message(_step(13, "agent_response", text_delta=" and finished"))
+    assert not driver._stall_notice_emitted
+    driver._dispatch_message({"event": "result", "result": {
+        "conversation_id": CID, "num_turns": 1, "status": "SUCCESS", "response": "Done"
+    }})
+    assert len(driver.results) == 1
+    assert driver.pending_response is None
+
+
+def test_late_probe_cannot_disarm_another_attempt(driver):
+    _start_turn(driver, 10, started_ago=300)
+    driver._liveness_probe_in_flight = True
+    driver._apply_idle_probe("older", google_env.TurnEvidence(False, "waiting"))
+    assert driver._liveness_probe_in_flight
+    assert not driver.results

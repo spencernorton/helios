@@ -1175,3 +1175,39 @@ def test_google_permission_change_requires_restart_and_never_raises(driver_facto
     assert outcomes[0] == (True, "")
     assert outcomes[1][0] is False and "restarting" in outcomes[1][1]
     assert outcomes[2][0] is False
+
+
+def test_reader_buffers_partial_raw_frames_and_continues_after_invalid_json(driver_factory):
+    driver = driver_factory(ready=False)
+    frame = (json.dumps(_init_frame(driver._cwd)) + "\n").encode()
+    data = io.BytesIO(b"[" * 2000 + b"]" * 2000 + b"\n" + frame)
+
+    class Pipe(io.RawIOBase):
+        calls = 0
+
+        def readable(self):
+            return True
+
+        def readinto(self, buf):
+            self.calls += 1
+            return data.readinto(memoryview(buf)[:128])
+
+    pipe = driver._test_process.stdout = Pipe()
+    driver._read_stdout()
+    _drain_main_context()
+    assert driver.session_id == NATIVE_ID
+    assert 1 < pipe.calls < 100
+
+
+def test_partial_input_writes_form_exactly_one_frame(driver_factory):
+    driver = driver_factory(ready=False)
+    sent = bytearray()
+
+    def write(chunk):
+        sent.extend(chunk[:3])
+        return min(len(chunk), 3)
+
+    driver._test_process.stdin.write = write
+    message = {"message": "Partial input"}
+    assert driver._write(message)
+    assert bytes(sent) == (json.dumps(message) + "\n").encode()

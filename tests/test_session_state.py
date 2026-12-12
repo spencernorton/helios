@@ -110,3 +110,48 @@ def test_empty_transcript(tmp_path):
 
 def test_active_alias_is_working():
     assert ss.STATE_ACTIVE == ss.STATE_WORKING
+
+
+def test_tail_cache_follows_binding_and_file_replacement(tmp_path, monkeypatch):
+    import os
+
+    path = _write(tmp_path, [_user_text("hello")])
+    session = _session(path)
+    reads = []
+    original = ss._read_tail_records
+
+    def read(*args, **kwargs):
+        reads.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ss, "_read_tail_records", read)
+    for _ in range(2):
+        assert ss.status_for(session, set()).state == ss.STATE_AWAITING
+    assert len(reads) == 1
+    assert ss.status_for(session, {"sess"}).state == ss.STATE_WORKING
+    replacement = tmp_path / "next"
+    st = path.stat()
+    replacement.write_text('{"type":"result"}'.ljust(st.st_size - 1) + "\n")
+    os.utime(replacement, ns=(st.st_atime_ns, st.st_mtime_ns))
+    replacement.replace(path)
+    assert ss.status_for(session, {"sess"}).state == ss.STATE_READY
+
+
+def test_tail_cache_retries_a_read_failure(tmp_path, monkeypatch):
+    session = _session(_write(tmp_path, [_user_text("hello")]))
+    with monkeypatch.context() as patch:
+        def unavailable(*args, **kwargs):
+            raise OSError("temporarily unreadable")
+        patch.setattr(ss, "_read_tail_records", unavailable)
+        assert ss.status_for(session, set()).state == ss.STATE_IDLE
+    assert ss.status_for(session, set()).state == ss.STATE_AWAITING
+
+
+def test_bad_envelopes_do_not_mask_the_last_valid_record(tmp_path):
+    path = _write(tmp_path, [
+        _user_text("go"),
+        {"type": "assistant", "message": "bad envelope"},
+        {"type": "user", "message": 123},
+    ])
+    assert ss.status_for(_session(path), set()).state == ss.STATE_AWAITING
+    assert ss.context_fill_for(_session(path)) == 0

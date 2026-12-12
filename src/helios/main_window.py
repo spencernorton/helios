@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -46,7 +47,7 @@ from helios.backend.process.codex_app_driver import (
 from helios.backend.process import child_registry
 from helios.backend.process.codex_app_hub import get_shared_hub
 from helios.backend.process.codex_transcript import clone_transcript_for_fork
-from helios.backend.process.message_queue import MessageDelivery
+from helios.backend.process.message_queue import QUIET_TURN_NOTICE_SECONDS, MessageDelivery
 from helios.backend.process.openrouter_driver import (
     OpenRouterDriver,
 )
@@ -153,6 +154,7 @@ from helios.backend.work_coordinator import WorkCoordinator, tag_driver
 from helios.widgets.activity_indicator import (
     STATE_COMPACTING,
     STATE_REVIEWING,
+    STATE_STALLED,
     STATE_THINKING,
     ActivityIndicator,
     activity_summary,
@@ -2619,6 +2621,12 @@ class MainWindow(
         MainWindow._refresh_execution_plan(self)
         if live is not None:
             MainWindow._sync_visible_agent_activity(self, live)
+        # Antigravity writes its mirror only at the terminal result. A quiet
+        # background reply may never send another delta after we switch back.
+        if isinstance(route.live_driver, GeminiCliDriver):
+            pending = route.live_driver.pending_response
+            if pending is not None:
+                self._transcript.show_streaming_assistant(pending)
         # Re-show any messages still queued on this session's live driver —
         # the queue kept draining (or waiting) while we were elsewhere.
         if live is not None and live.is_accepting_input:
@@ -3647,14 +3655,40 @@ class MainWindow(
         if self._destroyed:
             return False  # drop the timer
         self._driver_manager.reap_idle()
-        return True  # keep the timer alive
+        now = time.monotonic()
+        for drv in self._driver_manager.drivers_for_shutdown():
+            self._check_quiet_turn(drv, now)
+        return True
+
+    def _check_quiet_turn(self, drv, now: float) -> None:
+        """Silence changes the caption only. Never release or replay a turn."""
+        if not drv.is_busy or not drv.execution_attempt_id:
+            return
+        # Gemini also observes trajectory/subagent writes invisible to GTK.
+        if isinstance(drv, GeminiCliDriver) and drv.session_id:
+            return
+        if (
+            (self._question_active_key and self._question_active_key[0] is drv)
+            or any(q[0] is drv for q in self._question_queue)
+            or getattr(drv, "misalignment_block", None) is not None
+        ):
+            drv.turn_progress_at = now
+            return
+        if getattr(drv, "_activity_state", ("", ""))[0] == STATE_STALLED:
+            return
+        quiet = now - drv.turn_progress_at
+        if quiet >= QUIET_TURN_NOTICE_SECONDS:
+            self._on_native_activity_updated(drv, {
+                "category": "stalled",
+                "message": f"No new output for {int(quiet // 60)}+ minutes",
+            })
 
     def _bind_visible_driver(self, driver: ClaudeCliDriver | None) -> None:
         """Make `driver` the one whose events drive the UI, and reflect its
         current busy/idle state (used when switching back to a session that's
         still running in the background)."""
         previous = self._driver
-        self._driver_manager.bind_current(driver)
+        self._driver = driver
         background = getattr(self, "_background", None)
         if background is not None:
             background.show_tasks(driver, list(getattr(driver, "background_task_rows", []) or []))
@@ -3680,7 +3714,13 @@ class MainWindow(
         if driver is not None and (driver.is_busy or checkpoint_pending):
             self._composer.set_busy(True)
             self._chat_toolbar.set_busy(True)
-            self._activity.set_activity(STATE_THINKING)
+            if previous is not driver:
+                self._activity.clear()  # never borrow another chat's time or tokens
+            state, detail = getattr(driver, "_activity_state", ("", ""))
+            if checkpoint_pending or not state or state == STATE_IDLE:
+                self._activity.set_activity(STATE_THINKING)
+            else:
+                self._activity.set_activity(state, detail)
         else:
             self._clear_busy_ui()
         # Central seam for the visible driver changing (bind/switch/unbind):
@@ -5546,6 +5586,10 @@ class MainWindow(
         self._activity.set_activity(state, detail)
 
     def _on_turn_appended(self, drv, turn) -> None:
+        if getattr(drv, "is_busy", False):
+            drv.turn_progress_at = time.monotonic()
+            if getattr(drv, "_activity_state", ("", ""))[0] == STATE_STALLED:
+                self._on_native_activity_updated(drv, {"category": "phase", "phase": "requesting"})
         MainWindow._stamp_turn_provenance(self, drv, turn)
         coordinator = getattr(self, "_work_coordinator", None)
         already_recorded = False
@@ -6647,6 +6691,11 @@ class MainWindow(
         and its row is owed a caption at that instant.
         """
 
+        if state != STATE_STALLED:
+            drv.turn_progress_at = time.monotonic()
+        if (state, detail) == getattr(drv, "_activity_state", None):
+            return drv._activity_summary
+        drv._activity_state = (state, detail)
         summary = activity_summary(state, detail)
         drv._activity_summary = summary
         return summary
@@ -6658,6 +6707,9 @@ class MainWindow(
 
     def _on_native_activity_updated(self, drv, payload: dict) -> None:
         if self._destroyed:
+            return
+        # A late phase notification cannot reopen a completed turn.
+        if not getattr(drv, "is_busy", True) and not getattr(drv, "has_background_work", False):
             return
         state, detail = native_activity_state(payload)
         if not self._drv_is_current(drv):

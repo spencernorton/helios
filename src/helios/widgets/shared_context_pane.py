@@ -166,22 +166,19 @@ class SharedContextPane(Gtk.Box):
         self._detail_summary.set_wrap(True)
         self._detail_summary.set_selectable(True)
         detail_box.append(self._detail_summary)
-        # TextView, not a Label: a wrapping selectable Gtk.Label lays out the
-        # entire payload in one blocking Pango pass on the main loop, while
-        # GtkTextView validates incrementally across idle callbacks. It does
-        # NOT measure "only what is on screen" here — detail_box is a plain
-        # Gtk.Box sized to natural height, so the view is allocated for the
-        # whole buffer and validates all of it. The incremental validation is
-        # the win; MAX_DISPLAY_CHARS is what actually bounds the work, so do
-        # not read this comment as license to raise or drop the cap. Select and
-        # copy come for free. Font family and size come from
-        # .helios-shared-data, so no set_monospace() here.
+        # Keep selection and the original text even for very long data lines.
+        # The outer scroller handles height, this one allows horizontal
+        # scrolling of unwrapped data without widening the heading or summary.
         self._detail_data = Gtk.TextView()
         self._detail_data.set_editable(False)
         self._detail_data.set_cursor_visible(False)
         self._detail_data.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self._detail_data.add_css_class("helios-shared-data")
-        detail_box.append(self._detail_data)
+        data_scroll = Gtk.ScrolledWindow()
+        data_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        data_scroll.set_propagate_natural_height(True)
+        data_scroll.set_child(self._detail_data)
+        detail_box.append(data_scroll)
 
         detail_scroller = Gtk.ScrolledWindow()
         detail_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -427,6 +424,10 @@ class SharedContextPane(Gtk.Box):
         if full.summary:
             self._detail_summary.set_label(full.summary)
         text = preview if preview is not None else scratchpad.format_data(full.data)
+        # Pango can spend seconds wrapping a single 64 KiB paragraph,
+        # especially while the pane has no allocation yet.
+        wide = any(len(line) > 2048 for line in text.split("\n"))
+        self._detail_data.set_wrap_mode(Gtk.WrapMode.NONE if wide else Gtk.WrapMode.WORD_CHAR)
         self._detail_data.get_buffer().set_text(text)
         return False
 

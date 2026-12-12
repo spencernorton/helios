@@ -19,6 +19,7 @@ from helios.backend.transcript import (
     Turn,
     activity_items,
 )
+from helios.widgets._signals import weak_callback
 from helios.widgets.image_strip import ImageStrip
 
 MAX_TOOL_PREVIEW = 600  # characters
@@ -193,7 +194,9 @@ class MessageBubble(Gtk.Box):
         # has a result row and should not consume two transcript rows.
         activity = None
         if turn.tool_uses or turn.tool_results:
-            activity = _activity_group(turn, self._resting_activity_items)
+            activity = _activity_group(
+                turn, weak_callback(self, MessageBubble._resting_activity_items)
+            )
             activity._tool_elapsed = self._elapsed  # type: ignore[attr-defined]
             self._activity_expander = activity
         for widget in _content_widgets(
@@ -395,7 +398,7 @@ class MessageBubble(Gtk.Box):
             }.get(turn.role, turn.role.title()),
             turn.role,
             dt.strftime("%b %-d, %H:%M") if dt is not None else "",
-            lambda: _message_copy_text(self._turn),
+            lambda: _message_copy_text(turn),
             # A tool-only turn has nothing to copy, but the button still has
             # to hold the row open at the same height as a prose turn's.
             inert=not _message_copy_text(turn),
@@ -475,7 +478,7 @@ class _ReasoningOverview(Gtk.Box):
         self.preview.set_selectable(True)
         self.append(self.preview)
         self.history = _collapsible("", "")
-        self.history.connect("notify::expanded", self._sync_history)
+        self.history.connect("notify::expanded", weak_callback(self, type(self)._sync_history))
         self.append(self.history)
         self._summaries: tuple[str, ...] = ()
 
@@ -880,6 +883,8 @@ class StreamingBubble(Gtk.Box):
             (block.tool_use_id, block.tool_use_name, block.tool_use_input_json)
             for block in blocks
         )
+        if self._activity_expander is not None and fingerprint == self._activity_fingerprint:
+            return
         tools = [self._parsed_tool_use(block) for block in blocks]
 
         if self._activity_expander is None:
@@ -889,7 +894,8 @@ class StreamingBubble(Gtk.Box):
                 if block.type == "tool_use" and block.tool_use_name
             )
             expander = _new_activity_expander(
-                _tool_activity_label(tools, live=True), self._live_activity_items
+                _tool_activity_label(tools, live=True),
+                weak_callback(self, StreamingBubble._live_activity_items),
             )
             self._activity_expander = expander
             self._activity_fingerprint = fingerprint
@@ -899,9 +905,8 @@ class StreamingBubble(Gtk.Box):
             return
 
         self._activity_expander.set_label(_tool_activity_label(tools, live=True))
-        if fingerprint != self._activity_fingerprint:
-            self._activity_fingerprint = fingerprint
-            _invalidate_lazy_group(self._activity_expander)
+        self._activity_fingerprint = fingerprint
+        _invalidate_lazy_group(self._activity_expander)
 
     def _insert_at(self, seg_index: int, widget: Gtk.Widget) -> None:
         """Insert keeping body children aligned with segment order (segments
@@ -1200,7 +1205,7 @@ def _activity_group(turn: Turn, item_source=None) -> Gtk.Widget:
 
 def _activity_items(item_source) -> list[tuple[str, object, str]]:
     if callable(item_source):
-        return list(item_source())
+        return list(item_source() or ())
     return activity_items(item_source)
 
 

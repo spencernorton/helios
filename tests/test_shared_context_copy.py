@@ -56,6 +56,8 @@ def test_copy_full_entry_copies_uncapped_unicode_structured_payload(monkeypatch)
         buf = pane._detail_data.get_buffer()
         assert _pump(lambda: buf.get_char_count() > 0)
         preview = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+        assert pane._detail_data.get_wrap_mode() == SCP.Gtk.WrapMode.NONE
+        assert preview == scratchpad.format_data(payload)
         assert len(preview) < len(expected_full)
         assert preview.endswith("use Copy full entry above)")
 

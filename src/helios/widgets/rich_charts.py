@@ -21,9 +21,10 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Adw, Gtk, Pango, PangoCairo  # noqa: E402
 
 from helios.backend.rich_chat import ChartBlock, MermaidDiagram, MermaidNode  # noqa: E402
+from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
+from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, SLOW_MS  # noqa: E402
 from helios.widgets.code_block import CodeBlock  # noqa: E402
-from helios.widgets.rich_media import copy_text_with_feedback  # noqa: E402
 
 # --- Centralized theme tracking (WeakSet; never leak closures per widget) ---
 
@@ -259,16 +260,16 @@ class _ChartCanvas(Gtk.DrawingArea):
         self._animated_once = False
         self.set_hexpand(True)
         self.set_content_height(self._preferred_height())
-        self.set_draw_func(self._on_draw)
+        self.set_draw_func(weak_callback(self, type(self)._on_draw))
         _subscribe_theme(self)
 
         motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self._on_motion)
-        motion.connect("leave", self._on_leave)
+        motion.connect("motion", weak_callback(self, type(self)._on_motion))
+        motion.connect("leave", weak_callback(self, type(self)._on_leave))
         self.add_controller(motion)
 
-        self.connect("map", self._on_map)
-        self.connect("unmap", self._on_unmap)
+        self.connect("map", weak_callback(self, type(self)._on_map))
+        self.connect("unmap", weak_callback(self, type(self)._on_unmap))
 
     def _preferred_height(self) -> int:
         n = max(1, len(self._block.items))
@@ -659,8 +660,10 @@ class MermaidDiagramCard(Gtk.Box):
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
         scroller.set_propagate_natural_height(True)
-        canvas = _MermaidCanvas(diagram)
-        scroller.set_child(canvas)
+        # Keep the Python wrapper registered for theme changes while the
+        # native scroller owns the canvas, just as ChartCard does.
+        self._canvas = _MermaidCanvas(diagram)
+        scroller.set_child(self._canvas)
         stack.add_named(scroller, "diagram")
 
         code = CodeBlock(diagram.raw, "mermaid")
@@ -689,7 +692,7 @@ class _MermaidCanvas(Gtk.DrawingArea):
         req_w, req_h = self._layout["size"]
         self.set_content_width(max(320, req_w))
         self.set_content_height(max(110, req_h))
-        self.set_draw_func(self._on_draw)
+        self.set_draw_func(weak_callback(self, type(self)._on_draw))
         _subscribe_theme(self)
 
     def _compute_layout(self) -> dict:

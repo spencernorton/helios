@@ -16,6 +16,7 @@ from helios.backend.composite_transcript import (
 )
 from helios.backend.projects import Session
 from helios.backend.transcript import Turn, iter_transcript, read_transcript_since
+from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
 from helios.widgets.notices import TurnError  # noqa: E402
@@ -1455,7 +1456,7 @@ class HandoffDividerRow(Gtk.Box):
         self._toggle_btn.add_css_class("helios-handoff-inspect-btn")
         self._toggle_btn.set_valign(Gtk.Align.CENTER)
         self._toggle_btn.set_tooltip_text("Show transferred continuity summary")
-        self._toggle_btn.connect("clicked", self._on_toggle_clicked)
+        self._toggle_btn.connect("clicked", weak_callback(self, type(self)._on_toggle_clicked))
         pill.append(self._toggle_btn)
 
         line.append(pill)

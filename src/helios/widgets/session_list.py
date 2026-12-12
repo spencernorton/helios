@@ -64,6 +64,7 @@ from helios.backend.process.title_generator import TitleGenerator, store as titl
 from helios.backend.ui_state import store as ui_state_store
 from helios.log import get_logger
 from helios.widgets._motion import BASE_MS
+from helios.widgets._signals import weak_callback
 
 _log = get_logger("sessions")
 
@@ -111,6 +112,24 @@ class _CoalescedWorkInfo:
     member_sessions: tuple[Session, ...]
     model_count: int
     tooltip: str
+
+
+def _driver_status(
+    sid: str, status: SessionStatus, group: _CoalescedWorkInfo | None,
+    live: set[str], working: set[str] | None,
+) -> SessionStatus:
+    """Use the driver's current state in both directions for owned rows."""
+    if working is None:
+        return status
+    ids = group.member_session_ids if group else (sid,)
+    if not working.isdisjoint(ids):
+        if status.state != STATE_WORKING:
+            return SessionStatus(STATE_WORKING, status.last_response_at)
+    elif sid in live and status.state == STATE_WORKING:
+        # A final tool call or a missing transcript may look busy indefinitely
+        # after a native terminal receipt has already ended this turn.
+        return SessionStatus(STATE_READY, status.last_response_at)
+    return status
 
 
 class SessionList(Gtk.Box):
@@ -597,6 +616,8 @@ class SessionList(Gtk.Box):
                 pruned = True
         if ids == self._live_session_ids and not pruned:
             return
+        for sid in self._live_session_ids - ids:
+            self._live_activity.pop(sid, None)
         self._live_session_ids = set(ids)
         if (
             self._local_sessions
@@ -1069,6 +1090,8 @@ class SessionList(Gtk.Box):
         # here (and on every 2s tick) would hitch the UI for nothing, so they
         # get a static idle status.
         active_ids = discover_active_session_ids(extra=self._live_session_ids)
+        provider = getattr(self, "_working_ids_provider", None)
+        working = provider() if provider is not None else None
         statuses: dict[str, SessionStatus] = {}
         for s in sessions:
             if getattr(s, "pending", False):
@@ -1085,9 +1108,12 @@ class SessionList(Gtk.Box):
                 st = status_for(s, active_ids)
                 cinfo = coalesced_meta.get(s.session_id)
                 if cinfo is not None and st.state != STATE_WORKING:
-                    if any(msid in active_ids for msid in cinfo.member_session_ids):
+                    if any(msid in active_ids and msid not in self._live_session_ids
+                           for msid in cinfo.member_session_ids):
                         st = SessionStatus(state=STATE_WORKING, last_response_at=s.mtime)
-                statuses[s.session_id] = st
+                statuses[s.session_id] = _driver_status(
+                    s.session_id, st, cinfo, self._live_session_ids, working
+                )
 
         # Sort by (state-priority, last_response_at desc) — see _STATE_SORT_RANK.
         sessions.sort(
@@ -1327,7 +1353,7 @@ class SessionList(Gtk.Box):
 
         def worker() -> None:
             try:
-                active_ids = discover_active_session_ids(extra=live)
+                active_ids = discover_active_session_ids(extra=live) if rows else live
                 updates = {sid: status_for(sess, active_ids) for sid, sess in rows}
             except Exception:
                 updates = {}
@@ -1360,13 +1386,14 @@ class SessionList(Gtk.Box):
         if self._destroyed or gen != self._reload_gen:
             return False
         provider = getattr(self, "_working_ids_provider", None)
-        working = provider() if provider is not None else set()
+        working = provider() if provider is not None else None
+        groups = getattr(self, "_coalesced_by_rep_id", {})
+        live = getattr(self, "_live_session_ids", set())
         for sid, status in updates.items():
             row = self._rows_by_id.get(sid)
             if row is None:
                 continue
-            if sid in working and status.state != STATE_WORKING:
-                status = SessionStatus(STATE_WORKING, status.last_response_at)
+            status = _driver_status(sid, status, groups.get(sid), live, working)
             if row.status.state != status.state:
                 row.update_status(status)
             else:
@@ -1869,7 +1896,7 @@ class _SessionRow(Gtk.ListBoxRow):
         if not ro and not getattr(session, "pending", False):
             right_click = Gtk.GestureClick()
             right_click.set_button(3)  # BUTTON_SECONDARY
-            right_click.connect("pressed", self._on_right_click)
+            right_click.connect("pressed", weak_callback(self, _SessionRow._on_right_click))
             self.add_controller(right_click)
 
     # ── Inline Archive / Delete confirmation ─────────────────────────
@@ -1885,14 +1912,14 @@ class _SessionRow(Gtk.ListBoxRow):
         trash.add_css_class("helios-row-delete")
         trash.set_valign(Gtk.Align.CENTER)
         trash.set_tooltip_text("Delete or archive session")
-        trash.connect("clicked", lambda *_: self.reveal_confirm())
+        trash.connect("clicked", weak_callback(self, lambda row, *_: row.reveal_confirm()))
 
         delete = Gtk.Button.new_with_label("Delete")
         delete.add_css_class("destructive-action")
         delete.add_css_class("helios-row-confirm")
         delete.set_valign(Gtk.Align.CENTER)
         delete.set_tooltip_text("Permanently delete this transcript")
-        delete.connect("clicked", lambda *_: self._confirm_removal(self._on_delete))
+        delete.connect("clicked", weak_callback(self, lambda row, *_: row._confirm_removal(row._on_delete)))
 
         archive = Gtk.Button.new_with_label("Archive")
         archive.add_css_class("helios-row-confirm")
@@ -1900,7 +1927,7 @@ class _SessionRow(Gtk.ListBoxRow):
         archive.set_valign(Gtk.Align.CENTER)
         archive.set_margin_end(6)
         archive.set_tooltip_text("Move the transcript to ~/.helios/session-archive")
-        archive.connect("clicked", lambda *_: self._confirm_removal(self._on_archive))
+        archive.connect("clicked", weak_callback(self, lambda row, *_: row._confirm_removal(row._on_archive)))
         self._archive_btn = archive
 
         # Archive grows in from zero width; the stack interpolates its width
@@ -1928,11 +1955,11 @@ class _SessionRow(Gtk.ListBoxRow):
         self._remove_box = box
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._on_confirm_key)
+        keys.connect("key-pressed", weak_callback(self, _SessionRow._on_confirm_key))
         self.add_controller(keys)
         motion = Gtk.EventControllerMotion()
-        motion.connect("enter", lambda *_: self._cancel_leave_fold())
-        motion.connect("leave", lambda *_: self._arm_leave_fold())
+        motion.connect("enter", weak_callback(self, lambda row, *_: row._cancel_leave_fold()))
+        motion.connect("leave", weak_callback(self, lambda row, *_: row._arm_leave_fold()))
         self.add_controller(motion)
         return box
 
@@ -2017,12 +2044,13 @@ class _SessionRow(Gtk.ListBoxRow):
         self.set_can_target(False)  # no second click while it folds
         self.add_css_class("helios-row-removing")
         fired = False
+        session = self.session
 
         def _run(*_args) -> bool:
             nonlocal fired
             if not fired:
                 fired = True
-                action(self.session)
+                action(session)
             return False
 
         def _on_revealed(revealer, _pspec) -> None:
@@ -2192,15 +2220,18 @@ class _SessionRow(Gtk.ListBoxRow):
         be able to flip this chip from Claude back to Conflict, and a row that
         kept its first answer could not.
         """
-        self.provider_resolution = resolution
-        _style_provider_chip(self._provider_lbl, resolution)
+        if self.provider_resolution != resolution:
+            self.provider_resolution = resolution
+            _style_provider_chip(self._provider_lbl, resolution)
 
     def update_age(self, status) -> None:
         """Store the latest status and refresh just the age label — used when
         the state is unchanged but we still want "2 minutes ago" to advance."""
         self.status = status
         when_ts = status.last_response_at or self.session.mtime
-        self._when.set_label(_humanize_age(when_ts))
+        age = _humanize_age(when_ts)
+        if age != self._when.get_label():
+            self._when.set_label(age)
 
 
 def _chip(text: str, *, icon: str = "", tooltip: str = "") -> Gtk.Widget:

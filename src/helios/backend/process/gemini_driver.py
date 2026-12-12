@@ -7,7 +7,6 @@ Headless Antigravity cannot relay approval prompts; escalation is refused.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import signal
@@ -47,7 +46,7 @@ from helios.backend.process.env_scrub import NORVI_TRACKER_ENV
 from helios.backend.process.codex_transcript import CodexTranscriptWriter
 from helios.backend.process.acknowledged_delivery import AcknowledgedDeliveryMixin
 from helios.backend.process.message_queue import (
-    ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
+    QUIET_TURN_NOTICE_SECONDS, ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
     ExecutionTerminalEvidence, MessageDelivery, RequiredPromptContextError,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
@@ -79,7 +78,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
     _IDLE_RECONCILE_SILENCE_SECONDS = 90.0
     # Antigravity's records must also have been still for this long.
     _IDLE_DB_QUIET_SECONDS = 60.0
-    _HARD_STALL_NOTICE_SECONDS = 1200.0
+    _HARD_STALL_NOTICE_SECONDS = QUIET_TURN_NOTICE_SECONDS
 
     __gsignals__ = {
         "session-started": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
@@ -148,9 +147,9 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._last_step_kind = ""
         self._last_step_state = ""
         self._accepted_input_index: int | None = None
-        # Response text by trajectory step for the current turn, so recovery
-        # can require the final step's own text, not earlier narration.
-        self._response_text_by_step: dict[int, str] = {}
+        # The stream already owns the text. Recovery only needs to know
+        # whether the final step itself supplied nonblank text.
+        self._last_text_step = -1
         self._probe_refusal_logged = False
         self._dispatch_step_floor = -1
         self._turn_started_wall = 0.0
@@ -163,53 +162,11 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self.init_mcp_servers: list[dict[str, Any]] = []
 
     @property
-    def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
-
-    @property
-    def is_busy(self) -> bool:
-        return self._is_busy
-
-    @property
-    def is_initializing(self) -> bool:
-        return self.is_running and not self._session_id and not self._stopped and not self._accounting_failed
-
-    @property
-    def is_accepting_input(self) -> bool:
-        return (
-            self._accepting_input
-            and not self._stopped
-            and not self._accounting_failed
-            and self.is_running
-        )
-
-    @property
-    def session_id(self) -> str:
-        return self._session_id
-
-    @property
-    def cwd(self) -> str:
-        return self._cwd
-
-    @property
-    def model(self) -> str:
-        return self._model
-
-    @property
-    def permission_mode(self) -> str:
-        return self._permission_mode
-
-    @property
-    def live_session_id(self) -> str:
-        return self._session_id
-
-    @property
-    def last_activity(self) -> float:
-        return self._last_activity
-
-    @property
-    def effort_key(self) -> str:
-        return self._effort
+    def pending_response(self) -> StreamingAssistant | None:
+        """Uncommitted text to restore on a switch back to this live chat."""
+        if self._is_busy and not self._stopped and self._streaming and self._streaming.blocks:
+            return self._streaming
+        return None
 
     def permission_change_requires_restart(self, mode: str) -> bool:
         """Google CLI permission flags are fixed at process spawn."""
@@ -410,20 +367,10 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._last_step_kind = ""
         self._last_step_state = ""
         self._accepted_input_index = None
-        self._response_text_by_step = {}
+        self._last_text_step = -1
         self._probe_refusal_logged = False
         self._streaming = StreamingAssistant(model=self._model)
-        line = (json.dumps({"event": "user", "message": {"content": wire_text}}) + "\n").encode()
-        try:
-            # Unbuffered pipes may short-write; every byte must be confirmed.
-            offset = 0
-            while offset < len(line):
-                written = self._proc.stdin.write(line[offset:])
-                if not isinstance(written, int) or written <= 0:
-                    raise OSError("incomplete input write")
-                offset += written
-            self._proc.stdin.flush()
-        except (OSError, ValueError):
+        if not self._write({"event": "user", "message": {"content": wire_text}}):
             self.end_input()
             self.emit("error", "Google delivery is uncertain. This Work remains blocked until provider-backed recovery confirms the outcome.")
             return MessageDelivery("uncertain")
@@ -553,10 +500,8 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                     self._accepted_input_index = index
             elif kind == "agent_response":
                 delta = step.get("text_delta")
-                if isinstance(delta, str) and delta:
-                    self._response_text_by_step[index] = (
-                        self._response_text_by_step.get(index, "") + delta
-                    )
+                if isinstance(delta, str) and delta.strip():
+                    self._last_text_step = index
                 if isinstance(delta, str) and delta and self._streaming is not None:
                     if not self._streaming.blocks:
                         self._streaming.blocks.append(Block(type="text"))
@@ -731,14 +676,28 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             ).start()
         return True
 
-    def _note_stall(self) -> None:
-        """Say so once when nothing anywhere has moved for a long time. Judged
-        after a probe, so unreported trajectory progress is counted first."""
+    def _note_stall(self, evidence: google_env.TurnEvidence) -> None:
+        """Explain an outstanding task or prolonged silence once per quiet spell."""
         silence = time.monotonic() - self._last_activity
-        if silence < self._HARD_STALL_NOTICE_SECONDS or self._stall_notice_emitted:
+        if self._stall_notice_emitted:
+            return
+        summary = evidence.summary
+        minutes = max(1, int(silence // 60))
+        if (
+            summary and summary.not_fully_idle and not summary.killed
+            and summary.status == "CASCADE_RUN_STATUS_IDLE"
+            and summary.last_user_input_step_index == self._accepted_input_index
+            and summary.last_modified_epoch >= self._turn_started_wall
+            and self._saw_final_response(evidence.trajectory)
+        ):
+            # A long-lived command can keep a completed reply waiting for
+            # hours. The index is a reason to wait, never a terminal receipt.
+            message = "Antigravity reports unfinished background work"
+        elif silence >= self._HARD_STALL_NOTICE_SECONDS:
+            message = f"No output from Antigravity for {minutes}+ minutes"
+        else:
             return
         self._stall_notice_emitted = True
-        minutes = max(1, int(silence // 60))
         _log.warning(
             "Gemini turn %s shows no progress for %dm without idle confirmation",
             self._session_id[:8],
@@ -748,7 +707,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             "activity-updated",
             {
                 "category": "stalled",
-                "message": f"No output from Antigravity for {minutes}+ minutes",
+                "message": message,
             },
         )
 
@@ -803,7 +762,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             and self._last_step_kind == "agent_response"
             and self._last_step_state == "DONE"
             and self._last_step_index == trajectory.newest_index
-            and bool(self._response_text_by_step.get(trajectory.newest_index, "").strip())
+            and self._last_text_step == trajectory.newest_index
         )
 
     def _apply_idle_probe(
@@ -811,12 +770,13 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         attempt_id: str,
         evidence: google_env.TurnEvidence,
     ) -> bool:
+        if self.execution_attempt_id != attempt_id:
+            return False  # a later turn owns the probe flag
         self._liveness_probe_in_flight = False
         if (
             not self._is_busy
             or self._stopped
             or self._accounting_failed
-            or self.execution_attempt_id != attempt_id
             or not self._session_id
         ):
             return False
@@ -834,9 +794,8 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             return False
         if (time.monotonic() - self._last_activity) < self._IDLE_RECONCILE_SILENCE_SECONDS:
             return False
-        self._note_stall()
         streamed_text = ""
-        if self._streaming is not None:
+        if evidence.finished and self._streaming is not None:
             streamed_text = "".join(
                 block.text for block in self._streaming.blocks if block.text
             ).strip()
@@ -848,6 +807,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         elif not streamed_text:
             refusal = "Helios holds no response text for it"
         if refusal:
+            self._note_stall(evidence)
             # Keep waiting. Closing a turn without its reply loses the work and
             # leaves the conversation looking stuck; a turn that never settles
             # still reaches the stall notice, and Stop stays available.
@@ -954,14 +914,6 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._finish_predispatch_attempt()
         self.emit("error", message)
         self.stop()
-
-    def _read_stderr(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stderr is None:
-            return
-        for line in proc.stderr:
-            detail, _ = scrub_sensitive(line.decode("utf-8", errors="replace"))
-            self._stderr = (self._stderr + detail)[-4000:]
 
     def stop(self, *, interrupt: bool = True) -> None:
         self._stopped = True
