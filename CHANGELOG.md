@@ -4,6 +4,16 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.130.1 — 2026-12-12
+
+### Fixed
+
+- Switching chats preserves the current activity and any waiting notice. After about 20 minutes without progress, Helios shows **Waiting** and keeps the turn open. Silence alone never cancels or retries a request.
+- Antigravity chats can show a reply while a background command is still running. Returning to the chat restores the pending text.
+- Claude output readers continue past malformed records so a later result can still reach the chat.
+- Closing or rebuilding a chat releases old sidebar rows, messages and rich content. Sidebar refreshes and provider output use less CPU.
+- Shared Context scrolls very long lines horizontally to avoid freezing the window. **Copy full entry** still copies the original data.
+
 ## 0.130.0 — 2026-12-11
 
 ### Added

@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-12 — Prepare release 0.130.1
+
+- Align the package version, installation guide and release notes for the chat activity, provider output and resource use fixes.
+- The tagged release workflow tests the Debian and Snap packages before publishing them alongside the source and checksums.
+
 ## 2026-12-12 — Keep quiet turns visible and reduce repeated work
 
 - Preserve live activity and waiting explanations across chat switches. Show prolonged silence without ending a turn or replaying a prompt. Restore the pending Antigravity response when its background work keeps the turn open.
