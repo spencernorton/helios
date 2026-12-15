@@ -1,14 +1,14 @@
 Source: helios
 Section: devel
 Priority: optional
-Maintainer: Norvi <apt@globalentry.systems>
+Maintainer: NorviTech <apt@globalentry.systems>
 Build-Depends: debhelper-compat (= 13),
                dh-python,
                pybuild-plugin-pyproject,
                python3-all,
                python3-pil,
                python3-setuptools
-Standards-Version: 4.7.0
+Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://norvitech.com/helios/
 
@@ -26,7 +26,8 @@ Depends: ${misc:Depends},
 Recommends: git,
             gir1.2-xdp-1.0,
             gir1.2-xdpgtk4-1.0,
-            gir1.2-vte-3.91
+            gir1.2-vte-3.91,
+            norvi-archive-keyring
 Description: desktop for Claude Code, OpenAI Codex, Kimi Code and OpenRouter agents
  Helios is a native GTK4/libadwaita desktop that keeps every coding-agent
  session in one window: what the agent is doing right now, what it may do,
