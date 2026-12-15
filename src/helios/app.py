@@ -169,7 +169,7 @@ class HeliosApplication(Adw.Application):
         about.set_comments("Native Ubuntu GUI for Claude Code and OpenAI Codex")
         about.set_license_type(Gtk.License.MIT_X11)
         about.set_copyright("© 2026 Spencer Norton")
-        about.set_website("https://github.com/spencercnorton/helios")
-        about.set_issue_url("https://github.com/spencercnorton/helios/issues")
+        about.set_website("https://github.com/spencernorton/helios")
+        about.set_issue_url("https://github.com/spencernorton/helios/issues")
         if window is not None:
             about.present(window)
