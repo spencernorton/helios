@@ -73,6 +73,9 @@ class Composer(Gtk.Box):
         self._ro_banner = Adw.Banner.new("")
         self._ro_banner.set_revealed(False)
         self.append(self._ro_banner)
+        self._external_banner = Adw.Banner.new("")
+        self._external_banner.set_revealed(False)
+        self.append(self._external_banner)
 
         card = Gtk.Frame()
         card.add_css_class("helios-composer-card")
@@ -280,6 +283,14 @@ class Composer(Gtk.Box):
     def set_assistant_label(self, label: str) -> None:
         self._assistant_label = label or "Assistant"
         self._refresh_placeholder()
+
+    def set_external_turn(self, message: str) -> None:
+        """Keep drafts editable, but never enqueue them on a different owner."""
+        if self._external_banner.get_title() == message:
+            return
+        self._external_banner.set_title(message)
+        self._external_banner.set_revealed(bool(message))
+        self._update_send_enabled()
 
     def set_read_only(self, read_only: bool, note: str = "") -> None:
         """View-only mode for remote (pooled) sessions: lock input + send and
@@ -573,7 +584,7 @@ class Composer(Gtk.Box):
 
     def _update_send_enabled(self) -> None:
         has_text = bool(self.current_text().strip())
-        self._send_btn.set_sensitive(has_text and not self._read_only)
+        self._send_btn.set_sensitive(has_text and not self._read_only and not self._external_banner.get_revealed())
         # While busy, Send doubles as "queue": hidden until there's text so
         # the resting busy state stays a single Stop button.
         self._send_btn.set_visible(
@@ -625,7 +636,7 @@ class Composer(Gtk.Box):
 
     def _submit(self) -> None:
         text = self.current_text().strip()
-        if not text or self._read_only:
+        if not text or self._read_only or self._external_banner.get_revealed():
             return
         # Mid-turn submits are allowed: MainWindow queues them for auto-send
         # when the current turn completes.

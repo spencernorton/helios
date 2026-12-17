@@ -534,6 +534,12 @@ window.helios-glass .helios-session-list list {
     background-color: alpha(@success_color, 0.45);
 }
 
+/* An observed open turn with no recent output. */
+.helios-status-dot.helios-status-waiting {
+    background-color: @warning_color;
+    border-radius: 2px;
+}
+
 /* AWAITING — the last thing in the transcript is a user message with no reply
  * and nothing running: interrupted, stopped, or wedged. Nothing is coming
  * unless you do something, so it blinks. */

@@ -1,34 +1,8 @@
-"""Tail-scan a session's JSONL to derive its current state for the sidebar.
+"""Combine transcript facts with provider-scoped, observed Work activity.
 
-For each session we want two facts:
-
-  * `last_response_at`  — Unix timestamp of the most recent assistant message
-                          that produced visible output. Used to sort the
-                          session list "by last response."
-  * `state`             — one of:
-        "working"           -- a `claude` process is bound to this session id
-                                (seen in /proc/*/cmdline) AND it is mid-turn:
-                                the transcript tail is a user/assistant record
-                                with no terminating `result` yet. This is the
-                                only state that means "actually doing work."
-        "ready"             -- a `claude` process is bound but the last record
-                                is a clean `result` — the process is alive and
-                                waiting for the next message (persistent
-                                stream-json mode does NOT exit between turns),
-                                so it is idle, not working. Distinguishing this
-                                from "working" is the whole point: a bound
-                                process is NOT evidence of activity.
-        "awaiting_response" -- no bound process; last meaningful record is a
-                                user message with no `result` after it (claude
-                                was interrupted/stopped, or the user just typed)
-        "errored"           -- last result/tool_result has is_error=true
-        "idle"              -- no bound process; last record is a clean
-                                `result`, conversation finished
-
-Read a bounded tail of each changed JSONL and cache only its status and
-timestamp. A live driver can override this estimate in the sidebar.
+A process can stay alive between turns and a reservation can outlive both
+processes. Only a matching driver observation overrides the transcript.
 """
-
 from __future__ import annotations
 
 import json
@@ -39,6 +13,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
+from helios.backend import session_providers
+from helios.backend.execution_activity import ExecutionView, read_views
+from helios.backend.process import child_registry
+from helios.backend.process.message_queue import QUIET_TURN_NOTICE_SECONDS
 from helios.backend.projects import Session
 from helios.backend.transcript import TranscriptRevision, transcript_revision
 
@@ -69,23 +47,48 @@ STATE_ACTIVE = STATE_WORKING
 class SessionStatus:
     state: str  # one of the STATE_* constants
     last_response_at: float  # 0.0 if unknown
+    external: ExecutionView | None = None
 
 
-def status_for(session: Session, active_ids: set[str]) -> SessionStatus:
-    """Derive a Status for a Session.
+class ActiveSessions(set[str]):
+    """Retain the set API for archive callers without losing provider identity."""
 
-    `active_ids` is the set of session ids currently bound to a running
-    `claude` process. Pass {} to skip active-process detection.
-    """
-    bound = session.session_id in active_ids
+    def __init__(self, local, claude, views):
+        self.local = set(local)
+        self.claude = claude
+        self.views = views
+        super().__init__(self.local | claude | {
+            v.native_id for v in views.values() if v.state == "working"
+        })
+
+
+def status_for(session: Session, active_ids: set[str], *, resolution=None) -> SessionStatus:
+    sid = session.session_id
+    bound = sid in active_ids
+    view = None
+    if isinstance(active_ids, ActiveSessions):
+        bound = sid in active_ids.local
+        if resolution is None and (sid in active_ids.claude or active_ids.views):
+            resolution = session_providers.resolve_provider(sid, session.path)
+        if resolution and resolution.known:
+            view = active_ids.views.get((resolution.provider, sid))
+            if resolution.provider == "anthropic" and not view and sid in active_ids.claude:
+                bound = True
+    mtime = 0.0
     try:
         revision = transcript_revision(session.path)
+        mtime = revision.mtime_ns / 1_000_000_000
         state, last_resp = _scan_tail(session.path, revision, bound=bound)
         if bound and not last_resp:
-            last_resp = revision.mtime_ns / 1_000_000_000  # no answer timestamp yet
+            last_resp = mtime
     except OSError:
         state, last_resp = (STATE_WORKING if bound else STATE_IDLE), 0.0
-    return SessionStatus(state=state, last_response_at=last_resp)
+    if view and view.state == "working" and not (bound and view.pid == os.getpid()):
+        return SessionStatus(STATE_WORKING, last_resp, view)
+    if view and view.finished and view.finished >= mtime:
+        # A later unanswered message always wins over a historical receipt.
+        state = (STATE_READY if bound else STATE_IDLE) if view.state == "completed" else STATE_ERRORED
+    return SessionStatus(state, last_resp)
 
 
 def context_fill_for(session: Session) -> int:
@@ -162,7 +165,18 @@ class LinuxProcActiveSessionProbe:
                 with open(f"/proc/{pid}/comm", "rb", buffering=0) as comm:
                     if comm.read(6) != b"claude":
                         continue
-                raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+                ident = child_registry.read_process_identity(int(pid))
+                if not ident or ident.uid != os.getuid() or ident.state in ("Z", "X"):
+                    continue
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    raw = f.read(16384)
+                exe = Path(os.readlink(f"/proc/{pid}/exe"))
+                standalone = exe.parent.name == "versions" and exe.parent.parent.name == "claude"
+                if exe.name != "claude" and not standalone:
+                    continue
+                check = child_registry.read_process_identity(int(pid))
+                if not check or check.start_ticks != ident.start_ticks:
+                    continue
             except OSError:
                 continue
             argv = [a for a in raw.split(b"\x00") if a]
@@ -184,18 +198,15 @@ def discover_active_session_ids(
     extra: set[str] | None = None,
     *,
     probe: ActiveSessionProbe | None = None,
+    db_path: Path | None = None,
+    session_ids=(),
 ) -> set[str]:
-    """Return session ids belonging to currently-running `claude` processes,
-    unioned with any caller-known live ids.
+    """Capture process and durable evidence once per background refresh."""
+    from helios.backend.work_store import default_work_db_path
 
-    `extra` is typically the live Helios driver's own session id (which
-    isn't passed via --resume so the probe can't see it).
-    `probe` overrides the default Linux-/proc impl for non-Linux or
-    sandboxed builds.
-    """
-    ids: set[str] = set(extra or ())
-    ids |= (probe or DEFAULT_ACTIVE_PROBE).detect()
-    return ids
+    views = read_views(db_path or default_work_db_path(), session_ids,
+                       quiet_seconds=QUIET_TURN_NOTICE_SECONDS)
+    return ActiveSessions(extra or (), (probe or DEFAULT_ACTIVE_PROBE).detect(), views)
 
 
 # ── Internals ────────────────────────────────────────────────────────────

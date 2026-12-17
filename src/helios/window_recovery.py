@@ -189,6 +189,43 @@ class WindowRecoveryMixin:
             self._toast("This Work is not blocked by the budget breaker.")
         MainWindow._sync_execution_control(self)
 
+    def _external_owner(self, work_id: str, attempts=None) -> str:
+        """Also check at selection and submit, before the first poll can land."""
+        coordinator = getattr(self, "_work_coordinator", None)
+        owned = getattr(getattr(coordinator, "store", None), "owned_elsewhere", None)
+        if not work_id or not callable(owned):
+            return ""
+        if attempts is None:
+            attempts = coordinator.active_attempts_for_work(work_id)
+        return next((a.attempt_id for a in attempts if owned(a.attempt_id) is True), "")
+
+    def _show_external_turn(self, work_id: str, aid: str) -> None:
+        composer = getattr(self, "_composer", None)
+        show = getattr(composer, "set_external_turn", None)
+        if not callable(show):
+            return
+        self._external_work = work_id if aid else ""
+        if not aid:
+            show("")
+            return
+        view = getattr(self, "_external_views", {}).get(work_id)
+        text = (view.caption() if view and view.attempt_id == aid
+                else "Another Helios process owns this turn")
+        show(f"{text} · Sending is disabled here")
+        self._stuck_attempt_banner.set_revealed(False)
+
+    def _on_execution_views(self, _sidebar, views) -> None:
+        if self._destroyed:
+            return
+        self._external_views = views
+        work_id = self._current_work_id()
+        view = views.get(work_id)
+        if view:
+            self._show_external_turn(work_id, view.attempt_id)
+        elif getattr(self, "_external_work", ""):
+            self._show_external_turn("", "")
+            self._sync_stuck_attempt_banner()
+
     def _orphaned_attempts_for_work(self, work_id: str) -> list:
         """Return durable running attempts for work_id with no live running driver."""
 
@@ -204,6 +241,8 @@ class WindowRecoveryMixin:
             _log.warning("could not inspect active attempts for %s: %s", work_id, exc)
             return []
         if not attempts:
+            return []
+        if WindowRecoveryMixin._external_owner(self, work_id, attempts):
             return []
         live_attempt_ids: set[str] = set()
         manager = getattr(self, "_driver_manager", None)
@@ -223,6 +262,14 @@ class WindowRecoveryMixin:
             return
         current_work = getattr(self, "_current_work_id", None)
         work_id = str(current_work() or "") if callable(current_work) else ""
+        try:
+            owner = WindowRecoveryMixin._external_owner(self, work_id)
+        except Exception:
+            _log.warning("Could not check the execution owner")
+            return
+        WindowRecoveryMixin._show_external_turn(self, work_id, owner)
+        if owner:
+            return
         orphaned = WindowRecoveryMixin._orphaned_attempts_for_work(self, work_id)
         if not orphaned:
             banner.set_revealed(False)

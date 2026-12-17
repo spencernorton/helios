@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from helios.backend import execution_activity
 from helios.backend.execution_plan import (
     ExecutionPlan,
     interrupt_steps,
@@ -1007,6 +1008,7 @@ class WorkStore:
                         _execution_denial_message(owner, scope=scope)
                     ) from exc
                 raise
+            execution_activity.record_owner(conn, attempt_id)
             self._append_event_conn(
                 conn,
                 work_id,
@@ -1674,19 +1676,19 @@ class WorkStore:
             ).fetchone()
         return _execution_attempt(row)
 
+    def owned_elsewhere(self, attempt_id: str) -> bool:
+        with self._lock:
+            return execution_activity.other_owner(self._conn, attempt_id)
+
     def reclaim_orphaned_execution_attempts(
         self,
         attempt_ids: Collection[str] | None = None,
     ) -> list[ExecutionAttempt]:
         """Release attempts a previous Helios left running when it died.
 
-        Call this once at startup, before anything can admit a new attempt.
-        Helios is a single-instance application, so at that moment no live
-        process owns a ``running`` row: whoever wrote it is gone, and its
-        stdio pipe with it. ``_validate_execution_release`` can therefore never
-        be satisfied for these rows — no driver survives to produce a receipt —
-        and leaving them running bricks their Work permanently, because
-        per-Work admission denies every later turn with "already executing".
+        At desktop startup another backend may still control an attempt.
+        Check ownership in the write transaction. A missing activity sample
+        is never evidence that an owner died.
 
         The release records only what is known: aborted, no receipt, no usage.
         It never claims the provider turn ended, and a held queue is discarded
@@ -1696,9 +1698,6 @@ class WorkStore:
         stuck Work by hand without restarting a Helios that is otherwise fine.
         """
 
-        # Known limit: "startup means orphaned" relies on GApplication uniqueness.
-        # If Helios ever runs two instances against one work.db, this needs a
-        # recorded owner (host pid + boot id) to check instead.
         now = _now()
         reclaimed: list[ExecutionAttempt] = []
         named = None if attempt_ids is None else list(attempt_ids)
@@ -1719,6 +1718,8 @@ class WorkStore:
                 params,
             ).fetchall()
             for row in rows:
+                if execution_activity.other_owner(conn, row["attempt_id"]):
+                    continue
                 attempt = _execution_attempt(row)
                 queue = (
                     "discarded"
@@ -1857,6 +1858,8 @@ class WorkStore:
             if row is None:
                 raise WorkStoreError(f"unknown execution attempt: {attempt_id}")
             attempt = _execution_attempt(row)
+            if execution_activity.other_owner(conn, attempt_id):
+                raise WorkStoreError("Another Helios process owns this turn")
             if attempt.status != "running":
                 raise WorkStoreError(
                     f"execution attempt is not running: {attempt_id} ({attempt.status})"
@@ -4219,6 +4222,16 @@ class WorkStore:
                 """
                 CREATE INDEX IF NOT EXISTS execution_plan_revisions_work
                     ON execution_plan_revisions(work_id, updated_at, plan_id, revision)
+                """,
+                """
+                CREATE INDEX IF NOT EXISTS native_bindings_session
+                    ON native_bindings(native_id, status)
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS execution_owners (
+                    attempt_id TEXT PRIMARY KEY REFERENCES execution_attempts(attempt_id) ON DELETE CASCADE,
+                    boot TEXT NOT NULL, pid INTEGER NOT NULL, ticks INTEGER NOT NULL
+                )
                 """,
                 """
                 CREATE TABLE IF NOT EXISTS execution_attempts (

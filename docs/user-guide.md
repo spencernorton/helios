@@ -69,6 +69,19 @@ when a background session is waiting on an answer or an approval. That dialog
 is not raised over the chat you are in: the row's dot changes, a desktop
 notification is posted, and the dialog opens when you switch to that session.
 
+**Turns running elsewhere.** When another Helios process on this machine
+controls the conversation, you can follow its transcript and prepare a draft.
+Sending stays disabled until that process finishes. Answer questions or stop
+the turn in the process that started it. A pulsing purple dot means work is
+underway. A steady yellow square marks an open turn waiting for progress,
+a blinking yellow dot marks an unanswered message with no active execution,
+and a yellow ring means a question or approval needs you. Green means the
+turn finished, brighter when the connection remains open. Red indicates a
+confirmed error.
+
+Both processes must use a version that reports activity and share the same
+state directory. A saved reservation alone cannot verify that work continues.
+
 **Waiting for a reply.** After about 20 minutes without progress, a running
 turn shows *Waiting*. Switching away and back keeps the explanation visible.
 Antigravity can report unfinished background work sooner, even when its

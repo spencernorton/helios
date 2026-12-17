@@ -143,6 +143,9 @@ def archive_old_sessions(
     """
     now = now if now is not None else time.time()
     live_ids = discover_active_session_ids(extra=live_ids or set())
+    # A missing activity sample cannot authorize moving an owned transcript.
+    live_ids.update(view.native_id for view in getattr(live_ids, "views", {}).values()
+                    if not view.finished)
     summarizer = summarizer or _no_summary
     report = ArchiveReport()
     cutoff = now - RETENTION_SECONDS

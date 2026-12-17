@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-17 — Follow turns owned by other Helios processes
+
+- Match dispatch and current participant bindings to live driver observations. Check the boot, process start time, registered provider child or HTTP worker, and observation age before showing activity.
+- Follow progress and questions in the sidebar and open conversation. Keep drafts editable while the owning process controls delivery. Protect that process from startup and manual orphan recovery.
+- Cover concurrent offline transports for all six providers, stale ownership, unanswered messages and terminal receipts. Exercise automatic transitions with a separate backend and the GTK refresh timer.
+
 ## 2026-12-12 — Prepare release 0.130.1
 
 - Align the package version, installation guide and release notes for the chat activity, provider output and resource use fixes.

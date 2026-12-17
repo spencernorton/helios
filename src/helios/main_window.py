@@ -1005,6 +1005,7 @@ class MainWindow(
 
         # --- Signals ---
         self._sessions.connect("session-selected", self._on_session_selected)
+        self._sessions.connect("execution-views", self._on_execution_views)
         self._sessions.set_working_ids_provider(
             lambda: working_session_ids(self._driver_manager)
         )
@@ -2306,6 +2307,7 @@ class MainWindow(
             self._stop_following()
             # Take the pooled-session banner down; it outlived the selection.
             self._composer.set_read_only(False)
+            MainWindow._show_external_turn(self, "", "")
             self._staged_permission_mode = ""
             self._staged_effort_key = ""
             self._staged_workflow_mode = ""
@@ -2762,6 +2764,7 @@ class MainWindow(
         # A fresh chat clears a pooled-session view lock. HOME remains
         # execution-locked to Plan by the central settings resolver.
         self._composer.set_read_only(False)
+        MainWindow._show_external_turn(self, "", "")
         self._clear_busy_ui()
         self._main_stack.set_visible_child_name("transcript")
         # The fresh chat is on screen now, so its sidebar row is too —
@@ -3827,6 +3830,19 @@ class MainWindow(
         MainWindow._project_agent_activity(self, snapshot)
 
     def _on_composer_send(self, _composer, text: str) -> None:
+        # Cover the race before observation and non-button submit paths.
+        # Normal transactional admission remains the final arbiter.
+        work_id = getattr(self, "_current_work_id", lambda: "")()
+        try:
+            owner = MainWindow._external_owner(self, work_id)
+        except Exception:
+            GLib.idle_add(self._restore_blocked_execution_send, text)
+            self._toast("Could not verify who controls this turn. Your draft was kept.")
+            return
+        if owner:
+            MainWindow._show_external_turn(self, work_id, owner)
+            GLib.idle_add(self._restore_blocked_execution_send, text)
+            return
         current_sid = str(
             getattr(self._driver, "session_id", "")
             or getattr(getattr(self, "_next_chat", None), "resume_id", "")
