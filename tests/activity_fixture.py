@@ -31,7 +31,9 @@ VERSIONS = {
 
 
 def histories(root, ids):
-    project = Project("-fictional", str(root), root)
+    # The default sidebar hides temporary working directories. Keep the
+    # fictional project distinct from pytest's temporary transcript storage.
+    project = Project("-fictional", "/fictional", root)
     sessions = []
     for provider, sid in ids.items():
         path = root / f"{sid}.jsonl"
