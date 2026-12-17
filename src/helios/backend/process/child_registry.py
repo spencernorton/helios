@@ -1496,6 +1496,20 @@ def _read_entries_checked_locked(
     return valid, None
 
 
+def registered_transports() -> set[tuple[str, int, int, str, int, int]]:
+    """One bounded, non-mutating snapshot of atomically replaced registrations.
+
+    Suitable for display corroboration only. Cleanup and signalling must
+    continue to use the locked, revalidated registry operations.
+    """
+    entries, _ = _read_entries_checked_locked(_resolve_registry_path(None))
+    return {
+        (item["boot_id"], item["owner_pid"], item["owner_start_ticks"],
+         item["provider"], item["child_pid"], item["child_start_ticks"])
+        for item in entries
+    }
+
+
 def _write_entries_locked(
     registry_path: Path, entries: list[dict[str, Any]]
 ) -> str | None:

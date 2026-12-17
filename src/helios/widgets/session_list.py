@@ -20,6 +20,7 @@ backend/session_origin.py.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -119,7 +120,7 @@ def _driver_status(
     live: set[str], working: set[str] | None,
 ) -> SessionStatus:
     """Use the driver's current state in both directions for owned rows."""
-    if working is None:
+    if working is None or status.external:
         return status
     ids = group.member_session_ids if group else (sid,)
     if not working.isdisjoint(ids):
@@ -134,6 +135,7 @@ def _driver_status(
 
 class SessionList(Gtk.Box):
     __gsignals__ = {
+        "execution-views": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "session-selected": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         # Emitted just before files are removed, so live drivers stop first and
         # cannot write the transcript back as an untitled ghost row.
@@ -349,6 +351,7 @@ class SessionList(Gtk.Box):
         # status on a background thread and recolors changed dots in place.
         # Pool rows are skipped: they're archive copies on a slow mount and
         # always idle.
+        self._status_cursor = 0
         self._status_tick_running = False
         # Pool rows whose provider chips have been resolved in the current
         # reload generation (session_id -> ProviderResolution). Cleared on
@@ -1041,6 +1044,7 @@ class SessionList(Gtk.Box):
         # freshly built row's initial chip, never consulted for routing, and
         # the next _apply_status_updates overwrites it unconditionally. A
         # session appearing for the first time correctly gets None ("…").
+        prior_status = {sid: row.status for sid, row in self._rows_by_id.items()}
         prior_providers = dict(self._pool_resolved_providers)
         for sid, row in self._rows_by_id.items():
             if row.provider_resolution is not None or sid not in prior_providers:
@@ -1085,11 +1089,8 @@ class SessionList(Gtk.Box):
 
         self._scroller.set_child(self._listbox)
 
-        # Probe each LOCAL session for its current status. Pool sessions are
-        # frozen archive copies on a slow CIFS mount — statting/tailing them
-        # here (and on every 2s tick) would hitch the UI for nothing, so they
-        # get a static idle status.
-        active_ids = discover_active_session_ids(extra=self._live_session_ids)
+        # Reuse the last status while the worker reads fresh evidence. Leave
+        # an unknown response time at zero so sorting uses the current mtime.
         provider = getattr(self, "_working_ids_provider", None)
         working = provider() if provider is not None else None
         statuses: dict[str, SessionStatus] = {}
@@ -1105,12 +1106,8 @@ class SessionList(Gtk.Box):
                     state=STATE_IDLE, last_response_at=0.0
                 )
             else:
-                st = status_for(s, active_ids)
+                st = prior_status.get(s.session_id, SessionStatus(STATE_IDLE, 0.0))
                 cinfo = coalesced_meta.get(s.session_id)
-                if cinfo is not None and st.state != STATE_WORKING:
-                    if any(msid in active_ids and msid not in self._live_session_ids
-                           for msid in cinfo.member_session_ids):
-                        st = SessionStatus(state=STATE_WORKING, last_response_at=s.mtime)
                 statuses[s.session_id] = _driver_status(
                     s.session_id, st, cinfo, self._live_session_ids, working
                 )
@@ -1159,6 +1156,8 @@ class SessionList(Gtk.Box):
                     if msid in self._live_activity:
                         live = self._live_activity[msid]
                         break
+            if statuses[s.session_id].external:
+                live = statuses[s.session_id].external.caption(compact=True)
             if live:
                 row.set_live_activity(live)
             self._rows_by_id[s.session_id] = row
@@ -1310,9 +1309,7 @@ class SessionList(Gtk.Box):
     def _tick_status(self) -> bool:
         if self._destroyed:
             return False  # drop the timer
-        # Repeating GLib timer. Nothing loaded → idle but keep ticking.
-        if not self._rows_by_id:
-            return True
+        # Also refresh ownership of the open conversation if a filter hides it.
         # Don't stack workers if the previous tick is still scanning.
         if self._status_tick_running:
             return True
@@ -1342,30 +1339,60 @@ class SessionList(Gtk.Box):
                 or sid not in self._pool_resolved_providers
             )
         ]
-        rows = [
-            (sid, sess)
-            for sid, sess in provider_rows
-            if not sess.project.read_only
-        ]
-        if not provider_rows:
-            return True
+        # Bound file reads even with thousands of chats. Always include
+        # previous activity so completion clears on the very next tick.
+        count = len(provider_rows)
+        start = self._status_cursor % max(1, count)
+        self._status_cursor = (start + 128) % max(1, count)
+        batch = dict(provider_rows[start:start + 128])
+        if start and len(batch) < 128:
+            batch.update(provider_rows[:128 - len(batch)])
+        local = {sid: sess for sid, sess in provider_rows if not sess.project.read_only}
+        groups = dict(self._coalesced_by_rep_id)
+        selected = self._listbox.get_selected_row()
+        for sid, sess in local.items():
+            row = self._rows_by_id[sid]
+            if row is selected or row.status.external or sid in live:
+                batch[sid] = sess
+        db_path = getattr(self._work_store, "path", None)
         self._status_tick_running = True
 
         def worker() -> None:
+            updates, providers, external = {}, {}, {}
             try:
-                active_ids = discover_active_session_ids(extra=live) if rows else live
-                updates = {sid: status_for(sess, active_ids) for sid, sess in rows}
-            except Exception:
-                updates = {}
-            providers = {}
-            for sid, sess in provider_rows:
-                try:
-                    providers[sid] = session_providers.resolve_provider(
-                        sid, sess.path
-                    )
-                except Exception:
-                    providers[sid] = session_providers.ProviderResolution()
-            GLib.idle_add(self._apply_status_updates, gen, updates, providers)
+                active = discover_active_session_ids(
+                    extra=live, db_path=db_path, session_ids=tuple(sid for sid in batch if sid in local),
+                )
+                for view in active.views.values():
+                    if view.finished or view.pid == os.getpid():
+                        continue
+                    external[view.work_id] = view
+                    if view.native_id in local:
+                        batch[view.native_id] = local[view.native_id]
+                for sid, group in groups.items():
+                    if group.work_id in external and sid in local:
+                        batch[sid] = local[sid]
+                for sid, sess in batch.items():
+                    try:
+                        resolution = session_providers.resolve_provider(sid, sess.path)
+                    except Exception:
+                        resolution = session_providers.ProviderResolution()
+                    providers[sid] = resolution
+                    if sid not in local:
+                        continue
+                    status = status_for(sess, active, resolution=resolution)
+                    group = groups.get(sid)
+                    view = external.get(group.work_id) if group else None
+                    if view and view.state == STATE_WORKING and view.native_id != sid:
+                        member = next((m for m in group.member_sessions if m.session_id == view.native_id), None)
+                        if member and not member.project.read_only:
+                            owner = session_providers.resolve_provider(view.native_id, member.path)
+                            if owner.known and owner.provider == view.provider:
+                                status = SessionStatus(STATE_WORKING, status.last_response_at, view)
+                    updates[sid] = status
+            except Exception as exc:
+                _log.warning("Session status refresh failed: %s", exc)
+            GLib.idle_add(self._apply_status_updates, gen, updates, providers, external)
 
         threading.Thread(
             target=worker, name="helios-status-tick", daemon=True
@@ -1380,7 +1407,7 @@ class SessionList(Gtk.Box):
             self._tick_status()
         return False
 
-    def _apply_status_updates(self, gen: int, updates: dict, providers: dict) -> bool:
+    def _apply_status_updates(self, gen: int, updates: dict, providers: dict, external=None) -> bool:
         self._status_tick_running = False
         # List rebuilt while the worker ran → its statuses are stale.
         if self._destroyed or gen != self._reload_gen:
@@ -1389,15 +1416,22 @@ class SessionList(Gtk.Box):
         working = provider() if provider is not None else None
         groups = getattr(self, "_coalesced_by_rep_id", {})
         live = getattr(self, "_live_session_ids", set())
+        if external is not None:
+            self.emit("execution-views", external)
         for sid, status in updates.items():
             row = self._rows_by_id.get(sid)
             if row is None:
                 continue
             status = _driver_status(sid, status, groups.get(sid), live, working)
-            if row.status.state != status.state:
+            previous = row.status.external
+            if row.status.state != status.state or status.external != previous:
                 row.update_status(status)
             else:
                 row.update_age(status)
+            if status.external:
+                row.set_live_activity(status.external.caption(compact=True))
+            elif previous:
+                row.set_live_activity(self._live_activity.get(sid, "") if status.state == STATE_WORKING else "")
         for sid, resolution in providers.items():
             row = self._rows_by_id.get(sid)
             if row is not None:
@@ -1663,7 +1697,10 @@ class SessionList(Gtk.Box):
             sessions = expanded
         selected = self._listbox.get_selected_row()
         viewed_id = getattr(getattr(selected, "session", None), "session_id", "")
-        external = discover_active_session_ids() - self._live_session_ids
+        observed = discover_active_session_ids()
+        external = observed - self._live_session_ids
+        external.update(v.native_id for v in getattr(observed, "views", {}).values()
+                        if not v.finished and v.pid != os.getpid())
         held = [s for s in sessions if s.session_id in external]
         sessions = [s for s in sessions if s.session_id not in external]
         self.emit("sessions-deleting", [s.session_id for s in sessions])
@@ -1715,7 +1752,7 @@ class SessionList(Gtk.Box):
             dlg = Adw.AlertDialog.new(
                 "Still running elsewhere",
                 f"{n} session{'s are' if n != 1 else ' is'} still running in a "
-                f"process Helios did not start, so {verb} would only bring "
+                f"different process, so {verb} would only bring "
                 f"{'them' if n != 1 else 'it'} back. Stop that process first.",
             )
             dlg.add_response("ok", "OK")
@@ -1736,7 +1773,7 @@ _QUESTION_DOT_CLASS = "helios-status-question"
 
 # Every state class a dot can carry — used to clear stale classes before
 # applying the current one on a live update.
-_ALL_DOT_CLASSES = tuple(_DOT_STATE_CLASS.values()) + (_QUESTION_DOT_CLASS,)
+_ALL_DOT_CLASSES = tuple(_DOT_STATE_CLASS.values()) + (_QUESTION_DOT_CLASS, "helios-status-waiting")
 
 # Worded to match the dot colours: green says "complete" for BOTH ready and
 # idle, which differ only in whether a process is still loaded behind it.
@@ -2121,6 +2158,7 @@ class _SessionRow(Gtk.ListBoxRow):
         if (
             self._on_stop is not None
             and not self.session.project.read_only
+            and not self.status.external
             and self.status.state in (STATE_WORKING, STATE_READY)
         ):
             box.append(_item("Stop session", lambda: self._on_stop(self.session)))
@@ -2185,11 +2223,15 @@ class _SessionRow(Gtk.ListBoxRow):
         state, since 'this session needs your answer' outranks working/idle."""
         for cls in _ALL_DOT_CLASSES:
             self._dot.remove_css_class(cls)
-        if self._pending_question:
+        view = self.status.external
+        if self._pending_question or (view and view.question):
             self._dot.add_css_class(_QUESTION_DOT_CLASS)
             self._dot.set_tooltip_text(
                 "Waiting for your answer — this session asked you a question"
             )
+        elif view and view.waiting:
+            self._dot.add_css_class("helios-status-waiting")
+            self._dot.set_tooltip_text("Waiting for progress · the turn is still open")
         else:
             self._dot.add_css_class(
                 _DOT_STATE_CLASS.get(self.status.state, "helios-status-idle")

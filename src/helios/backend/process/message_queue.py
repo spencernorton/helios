@@ -30,11 +30,28 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from helios.backend import execution_activity
 from helios.log import get_logger
 
 _log = get_logger("message-queue")
 
 QUIET_TURN_NOTICE_SECONDS = 20 * 60
+
+
+def _observed_signal(driver, *args):
+    if not driver.execution_attempt_id:
+        return
+    if args[-1] == "turn-appended" and getattr(args[0], "role", "") != "assistant":
+        return
+    if args[-1] == "activity-updated":
+        payload = args[0]
+        if not isinstance(payload, dict) or payload.get("category") in ("heartbeat", "keepalive"):
+            return
+        if payload.get("category") == "stalled":
+            driver._observed_stall = True
+            return
+    driver._observed_output_at = time.monotonic()
+    driver._observed_stall = False
 
 
 class RequiredPromptContextError(RuntimeError):
@@ -307,6 +324,13 @@ class UserMessageQueueMixin:
         Missing or failed accounting is fail-closed.
         """
 
+        if not getattr(self, "_observing_output", False) and hasattr(self, "connect"):
+            for signal in ("assistant-streaming", "turn-appended", "activity-updated", "plan-updated"):
+                try:
+                    self.connect(signal, _observed_signal, signal)
+                except TypeError:  # Optional provider signals.
+                    continue
+            self._observing_output = True
         self._execution_attempt_admitter = admit
         self._execution_attempt_finisher = finish
         # Existing tests and third-party drivers replace only admit/finish.
@@ -363,6 +387,8 @@ class UserMessageQueueMixin:
                 "The message was not sent."
             )
         self._execution_attempt_id = attempt_id
+        self._observed_output_at = 0.0
+        self._observed_stall = False
         # Per-attempt progress excludes transport keepalives. A queued turn
         # starts fresh even if the previous one spent hours waiting.
         self.turn_progress_at = time.monotonic()
@@ -422,6 +448,10 @@ class UserMessageQueueMixin:
             return False
         self._execution_dispatch_recorded = True
         self._execution_dispatch_evidence = evidence
+        try:
+            execution_activity.observe(self, attempt_id)
+        except Exception:
+            _log.warning("Could not observe driver activity")
         return True
 
     def _record_execution_acceptance(

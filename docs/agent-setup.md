@@ -666,6 +666,7 @@ When the Claude CLI supplies `permission_suggestions` with a tool request, the a
 | `session-providers.json` | R/W | `session_id → anthropic\|openai\|openrouter` |
 | `checkpoints.json`, `checkpoint-trash/<tree12>-<unix>/` | R/W | Rewind metadata (max 50 per session); files displaced by a restore are moved here, never deleted |
 | `session-goals.json` | R/W | Goals per session or Work |
+| `work/activity-<pid>.json` | R/W | Private, temporary driver observations shared by local Helios processes. Contains binding and process identifiers, monotonic times, and activity flags. No prompts, output text or tool arguments. Samples expire after six seconds. |
 | `work/work.db` (+ `-wal`, `-shm` while running), `work/<work_id>/artifacts/<sha256>` | R/W | Work graph (SQLite, WAL mode, `user_version` 11); directory 0700, db 0600. Created at first launch. If it cannot be opened Helios logs `Work graph unavailable; using legacy sessions` and continues |
 | `openrouter.key` | R | OpenRouter key (5.3). Under the app-state root |
 | `openrouter-models.json`, `openrouter-routes.json`, `openrouter-sessions/<id>.json`, `openrouter-context/<sha256>.json` | R/W | Catalog cache (under the app-state root), pinned routes (TTL 3600 s), authoritative message histories, context archive |

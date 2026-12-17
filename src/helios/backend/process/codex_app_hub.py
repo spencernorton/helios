@@ -336,6 +336,13 @@ class CodexAppServerHub:
         with self._lock:
             return self._transport is not None
 
+    @property
+    def transport_identity(self):
+        """The registered transport leader, without a process-tree scan."""
+        with self._lock:
+            transport = self._transport
+        return getattr(transport, "child_identity", None)
+
     def transport_process_tree_target(self) -> Any | None:
         with self._lock:
             transport = self._transport

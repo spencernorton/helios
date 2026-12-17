@@ -38,7 +38,9 @@ own runtime and account; the controls reflect what that provider supports.
 
 **Keep the work in view.** Browse project conversations, follow streaming
 answers and tool results, and see which sessions are working or waiting for
-you. Pick a model, reasoning effort and permission mode beside the composer;
+you. When another local Helios process owns a turn, follow its progress and
+keep a draft here until sending is available again.
+Pick a model, reasoning effort and permission mode beside the composer;
 available choices come from the connected provider.
 
 **Preview and run beside the conversation.** Open local reports and dev

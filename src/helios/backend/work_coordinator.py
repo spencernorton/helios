@@ -181,6 +181,11 @@ class WorkCoordinator:
         # Looking at a retired historical transcript must not fence the newer
         # active binding. Activation happens only if the user actually sends.
         if participant is not None and participant.native_id == native_id:
+            # Viewing a live external conversation must not rewrite the
+            # participant's model or other execution settings.
+            if any(self.store.owned_elsewhere(a.attempt_id)
+                   for a in self.active_attempts_for_work(work.work_id)):
+                return work
             self.bind_participant(
                 work.work_id,
                 provider,
@@ -1186,6 +1191,8 @@ class WorkCoordinator:
         attempt = self.store.get_execution_attempt(attempt_id)
         if attempt is None:
             raise WorkStoreError(f"unknown execution attempt: {attempt_id}")
+        if self.store.owned_elsewhere(attempt_id):
+            raise WorkStoreError("Another Helios process owns this turn")
         return attempt_reconciler.reconcile_with_provider_evidence(
             self.store,
             attempt,

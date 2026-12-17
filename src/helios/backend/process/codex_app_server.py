@@ -555,6 +555,11 @@ class CodexAppServer:
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
         return returncode is not None and group_cleared
 
+    @property
+    def child_identity(self):
+        with self._state_lock:
+            return self._child_identity if self._running else None
+
     def process_tree_target(self) -> ProcessTreeTarget | None:
         with self._state_lock:
             ident = self._child_identity
