@@ -232,6 +232,31 @@ def test_session_forwards_healthy_estate_servers_past_a_refused_one(tmp_path, mo
     assert warnings == ["estate MCP server retired not forwarded to Kimi: no longer defined"]
 
 
+@pytest.mark.parametrize("resume", [None, "session_kimi"])
+def test_forwarded_mcp_servers_match_the_acp_stdio_shape(tmp_path, monkeypatch, resume):
+    from helios.backend import browser_tools, estate_config
+
+    monkeypatch.setattr(browser_tools, "server_entry",
+                        lambda *a, **k: {"command": "/usr/bin/true", "args": ["--token", "fixture"]})
+    monkeypatch.setattr(estate_config, "resolve_selected", lambda: (
+        [estate_config.ServerConfig(browser_tools.MCP_SERVER_NAME, "/usr/bin/false"),
+         estate_config.ServerConfig("dispatch", "/usr/bin/true")], {}))
+    driver = _driver(tmp_path)
+    driver._resume_session_id = resume
+    driver._begin_session()
+    driver._is_busy = False
+    assert driver.request_fork().pending
+    bound, forked = driver._proc.stdin.frames()[-2:]
+    assert [bound["method"], forked["method"]] == ["session/resume" if resume else "session/new", "session/fork"]
+    for request in (bound, forked):
+        servers = request["params"]["mcpServers"]
+        assert [row["name"] for row in servers] == [browser_tools.MCP_SERVER_NAME, "dispatch"]
+        assert servers[0]["command"] == "/usr/bin/true"
+        for row in servers:
+            assert set(row) == {"name", "command", "args", "env"}
+            assert row["env"] == [] and all(isinstance(arg, str) for arg in row["args"])
+
+
 def test_plan_and_usage_updates(tmp_path, monkeypatch):
     driver = _driver(tmp_path, monkeypatch)
     plans = []

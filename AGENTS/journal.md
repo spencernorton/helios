@@ -1,5 +1,13 @@
 # Helios — Session Journal
 
+## 2026-12-18 — Deliver forwarded MCP servers to Kimi
+
+- Send each ACP stdio server with `env` as a list. Kimi requires the list and skips an entry without it, or with an object, while reporting no error. The Helios browser and the reviewed estate servers therefore never started in Kimi sessions.
+- Use one shape for new, resumed and forked sessions. Check the whole entry in tests, not only its name.
+- Start browser session tokens with a letter. About one in 64 began with a hyphen, which the helper read as an option and exited.
+- Keep the built-in browser when a selected server has the same name. Kimi keeps only the last entry of a name.
+- Verified with the installed Kimi Code 2.3.2: the previous payload started no server, the new one started every forwarded server, and a tool call still asked for permission first.
+
 ## 2026-12-18 — Keep healthy estate servers available when one drifts
 
 - Check each server in the reviewed estate selection on its own. One that was removed from the source, or changed since review, is refused without stopping the others. Previously a single stale entry made the proxy exit for every server, in every client that uses it.
