@@ -401,14 +401,17 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
         )
         self._mcp_servers = [{"name": browser_tools.MCP_SERVER_NAME, "type": "stdio", **browser}] if browser else []
         try:
-            from helios.backend.estate_config import load_selected
+            from helios.backend.estate_config import resolve_selected
             from helios.backend.estate_setup import _resolve_estate_script
             from helios.paths import state_dir
             from pathlib import Path
             import sys
 
             script = _resolve_estate_script(Path(__file__).resolve().parents[4])
-            for config in load_selected():
+            configs, refused = resolve_selected()
+            for name, reason in refused.items():
+                _log.warning("estate MCP server %s not forwarded to Kimi: %s", name, reason)
+            for config in configs:
                 self._mcp_servers.append({
                     "name": config.name, "type": "stdio", "command": sys.executable,
                     "args": [str(script), "--server", config.name,

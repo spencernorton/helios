@@ -17,7 +17,7 @@ import subprocess
 import time
 
 from helios.backend.browser_tools import MCP_SERVER_NAME as BROWSER_SERVER_NAME
-from helios.backend.estate_config import EstateConfigError, ServerConfig, load_selected
+from helios.backend.estate_config import EstateConfigError, ServerConfig, resolve_selected
 
 PROTOCOLS = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 MAX_MESSAGE_BYTES = 1024 * 1024
@@ -265,12 +265,13 @@ class EstateMcp:
         """Expose two small capabilities; no server starts until tool search."""
         failed = []
         if self._configs is None:
-            try:
-                self._configs = load_selected()
-            except EstateConfigError as error:
-                failed = [{"name": "estate", "status": "failed", "reason": str(error), "checked_at": time.time()}]
-                self._configs = []
             own_servers = {config.name for config in self._extra}
+            try:
+                self._configs, refused = resolve_selected()
+            except EstateConfigError as error:
+                self._configs, refused = [], {"estate": str(error)}
+            failed = [{"name": name, "status": "failed", "reason": reason, "checked_at": time.time()}
+                      for name, reason in refused.items() if name not in own_servers]
             self._configs = [
                 *(config for config in self._configs if config.name not in own_servers),
                 *self._extra,

@@ -19,8 +19,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from helios.backend.estate_config import (SELECTION_VERSION, EstateConfigError, load_selected,
-                                          pinned_env_names, read_json, server_config)
+from helios.backend.estate_config import (SELECTION_VERSION, EstateConfigError, pinned_env_names,
+                                          read_json, resolve_selected, server_config)
 from helios.backend.process.snap_env import packaged_helper
 
 START = "<!-- helios-estate-v2 -->"
@@ -365,7 +365,10 @@ def proxy_main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        config = next((c for c in load_selected(args.manifest) if c.name == args.server), None)
+        configs, refused = resolve_selected(args.manifest)
+        if args.server in refused:
+            raise EstateConfigError(refused[args.server])
+        config = next((c for c in configs if c.name == args.server), None)
         if config is None:
             raise EstateConfigError("Server is not selected in the reviewed estate configuration")
         os.execve(config.command, [config.command, *config.args], config.child_env())

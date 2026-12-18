@@ -216,6 +216,22 @@ def test_native_fork_emits_source_and_fork_ids(tmp_path):
     assert forks == [{"source_thread_id": "session_kimi", "thread_id": "session_fork"}]
 
 
+def test_session_forwards_healthy_estate_servers_past_a_refused_one(tmp_path, monkeypatch):
+    from helios.backend import browser_tools, estate_config
+    from helios.backend.process import kimi_driver
+
+    monkeypatch.setattr(browser_tools, "server_entry", lambda *a, **k: None)
+    monkeypatch.setattr(estate_config, "resolve_selected", lambda: (
+        [estate_config.ServerConfig("dispatch", "/usr/bin/true")], {"retired": "no longer defined"}))
+    warnings = []
+    monkeypatch.setattr(kimi_driver._log, "warning", lambda message, *args: warnings.append(message % args))
+    driver = _driver(tmp_path)
+    driver._begin_session()
+    request = driver._proc.stdin.frames()[-1]
+    assert [row["name"] for row in request["params"]["mcpServers"]] == ["dispatch"]
+    assert warnings == ["estate MCP server retired not forwarded to Kimi: no longer defined"]
+
+
 def test_plan_and_usage_updates(tmp_path, monkeypatch):
     driver = _driver(tmp_path, monkeypatch)
     plans = []

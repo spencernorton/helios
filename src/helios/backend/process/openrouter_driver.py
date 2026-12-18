@@ -953,9 +953,10 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             self._prompt_receipt = (0, 0)
             self._init_tools = [schema["function"]["name"] for schema in self._turn_tools]
             if self._estate is not None:
-                for row in self._init_mcp_servers:
-                    if row.get("status") == "failed":
-                        GLib.idle_add(self.emit, "error", f"Estate tool configuration unavailable: {row.get('reason', 'unknown failure')}")
+                failed = "; ".join(f"{row['name']}: {row.get('reason', 'unknown failure')}"
+                                   for row in self._init_mcp_servers if row.get("status") == "failed")
+                if failed:
+                    GLib.idle_add(self.emit, "error", f"Estate tool configuration unavailable: {failed}")
             self._run_turn_with_tools(_user_text, image_parts=image_parts)
         finally:
             if estate is not None:

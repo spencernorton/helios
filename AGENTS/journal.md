@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-18 — Keep healthy estate servers available when one drifts
+
+- Check each server in the reviewed estate selection on its own. One that was removed from the source, or changed since review, is refused without stopping the others. Previously a single stale entry made the proxy exit for every server, in every client that uses it.
+- Say when a selected server is no longer defined in the source. The old message blamed an unsupported transport.
+- Name each refused server in OpenRouter capability status, in one combined chat notice, and in the Kimi log. The environment allowlist and all per-server checks are unchanged.
+- Keep `load_selected` strict. Installers use it to validate a whole selection before writing one.
+
 ## 2026-12-17 — Follow turns owned by other Helios processes
 
 - Match dispatch and current participant bindings to live driver observations. Check the boot, process start time, registered provider child or HTTP worker, and observation age before showing activity.
