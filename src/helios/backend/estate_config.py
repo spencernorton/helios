@@ -57,6 +57,8 @@ def read_json(path: Path, limit: int = 4 * 1024 * 1024) -> dict:
 def server_config(name: str, definition: object, allowed_env: frozenset[str]) -> ServerConfig:
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise EstateConfigError("Server name is not a plain lowercase identifier")
+    if definition is None:
+        raise EstateConfigError("Server is no longer defined in the source configuration; rerun reviewed setup")
     if not isinstance(definition, dict) or definition.get("type", "stdio") != "stdio":
         raise EstateConfigError("Only installed stdio servers are supported")
     if set(definition) - {"type", "command", "args", "env"}:
@@ -84,10 +86,16 @@ def pinned_env_names(definition: object) -> list[str]:
     return sorted(env)
 
 
-def load_selected(manifest: Path | None = None) -> list[ServerConfig]:
+def resolve_selected(manifest: Path | None = None) -> tuple[list[ServerConfig], dict[str, str]]:
+    """The usable selected servers, and why each other one was refused, by name.
+
+    Servers are checked independently: one that was removed from the source, or
+    changed since review, is refused without taking the healthy ones down. Only
+    an unusable selection or source raises.
+    """
     path = manifest or state_dir() / "estate-mcp.json"
     if not path.exists():
-        return []
+        return [], {}
     selection = read_json(path, 16 * 1024)
     servers = selection.get("servers")
     source = selection.get("source")
@@ -100,5 +108,22 @@ def load_selected(manifest: Path | None = None) -> list[ServerConfig]:
     definitions = read_json(Path(source)).get("mcpServers", {})
     if not isinstance(definitions, dict):
         raise EstateConfigError("Source has no MCP server object")
-    return [server_config(name, definitions.get(name), frozenset(allowed))
-            for name, allowed in servers.items()]
+    configs, refused = [], {}
+    for name, allowed in servers.items():
+        try:
+            configs.append(server_config(name, definitions.get(name), frozenset(allowed)))
+        except EstateConfigError as error:
+            refused[name] = str(error)
+    return configs, refused
+
+
+def load_selected(manifest: Path | None = None) -> list[ServerConfig]:
+    """Every selected server, or an error for the first unusable one.
+
+    The strict form of ``resolve_selected``. Installers outside this package
+    call it to validate a selection before writing it, so it must keep raising.
+    """
+    configs, refused = resolve_selected(manifest)
+    for reason in refused.values():
+        raise EstateConfigError(reason)
+    return configs

@@ -322,6 +322,56 @@ def test_native_codex_proxy_speaks_stdio_and_scopes_environment(peer, tmp_path, 
     assert replies[-1]["result"]["content"][0]["text"] == "native round trip"
 
 
+def _drifted_selection(peer, home):
+    """Three reviewed servers; one is then removed from the source, one widened."""
+    config = peer()
+    definition = {"command": config.command, "args": list(config.args)}
+    source = home / ".claude.json"
+    source.write_text(json.dumps({"mcpServers": {
+        name: definition for name in ("retired", "widened", config.name)}}))
+    changes, _ = plan_setup(home=home, repo=Path(__file__).resolve().parents[1])
+    apply_changes(changes)
+    source.write_text(json.dumps({"mcpServers": {
+        "widened": {**definition, "env": {"EXTRA_SECRET": "added-later"}}, config.name: definition}}))
+    return config.name, home / ".helios/estate-mcp.json"
+
+
+def test_proxy_serves_healthy_servers_when_another_selected_one_drifted(peer, tmp_path):
+    healthy, manifest = _drifted_selection(peer, tmp_path)
+    with pytest.raises(EstateConfigError, match="no longer defined"):
+        load_selected(manifest)  # validating a selection stays all or nothing
+    native = tomllib.loads((tmp_path / ".codex/config.toml").read_text())["mcp_servers"]
+    wire = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+
+    def launch(name):
+        return subprocess.run([native[name]["command"], *native[name]["args"]],
+                              input=wire, text=True, capture_output=True, timeout=5)
+
+    served = launch(healthy)
+    assert served.returncode == 0, served.stderr
+    assert json.loads(served.stdout)["result"]["protocolVersion"] == "2025-11-25"
+    for name, reason in (("retired", "no longer defined"), ("widened", "allowlist")):
+        failed = launch(name)
+        assert failed.returncode == 2 and failed.stdout == ""
+        assert reason in failed.stderr and "added-later" not in failed.stderr
+
+
+def test_runtime_keeps_healthy_servers_and_reports_each_refused_one(peer, tmp_path, monkeypatch):
+    healthy, manifest = _drifted_selection(peer, tmp_path)
+    monkeypatch.setenv("HELIOS_STATE_DIR", str(manifest.parent))
+    runtime = EstateMcp(str(tmp_path))
+    try:
+        assert runtime.discover()
+        status = {row["name"]: row for row in runtime.statuses}
+        assert {name: row["status"] for name, row in status.items()} == {
+            "retired": "failed", "widened": "failed", healthy: "configured"}
+        assert "no longer defined" in status["retired"]["reason"]
+        assert len(runtime._discover_inventory()) == 1
+        assert {row["name"]: row["status"] for row in runtime.statuses}[healthy] == "connected"
+    finally:
+        runtime.close()
+
+
 def test_instruction_hierarchy_provenance_override_and_no_claude_copy(tmp_path):
     global_file = tmp_path / "global.md"
     global_file.write_text("global guidance")

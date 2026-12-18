@@ -1622,6 +1622,39 @@ def test_estate_failure_does_not_strand_turn_or_next_send(driver, monkeypatch, f
         assert driver.init_mcp_servers[0]["reason"] == "registry unavailable"
 
 
+def test_refused_estate_servers_share_one_named_notice(driver, monkeypatch):
+    errors, results = [], []
+
+    class Estate:
+        statuses = [
+            {"name": "retired", "status": "failed", "reason": "no longer defined"},
+            {"name": "widened", "status": "failed", "reason": "outside its allowlist"},
+            {"name": "dispatch", "status": "configured"},
+        ]
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def discover(self):
+            return ()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(od, "EstateMcp", Estate)
+    monkeypatch.setattr(od.or_chat, "stream_chat", _stream(text="done", finish_reason="stop", response_id="resp-1"))
+    monkeypatch.setattr(od.GLib, "idle_add", lambda callback, *args: callback(*args))
+    driver.connect("error", lambda _driver, error: errors.append(error))
+    driver.connect("result", lambda _driver, result: results.append(result))
+    assert driver._begin_execution_attempt() == ""
+    driver._busy = True
+    driver._run_turn("already staged")
+
+    assert [result["subtype"] for result in results] == ["success"]
+    assert errors == ["Estate tool configuration unavailable: "
+                      "retired: no longer defined; widened: outside its allowlist"]
+
+
 def test_progressive_mcp_wire_budget_approval_scrub_and_cleanup(driver, monkeypatch):
     import json
     from helios.backend.openrouter.history import estimate_tokens
