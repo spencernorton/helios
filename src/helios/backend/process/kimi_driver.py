@@ -163,6 +163,12 @@ class KimiDriverSpawnError(RuntimeError):
     pass
 
 
+def _acp_stdio_server(name: str, command: str, args: list[str]) -> dict[str, Any]:
+    """One ACP stdio server. ``env`` is a required list of name/value pairs:
+    Kimi skips an entry without it, or with an object, and reports no error."""
+    return {"name": name, "command": command, "args": list(args), "env": []}
+
+
 class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
     display_name = "kimi"
     provider = "kimi"
@@ -399,7 +405,8 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
         browser = browser_tools.server_entry(
             self._cwd, "Kimi", scope=getattr(self, "_helios_browser_scope", None),
         )
-        self._mcp_servers = [{"name": browser_tools.MCP_SERVER_NAME, "type": "stdio", **browser}] if browser else []
+        self._mcp_servers = [_acp_stdio_server(browser_tools.MCP_SERVER_NAME, browser["command"], browser["args"])
+                             ] if browser else []
         try:
             from helios.backend.estate_config import resolve_selected
             from helios.backend.estate_setup import _resolve_estate_script
@@ -412,12 +419,10 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
             for name, reason in refused.items():
                 _log.warning("estate MCP server %s not forwarded to Kimi: %s", name, reason)
             for config in configs:
-                self._mcp_servers.append({
-                    "name": config.name, "type": "stdio", "command": sys.executable,
-                    "args": [str(script), "--server", config.name,
-                             "--manifest", str(state_dir() / "estate-mcp.json")],
-                    "env": {},
-                })
+                if browser and config.name == browser_tools.MCP_SERVER_NAME:
+                    continue  # Kimi keeps the last entry of a name; the built-in browser wins
+                self._mcp_servers.append(_acp_stdio_server(config.name, sys.executable, [
+                    str(script), "--server", config.name, "--manifest", str(state_dir() / "estate-mcp.json")]))
         except Exception as exc:
             _log.info("estate MCP not forwarded to Kimi: %s", exc)
         params: dict[str, Any] = {"sessionId": self._resume_session_id} if self._resume_session_id else {

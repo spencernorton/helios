@@ -578,7 +578,8 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
     with _registry_lock:
         if not _bus_address:
             return None
-        token = secrets.token_urlsafe(18)
+        # A leading letter: argparse reads a value that starts with "-" as an option.
+        token = "t" + secrets.token_urlsafe(18)
         _sessions[token] = (cwd or "", agent, scope)
         while len(_sessions) > _MAX_SESSIONS:
             _sessions.pop(next(iter(_sessions)))

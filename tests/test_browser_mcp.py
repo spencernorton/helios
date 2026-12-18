@@ -98,6 +98,15 @@ def test_codex_threads_carry_the_browser_server(published):
     assert "mcp_servers" not in params["config"]
 
 
+def test_session_token_is_never_read_as_an_option(published, monkeypatch):
+    monkeypatch.setattr(browser_tools.secrets, "token_urlsafe", lambda _size: "-looks-like-an-option")
+    tokens = []
+    monkeypatch.setattr(browser_mcp, "serve", lambda server: tokens.append(server._token) or 0)
+    entry = browser_tools.server_entry("/work/proj", "Kimi")
+    assert browser_mcp.main(entry["args"]) == 0
+    assert tokens == [entry["args"][3]]
+
+
 def test_interaction_tools_are_advertised():
     from helios.backend.browser_tools import TOOL_NAMES
 
