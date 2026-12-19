@@ -469,8 +469,42 @@ class WindowWorkspaceMixin:
             _log.debug("legacy notification sweep skipped: %s", exc)
         return False
 
+    def _on_window_visibility_changed(self, *_args) -> None:
+        if not self._destroyed:
+            self._sync_motion_state()
+
+    def _sync_motion_state(self) -> None:
+        """Pause idle CSS keyframes and status polling for unfocused, hidden, or
+        locked/blanked states without altering the user reduced-motion setting."""
+        if self._destroyed:
+            return
+        monitor = getattr(self, "_desktop_idle", None)
+        desktop_idle = bool(monitor.idle_blanked) if monitor is not None else False
+        mapped = bool(self.get_mapped())
+        active = bool(self.is_active())
+        pause_anim = desktop_idle or not mapped or not active
+        has_paused = self.has_css_class("animations-paused")
+        if pause_anim and not has_paused:
+            self.add_css_class("animations-paused")
+        elif not pause_anim and has_paused:
+            self.remove_css_class("animations-paused")
+        sessions = getattr(self, "_sessions", None)
+        set_mode = getattr(sessions, "set_refresh_mode", None)
+        if callable(set_mode):
+            if desktop_idle or not mapped:
+                set_mode("paused")
+            elif not active:
+                set_mode("backoff")
+            else:
+                set_mode("active")
+
     def _on_window_active_changed(self, *_args) -> None:
-        if self._destroyed or not self.is_active():
+        if self._destroyed:
+            return
+        sync = getattr(self, "_sync_motion_state", None)
+        if callable(sync):
+            sync()
+        if not self.is_active():
             return
         sid = str(
             getattr(self._driver, "session_id", "")
