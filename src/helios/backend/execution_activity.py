@@ -324,35 +324,105 @@ _SELECT = """
 """
 
 
+def _query_view_rows(db: sqlite3.Connection, session_ids=()) -> list[sqlite3.Row]:
+    db.execute("BEGIN")
+    try:
+        rows = db.execute(
+            _SELECT + " WHERE a.status='running' ORDER BY a.started_at DESC LIMIT ?",
+            (_MAX_RUNNING,),
+        ).fetchall()
+        ids = tuple(session_ids)[:512]
+        if ids:
+            rows += db.execute(
+                _SELECT
+                + f"""
+                WHERE b.native_id IN ({",".join("?" for _ in ids)})
+                AND a.attempt_id = (SELECT attempt_id FROM execution_attempts
+                    WHERE work_id = p.work_id ORDER BY started_at DESC, attempt_id DESC LIMIT 1)
+                AND a.status != 'running'
+            """,
+                ids,
+            ).fetchall()
+        return rows
+    finally:
+        try:
+            if db.in_transaction:
+                db.rollback()
+        except sqlite3.Error:
+            pass
+
+
+class ViewsReader:
+    """Thread-safe persistent read-only SQLite reader for execution views.
+
+    Reuses one ``mode=ro`` connection per database inode to avoid cold opens on
+    every sidebar refresh. Each read ends its transaction immediately so WAL
+    checkpoints are never held open, and inode changes or errors reopen cleanly.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._conn: sqlite3.Connection | None = None
+        self._key: tuple[str, int, int] | None = None
+        self._closed = False
+
+    def _drop_conn(self) -> None:
+        conn = self._conn
+        self._conn = None
+        self._key = None
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def read_rows(self, path: Path, session_ids=()) -> list[sqlite3.Row]:
+        resolved = path.absolute()
+        with self._lock:
+            if self._closed:
+                return []
+            try:
+                st = os.stat(resolved)
+                key = (str(resolved), st.st_dev, st.st_ino)
+                if self._conn is None or self._key != key:
+                    self._drop_conn()
+                    conn = sqlite3.connect(
+                        resolved.as_uri() + "?mode=ro",
+                        uri=True,
+                        timeout=0.05,
+                        check_same_thread=False,
+                    )
+                    conn.row_factory = sqlite3.Row
+                    conn.execute("PRAGMA query_only = ON")
+                    self._conn = conn
+                    self._key = key
+                return _query_view_rows(self._conn, session_ids)
+            except (OSError, sqlite3.Error):
+                self._drop_conn()
+                return []
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._drop_conn()
+
+
 def read_views(
-    path: Path, session_ids=(), *, quiet_seconds=120
+    path: Path, session_ids=(), *, quiet_seconds=120, reader: ViewsReader | None = None
 ) -> dict[tuple[str, str], ExecutionView]:
     """Bounded background read, including active conversations hidden by a filter."""
     result = {}
-    try:
-        with closing(
-            sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.05)
-        ) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("BEGIN")
-            rows = db.execute(
-                _SELECT + " WHERE a.status='running' ORDER BY a.started_at DESC LIMIT ?",
-                (_MAX_RUNNING,),
-            ).fetchall()
-            ids = tuple(session_ids)[:512]
-            if ids:
-                rows += db.execute(
-                    _SELECT
-                    + f"""
-                    WHERE b.native_id IN ({",".join("?" for _ in ids)})
-                    AND a.attempt_id = (SELECT attempt_id FROM execution_attempts
-                        WHERE work_id = p.work_id ORDER BY started_at DESC, attempt_id DESC LIMIT 1)
-                    AND a.status != 'running'
-                """,
-                    ids,
-                ).fetchall()
-    except sqlite3.Error:
-        return result
+    if reader is not None:
+        rows = reader.read_rows(path, session_ids)
+    else:
+        try:
+            with closing(
+                sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.05)
+            ) as db:
+                db.row_factory = sqlite3.Row
+                rows = _query_view_rows(db, session_ids)
+        except sqlite3.Error:
+            return result
     reports = {}
     boot = child_registry.current_boot_id()
     transports = (

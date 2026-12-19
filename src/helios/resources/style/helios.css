@@ -1731,20 +1731,33 @@ paned > separator:hover {
    providing. Adding a new .helios-* keyframe needs no edit here; adding one
    whose resting state looks wrong does. */
 .helios-window.reduced-motion * { animation: none; }
+/* Pause keyframes whenever the window is unfocused (:backdrop), unmapped, or
+   covered by a locked/blanked desktop (.animations-paused). The restore rules
+   below keep resting opacity and shape cues intact while paused. */
+.helios-window:backdrop *,
+.helios-window.animations-paused * { animation: none; }
 
-.helios-window.reduced-motion .helios-pulse-dot {
+.helios-window.reduced-motion .helios-pulse-dot,
+.helios-window:backdrop .helios-pulse-dot,
+.helios-window.animations-paused .helios-pulse-dot {
     animation: none;
     opacity: 1;
     box-shadow: none;
 }
 
-.helios-window.reduced-motion .helios-activity-breathe {
+.helios-window.reduced-motion .helios-activity-breathe,
+.helios-window:backdrop .helios-activity-breathe,
+.helios-window.animations-paused .helios-activity-breathe {
     animation: none;
     opacity: 1;
 }
 
 .helios-window.reduced-motion .helios-agent-running-pulse,
-.helios-window.reduced-motion .helios-agent-terminal-arrival {
+.helios-window.reduced-motion .helios-agent-terminal-arrival,
+.helios-window:backdrop .helios-agent-running-pulse,
+.helios-window:backdrop .helios-agent-terminal-arrival,
+.helios-window.animations-paused .helios-agent-running-pulse,
+.helios-window.animations-paused .helios-agent-terminal-arrival {
     animation: none;
     opacity: 1;
     box-shadow: none;
@@ -1754,19 +1767,25 @@ paned > separator:hover {
    restated here or the blanket leaves them wherever the killed keyframe had
    them. `opacity: 1` is the load-bearing declaration; the box-shadow just
    keeps the halo at its mid value. */
-.helios-window.reduced-motion .helios-status-dot.helios-status-working {
+.helios-window.reduced-motion .helios-status-dot.helios-status-working,
+.helios-window:backdrop .helios-status-dot.helios-status-working,
+.helios-window.animations-paused .helios-status-dot.helios-status-working {
     animation: none;
     opacity: 1;
     box-shadow: 0 0 6px alpha(@helios_working, 0.55);
 }
 
-.helios-window.reduced-motion .helios-status-dot.helios-status-awaiting {
+.helios-window.reduced-motion .helios-status-dot.helios-status-awaiting,
+.helios-window:backdrop .helios-status-dot.helios-status-awaiting,
+.helios-window.animations-paused .helios-status-dot.helios-status-awaiting {
     animation: none;
     opacity: 1;
     box-shadow: 0 0 6px alpha(@warning_color, 0.55);
 }
 
-.helios-window.reduced-motion .helios-status-dot.helios-status-errored {
+.helios-window.reduced-motion .helios-status-dot.helios-status-errored,
+.helios-window:backdrop .helios-status-dot.helios-status-errored,
+.helios-window.animations-paused .helios-status-dot.helios-status-errored {
     animation: none;
     opacity: 1;
     box-shadow: 0 0 6px alpha(@error_color, 0.55);
@@ -1774,19 +1793,25 @@ paned > separator:hover {
 
 /* Amber disc vs amber ring is all that separates AWAITING from QUESTION once
    the blink is gone, so the ring has to be restated. */
-.helios-window.reduced-motion .helios-status-dot.helios-status-question {
+.helios-window.reduced-motion .helios-status-dot.helios-status-question,
+.helios-window:backdrop .helios-status-dot.helios-status-question,
+.helios-window.animations-paused .helios-status-dot.helios-status-question {
     animation: none;
     box-shadow:
         inset 0 0 0 3px @warning_color,
         0 0 6px alpha(@warning_color, 0.60);
 }
 
-.helios-window.reduced-motion .helios-plan-marker-active {
+.helios-window.reduced-motion .helios-plan-marker-active,
+.helios-window:backdrop .helios-plan-marker-active,
+.helios-window.animations-paused .helios-plan-marker-active {
     animation: none;
     box-shadow: 0 0 5px alpha(@accent_color, 0.45);
 }
 
-.helios-window.reduced-motion .helios-send-button.helios-send-accepted {
+.helios-window.reduced-motion .helios-send-button.helios-send-accepted,
+.helios-window:backdrop .helios-send-button.helios-send-accepted,
+.helios-window.animations-paused .helios-send-button.helios-send-accepted {
     animation: none;
     box-shadow: 0 0 0 2px alpha(@success_color, 0.55);
 }

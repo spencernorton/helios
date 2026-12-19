@@ -34,6 +34,7 @@ from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 from dataclasses import dataclass
 
 from helios.backend import session_archiver, session_providers, work_store
+from helios.backend.execution_activity import ViewsReader
 from helios.backend.project_names import store as name_store
 from helios.backend.projects import (
     REMOVED_BY_ARCHIVE,
@@ -157,6 +158,7 @@ class SessionList(Gtk.Box):
     _TITLE_GEN_TOP_N = 30
 
     _STATUS_REFRESH_MS = 2000
+    _STATUS_BACKOFF_MS = 30000
 
     # Frames to keep re-asserting the restored scroll offset for. One is not
     # enough: see _restore_scroll.
@@ -353,6 +355,8 @@ class SessionList(Gtk.Box):
         # always idle.
         self._status_cursor = 0
         self._status_tick_running = False
+        self._refresh_mode = "active"
+        self._views_reader = ViewsReader()
         # Pool rows whose provider chips have been resolved in the current
         # reload generation (session_id -> ProviderResolution). Cleared on
         # reload() so pool transcripts keep their once-per-reload stat cadence
@@ -392,6 +396,35 @@ class SessionList(Gtk.Box):
             except Exception:
                 pass
             self._status_timer_id = 0
+        self._views_reader.close()
+
+    def set_refresh_mode(self, mode: str) -> None:
+        """Adjust background status polling cadence for focus, visibility, and lock state.
+
+        ``active`` polls at ``_STATUS_REFRESH_MS``; ``backoff`` slows polling to
+        ``_STATUS_BACKOFF_MS`` while unfocused but visible; ``paused`` cancels the
+        timer completely while hidden/unmapped or behind a locked/blanked desktop.
+        Returning to ``active`` queues an immediate refresh.
+        """
+        if mode not in ("active", "backoff", "paused"):
+            raise ValueError(f"unknown refresh mode: {mode!r}")
+        if self._destroyed or mode == self._refresh_mode:
+            return
+        self._refresh_mode = mode
+        if self._status_timer_id:
+            try:
+                GLib.source_remove(self._status_timer_id)
+            except Exception:
+                pass
+            self._status_timer_id = 0
+        if mode == "paused":
+            return
+        interval = (
+            self._STATUS_REFRESH_MS if mode == "active" else self._STATUS_BACKOFF_MS
+        )
+        self._status_timer_id = GLib.timeout_add(interval, self._tick_status)
+        if mode == "active":
+            GLib.idle_add(self._kick_status_tick)
 
     def reload(
         self, *, preserve_selection: bool = False, rescan_pool: bool = True
@@ -1309,6 +1342,9 @@ class SessionList(Gtk.Box):
     def _tick_status(self) -> bool:
         if self._destroyed:
             return False  # drop the timer
+        if self._refresh_mode == "paused":
+            self._status_timer_id = 0
+            return False
         # Also refresh ownership of the open conversation if a filter hides it.
         # Don't stack workers if the previous tick is still scanning.
         if self._status_tick_running:
@@ -1361,7 +1397,10 @@ class SessionList(Gtk.Box):
             updates, providers, external = {}, {}, {}
             try:
                 active = discover_active_session_ids(
-                    extra=live, db_path=db_path, session_ids=tuple(sid for sid in batch if sid in local),
+                    extra=live,
+                    db_path=db_path,
+                    session_ids=tuple(sid for sid in batch if sid in local),
+                    views_reader=self._views_reader,
                 )
                 for view in active.views.values():
                     if view.finished or view.pid == os.getpid():
@@ -1403,7 +1442,7 @@ class SessionList(Gtk.Box):
         """Resolve statuses + chips right after a rebuild instead of waiting
         out the timer. One-shot: _tick_status's own return value drives the
         repeating timer, not this idle."""
-        if not self._destroyed:
+        if not self._destroyed and self._refresh_mode != "paused":
             self._tick_status()
         return False
 

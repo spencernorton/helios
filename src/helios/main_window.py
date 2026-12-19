@@ -118,6 +118,7 @@ from helios.backend.workflow_modes import (
     DEFAULT_WORKFLOW_MODE,
     canonical_workflow_mode,
 )
+from helios.desktop_idle import DesktopIdleMonitor
 from helios.log import get_logger
 
 _log = get_logger("window")
@@ -985,6 +986,11 @@ class MainWindow(
         self.add_action(handoff_act)
         self.connect("close-request", self._on_close_request)
         self.connect("notify::is-active", self._on_window_active_changed)
+        self.connect("map", self._on_window_visibility_changed)
+        self.connect("unmap", self._on_window_visibility_changed)
+        self._desktop_idle = DesktopIdleMonitor(self._sync_motion_state)
+        self._desktop_idle.start()
+        self._sync_motion_state()
         GLib.idle_add(self._reconcile_startup_notifications)
 
         # App-level action so a "session finished" notification can deep-link
@@ -7567,6 +7573,12 @@ class MainWindow(
             self._ctx_fill_runner.shutdown(join=False)
         except Exception:
             pass
+        desktop_idle = getattr(self, "_desktop_idle", None)
+        if desktop_idle is not None:
+            try:
+                desktop_idle.close()
+            except Exception:
+                pass
         try:
             self._sessions.shutdown()
         except Exception:

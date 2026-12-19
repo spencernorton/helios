@@ -1,5 +1,13 @@
 # Helios — Session Journal
 
+## 2026-12-19 — Pause idle animations and status polling when unfocused or blanked
+
+- Pause CSS keyframe animations via blanket `:backdrop` and `.animations-paused` rules while preserving resting opacity, halos and the question-dot inset ring.
+- Add an async, non-blocking `DesktopIdleMonitor` tracking `org.gnome.ScreenSaver` (`ActiveChanged` / `GetActive`) and `org.gnome.Mutter.DisplayConfig` (`PowerSaveMode`) without auto-starting missing services.
+- Stop dropping focus-loss updates in `_on_window_active_changed`; track `map`/`unmap`/`notify::is-active` and desktop lock/blanking separately from `.reduced-motion`.
+- Pause `SessionList` background polling while locked, blanked or unmapped, back off to 30 s when unfocused but visible, and flush immediately on returning to active.
+- Reuse a thread-safe read-only `ViewsReader` SQLite connection (`mode=ro`, `PRAGMA query_only = ON`) across status refreshes, ending each read transaction immediately and reopening on inode change or error.
+
 ## 2026-12-18 — Deliver forwarded MCP servers to Kimi
 
 - Send each ACP stdio server with `env` as a list. Kimi requires the list and skips an entry without it, or with an object, while reporting no error. The Helios browser and the reviewed estate servers therefore never started in Kimi sessions.

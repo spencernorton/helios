@@ -200,12 +200,17 @@ def discover_active_session_ids(
     probe: ActiveSessionProbe | None = None,
     db_path: Path | None = None,
     session_ids=(),
+    views_reader=None,
 ) -> set[str]:
     """Capture process and durable evidence once per background refresh."""
     from helios.backend.work_store import default_work_db_path
 
-    views = read_views(db_path or default_work_db_path(), session_ids,
-                       quiet_seconds=QUIET_TURN_NOTICE_SECONDS)
+    views = read_views(
+        db_path or default_work_db_path(),
+        session_ids,
+        quiet_seconds=QUIET_TURN_NOTICE_SECONDS,
+        reader=views_reader,
+    )
     return ActiveSessions(extra or (), (probe or DEFAULT_ACTIVE_PROBE).detect(), views)
 
 
