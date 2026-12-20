@@ -84,11 +84,11 @@ def test_select_all_offers_archive_beside_delete(sidebar):
 
 
 def test_action_bar_fits_the_narrowest_sidebar(sidebar, monkeypatch):
-    """Whatever the font: a wide one once needed 298 px with these counts."""
+    """DejaVu Sans is wide, and CI has no narrower font: both rows must shrink."""
     widget, _sessions = sidebar
     settings = Gtk.Settings.get_default()
     before = settings.get_property("gtk-font-name")
-    settings.set_property("gtk-font-name", "Sans 16")
+    settings.set_property("gtk-font-name", "DejaVu Sans 16")
     try:
         monkeypatch.setattr(widget, "_deletable_selected_sessions", lambda: [None] * 1234)
         widget._set_select_mode(True)

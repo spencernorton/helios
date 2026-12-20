@@ -308,8 +308,8 @@ class SessionList(Gtk.Box):
         self._delete_btn.set_sensitive(False)
         self._delete_btn.connect("clicked", lambda *_: self._confirm_delete())
         remove_row.append(self._delete_btn)
-        # A wide font with a long count shortens the label, not the sidebar.
-        for button in (self._archive_btn, self._delete_btn):
+        # A wide font shortens these labels instead of pushing the sidebar out.
+        for button in (self._select_all_btn, cancel_btn, self._archive_btn, self._delete_btn):
             button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
 
         self._action_revealer.set_child(action_bar)
