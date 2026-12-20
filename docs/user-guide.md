@@ -13,8 +13,9 @@ replace a native provider's authoritative context. Housekeeping moves idle
 sessions to `~/.helios/session-archive/` and dead temporary projects to
 `~/.claude/projects-archive/`. A sidebar row's trash icon confirms in place:
 it turns into *Delete* with *Archive* beside it, and nothing is removed until
-you pick one (Escape or a click elsewhere cancels). Bulk delete in select mode
-still asks in a dialog; the maintenance cleanup rules are described in
+you pick one (Escape or a click elsewhere cancels). Select mode offers
+*Archive* and *Delete* for every selected session, and both still ask in a
+dialog; the maintenance cleanup rules are described in
 [SECURITY.md](../SECURITY.md#what-helios-does-with-credentials-and-data).
 
 **Install and launch.** Follow [Install](../README.md#install) for a current
@@ -93,7 +94,8 @@ to cancel the turn, use `Esc` in that chat.
 (never deleted) from `~/.claude/projects/<encoded-cwd>/` to
 `~/.helios/session-archive/<encoded-cwd>/<id>.jsonl`, 15 s after launch and
 every 24 h, at most 8 per run; a session with a live agent process is skipped.
-A row's inline *Archive* moves that one session the same way, immediately.
+A row's inline *Archive* moves that one session the same way, immediately, and
+select mode's *Archive* moves every selected session.
 Claude Code's own `claude --resume` no longer sees an archived session; `mv`
 the file back into `~/.claude/projects/<encoded-cwd>/` to restore it.
 
