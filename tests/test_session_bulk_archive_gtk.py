@@ -83,12 +83,20 @@ def test_select_all_offers_archive_beside_delete(sidebar):
     assert not widget._archive_btn.get_sensitive()
 
 
-def test_action_bar_fits_the_narrowest_sidebar(sidebar):
+def test_action_bar_fits_the_narrowest_sidebar(sidebar, monkeypatch):
+    """Whatever the font: a wide one once needed 298 px with these counts."""
     widget, _sessions = sidebar
-    for button, verb in ((widget._archive_btn, "Archive"), (widget._delete_btn, "Delete")):
-        button.set_label(f"{verb} 1234")
-    bar = widget._action_revealer.get_child()
-    minimum = bar.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
+    settings = Gtk.Settings.get_default()
+    before = settings.get_property("gtk-font-name")
+    settings.set_property("gtk-font-name", "Sans 16")
+    try:
+        monkeypatch.setattr(widget, "_deletable_selected_sessions", lambda: [None] * 1234)
+        widget._set_select_mode(True)
+        assert widget._archive_btn.get_label() == "Archive 1234"
+        bar = widget._action_revealer.get_child()
+        minimum = bar.measure(Gtk.Orientation.HORIZONTAL, -1).minimum
+    finally:
+        settings.set_property("gtk-font-name", before)
     assert minimum <= 280  # MainWindow's set_min_sidebar_width
 
 

@@ -29,7 +29,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -308,6 +308,9 @@ class SessionList(Gtk.Box):
         self._delete_btn.set_sensitive(False)
         self._delete_btn.connect("clicked", lambda *_: self._confirm_delete())
         remove_row.append(self._delete_btn)
+        # A wide font with a long count shortens the label, not the sidebar.
+        for button in (self._archive_btn, self._delete_btn):
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
 
         self._action_revealer.set_child(action_bar)
         self.append(self._action_revealer)
@@ -1600,6 +1603,8 @@ class SessionList(Gtk.Box):
         n = len(self._deletable_selected_sessions()) if self._select_mode else 0
         for button, verb in ((self._archive_btn, "Archive"), (self._delete_btn, "Delete")):
             button.set_label(f"{verb} {n}" if n else verb)
+            # set_label() turns this off again each time.
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
             button.set_sensitive(n > 0)
 
     def _confirm_archive(self) -> None:
