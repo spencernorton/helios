@@ -29,9 +29,10 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from helios.backend import session_archiver, session_providers, work_store
 from helios.backend.execution_activity import ViewsReader
@@ -114,6 +115,15 @@ class _CoalescedWorkInfo:
     member_sessions: tuple[Session, ...]
     model_count: int
     tooltip: str
+
+
+def _archive_location() -> str:
+    """The archive folder as shown to people; HELIOS_STATE_DIR can move it."""
+    root = session_archiver.ARCHIVE_ROOT
+    try:
+        return f"~/{root.relative_to(Path.home())}"
+    except ValueError:
+        return str(root)
 
 
 def _driver_status(
@@ -254,7 +264,9 @@ class SessionList(Gtk.Box):
         self._action_revealer.set_transition_duration(BASE_MS)
         self._action_revealer.set_reveal_child(False)
 
-        action_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # Two rows: all four buttons side by side, with counts, are wider than
+        # the narrowest sidebar and would push it out.
+        action_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         action_bar.add_css_class("helios-action-bar")
         action_bar.set_margin_start(12)
         action_bar.set_margin_end(12)
@@ -264,22 +276,41 @@ class SessionList(Gtk.Box):
         self._select_all_btn = Gtk.Button.new_with_label("Select all")
         self._select_all_btn.add_css_class("flat")
         self._select_all_btn.connect("clicked", lambda *_: self._select_all())
-        action_bar.append(self._select_all_btn)
+        selection_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        selection_row.append(self._select_all_btn)
+
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        selection_row.append(spacer)
 
         cancel_btn = Gtk.Button.new_with_label("Cancel")
         cancel_btn.add_css_class("flat")
         cancel_btn.connect("clicked", lambda *_: self._set_select_mode(False))
-        action_bar.append(cancel_btn)
+        selection_row.append(cancel_btn)
+        action_bar.append(selection_row)
 
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        action_bar.append(spacer)
+        # Same order as a row's inline pair: Archive, then Delete.
+        remove_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        remove_row.set_homogeneous(True)
+        action_bar.append(remove_row)
+
+        self._archive_btn = Gtk.Button.new_with_label("Archive")
+        self._archive_btn.set_tooltip_text(
+            f"Move the selected transcripts to {_archive_location()}"
+        )
+        self._archive_btn.set_hexpand(True)
+        self._archive_btn.set_sensitive(False)
+        self._archive_btn.connect("clicked", lambda *_: self._confirm_archive())
+        remove_row.append(self._archive_btn)
 
         self._delete_btn = Gtk.Button.new_with_label("Delete")
         self._delete_btn.add_css_class("destructive-action")
         self._delete_btn.set_sensitive(False)
         self._delete_btn.connect("clicked", lambda *_: self._confirm_delete())
-        action_bar.append(self._delete_btn)
+        remove_row.append(self._delete_btn)
+        # A wide font shortens these labels instead of pushing the sidebar out.
+        for button in (self._select_all_btn, cancel_btn, self._archive_btn, self._delete_btn):
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
 
         self._action_revealer.set_child(action_bar)
         self.append(self._action_revealer)
@@ -1531,7 +1562,7 @@ class SessionList(Gtk.Box):
                 self._listbox.select_row(first)
 
         self._action_revealer.set_reveal_child(on)
-        self._update_delete_label()
+        self._update_action_labels()
 
     def _select_all(self) -> None:
         if not self._select_mode:
@@ -1555,7 +1586,7 @@ class SessionList(Gtk.Box):
     def _on_selected_rows_changed(self, *_args) -> None:
         if not self._select_mode:
             return
-        self._update_delete_label()
+        self._update_action_labels()
 
     def _deletable_selected_sessions(self) -> list[Session]:
         rows = self._listbox.get_selected_rows()
@@ -1568,10 +1599,18 @@ class SessionList(Gtk.Box):
             and not getattr(s, "pending", False)
         ]
 
-    def _update_delete_label(self) -> None:
+    def _update_action_labels(self) -> None:
         n = len(self._deletable_selected_sessions()) if self._select_mode else 0
-        self._delete_btn.set_label(f"Delete {n}" if n else "Delete")
-        self._delete_btn.set_sensitive(n > 0)
+        for button, verb in ((self._archive_btn, "Archive"), (self._delete_btn, "Delete")):
+            button.set_label(f"{verb} {n}" if n else verb)
+            # set_label() turns this off again each time.
+            button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+            button.set_sensitive(n > 0)
+
+    def _confirm_archive(self) -> None:
+        sessions = self._deletable_selected_sessions()
+        if sessions:
+            self._show_archive_dialog(sessions)
 
     def _confirm_delete(self) -> None:
         sessions = self._deletable_selected_sessions()
@@ -1637,6 +1676,53 @@ class SessionList(Gtk.Box):
         dlg.add_response("delete", delete_label)
         dlg.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
         dlg.set_default_response("cancel")
+        dlg.set_close_response("cancel")
+        dlg.connect("response", self._on_delete_response, sessions)
+
+        root = self.get_root()
+        if root is None:
+            return
+        dlg.present(root)
+
+    def _working_here(self, sessions: list[Session]) -> int:
+        """How many of ``sessions`` are mid-turn in this window. Asks the
+        drivers: a row's painted state can trail them by a status poll."""
+        provider = getattr(self, "_working_ids_provider", None)
+        working = provider() if provider is not None else set()
+        count = 0
+        for session in sessions:
+            group = self._coalesced_by_rep_id.get(session.session_id)
+            ids = group.member_session_ids if group else (session.session_id,)
+            count += not working.isdisjoint(ids)
+        return count
+
+    def _show_archive_dialog(self, sessions: list[Session]) -> None:
+        """Archive deletes nothing, but Helios has no unarchive action and
+        Select all also picks up chats that are mid-turn, so it still asks."""
+        n = len(sessions)
+        where = _archive_location()
+        if n == 1:
+            heading = "Archive this session?"
+            body = (
+                f"“{sessions[0].display_title[:80]}” will leave the sidebar. Its "
+                f"transcript is kept in {where}."
+            )
+        else:
+            heading = f"Archive {n} sessions?"
+            body = (
+                "They will leave the sidebar. Their transcripts are kept in "
+                f"{where}."
+            )
+        working = self._working_here(sessions)
+        if working:
+            subject = "It is" if n == 1 else f"{working} {'is' if working == 1 else 'are'}"
+            body += f"\n\n{subject} still working and will be stopped."
+
+        dlg = Adw.AlertDialog.new(heading, body)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("archive", "Archive" if n == 1 else f"Archive {n}")
+        dlg.set_response_appearance("archive", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("cancel" if working else "archive")
         dlg.set_close_response("cancel")
         dlg.connect("response", self._on_delete_response, sessions)
 

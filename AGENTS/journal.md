@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-19 — Archive every selected session
+
+- Add *Archive* beside *Delete* in select mode. Previously a bulk selection could only be deleted, although each row already offered both.
+- Reuse the row's archive path, so drivers stop first, sessions running in another process are refused, and execution settings and Work bindings survive.
+- Ask before archiving, because Helios has no unarchive action. The dialog counts selected chats that are mid-turn and will be stopped, and then defaults to *Cancel*.
+- Put the two actions on their own row. Four buttons with counts are wider than the 280 px minimum sidebar. With a wide font the labels shorten instead of pushing the sidebar out. `Gtk.Button.set_label()` resets its label's ellipsize mode, so it is set again after every count.
+
 ## 2026-12-19 — Pause idle animations and status polling when unfocused or blanked
 
 - Pause CSS keyframe animations via blanket `:backdrop` and `.animations-paused` rules while preserving resting opacity, halos and the question-dot inset ring.
