@@ -32,6 +32,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk  # noqa: E402
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from helios.backend import session_archiver, session_providers, work_store
 from helios.backend.execution_activity import ViewsReader
@@ -114,6 +115,15 @@ class _CoalescedWorkInfo:
     member_sessions: tuple[Session, ...]
     model_count: int
     tooltip: str
+
+
+def _archive_location() -> str:
+    """The archive folder as shown to people; HELIOS_STATE_DIR can move it."""
+    root = session_archiver.ARCHIVE_ROOT
+    try:
+        return f"~/{root.relative_to(Path.home())}"
+    except ValueError:
+        return str(root)
 
 
 def _driver_status(
@@ -286,7 +296,7 @@ class SessionList(Gtk.Box):
 
         self._archive_btn = Gtk.Button.new_with_label("Archive")
         self._archive_btn.set_tooltip_text(
-            "Move the selected transcripts to ~/.helios/session-archive"
+            f"Move the selected transcripts to {_archive_location()}"
         )
         self._archive_btn.set_hexpand(True)
         self._archive_btn.set_sensitive(False)
@@ -1670,32 +1680,33 @@ class SessionList(Gtk.Box):
         dlg.present(root)
 
     def _working_here(self, sessions: list[Session]) -> int:
-        """How many of ``sessions`` are mid-turn in this window."""
+        """How many of ``sessions`` are mid-turn in this window. Asks the
+        drivers: a row's painted state can trail them by a status poll."""
+        provider = getattr(self, "_working_ids_provider", None)
+        working = provider() if provider is not None else set()
         count = 0
         for session in sessions:
-            row = self._rows_by_id.get(session.session_id)
-            if row is None or row.status.state != STATE_WORKING:
-                continue
             group = self._coalesced_by_rep_id.get(session.session_id)
             ids = group.member_session_ids if group else (session.session_id,)
-            count += not self._live_session_ids.isdisjoint(ids)
+            count += not working.isdisjoint(ids)
         return count
 
     def _show_archive_dialog(self, sessions: list[Session]) -> None:
         """Archive deletes nothing, but Helios has no unarchive action and
         Select all also picks up chats that are mid-turn, so it still asks."""
         n = len(sessions)
+        where = _archive_location()
         if n == 1:
             heading = "Archive this session?"
             body = (
                 f"“{sessions[0].display_title[:80]}” will leave the sidebar. Its "
-                "transcript is kept in ~/.helios/session-archive."
+                f"transcript is kept in {where}."
             )
         else:
             heading = f"Archive {n} sessions?"
             body = (
                 "They will leave the sidebar. Their transcripts are kept in "
-                "~/.helios/session-archive."
+                f"{where}."
             )
         working = self._working_here(sessions)
         if working:

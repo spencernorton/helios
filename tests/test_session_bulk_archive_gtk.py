@@ -123,14 +123,13 @@ def test_archiving_a_working_chat_says_it_will_be_stopped(sidebar, monkeypatch):
     widget, sessions = sidebar
     shown = _dialogs(monkeypatch)
     window = Gtk.Window(child=widget)
-    working = SL.SessionStatus(state=SL.STATE_WORKING, last_response_at=0.0)
-    for sid in ("one", "two"):
-        widget._rows_by_id[sid].update_status(working)
-    # "two" is another process's turn: it is refused later, never stopped.
-    widget._live_session_ids = {"one"}
+    # Both rows still paint as idle: the drivers know before the next poll.
+    widget.set_working_ids_provider(lambda: {"one", "elsewhere"})
 
     widget._show_archive_dialog([sessions["one"], sessions["two"]])
     assert "1 is still working and will be stopped." in shown[0].get_body()
     assert shown[0].get_default_response() == "cancel"
+    # The fixture's folder, not a hardcoded ~/.helios: HELIOS_STATE_DIR moves it.
+    assert "kept in ~/archive." in shown[0].get_body()
     window.set_child(None)
     window.destroy()
