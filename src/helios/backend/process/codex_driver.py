@@ -137,6 +137,7 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self._process_group_id: int | None = None
         self._child_identity: ProcessIdentity | None = None
         self._child_group_token: str | None = None
+        self._delegation_env: dict[str, str] = {}
         self._stdout: Gio.DataInputStream | None = None
         self._stderr: Gio.DataInputStream | None = None
         self._busy = False
@@ -277,6 +278,10 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self._notify_execution_callback(callback, True)
         return True
 
+    def set_delegation_env(self, env: dict[str, str] | None) -> None:
+        """Attach scoped delegation environment variables injected after env_scrub."""
+        self._delegation_env = dict(env) if env else {}
+
     def set_model(
         self,
         model: str,
@@ -355,6 +360,8 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         # vars, unrelated credentials, and Anthropic auth out; forward at most
         # CODEX_API_KEY.
         scrub_helios_env(launcher, keep=CODEX_EXEC_ENV)
+        for key, value in self._delegation_env.items():
+            launcher.setenv(key, value, True)
         group_token = new_group_token()
         launcher.setenv(CHILD_GROUP_ENV, group_token, True)
 

@@ -10,6 +10,7 @@ policy and lane-accounting cluster into one auditable module.
 from __future__ import annotations
 
 from helios.backend import model_catalog, session_providers, switch_telemetry
+from helios.backend.delegation_broker import GTK_COLD_WAIT_CAP_SECONDS
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence,
     ExecutionDispatchEvidence,
@@ -653,6 +654,13 @@ class WindowExecutionMixin:
             not lock_reason
             and _mw().MainWindow._execution_change_pending_for(self, driver)
         )
+        if not lock_reason and not live and target is not None and target.work_id and provider:
+            _mw().MainWindow._prefetch_driver_delegation(
+                self,
+                work_id=target.work_id,
+                provider=provider,
+                permission_mode=mode,
+            )
         _mw().MainWindow._sync_agent_command_capabilities(self)
 
     def _on_toolbar_permission_changed(self, _toolbar, mode: str) -> None:
@@ -1653,3 +1661,62 @@ class WindowExecutionMixin:
             return
         if not accepted and self._effort_changes.get(driver) is token:
             applied(False, "the conversation is not idle")
+
+    def _acquire_driver_delegation(
+        self,
+        driver: object,
+        *,
+        work_id: str,
+        provider: str,
+        permission_mode: str,
+    ) -> None:
+        """Mint/attach a per-Work delegation token for per-session drivers."""
+        broker = getattr(self, "_delegation_broker", None)
+        if broker is None or isinstance(driver, _mw().CodexAppServerDriver):
+            return
+        setter = getattr(driver, "set_delegation_env", None)
+        if not callable(setter):
+            return
+        delegation_env = broker.acquire_env_for_driver(
+            id(driver),
+            work_id=str(getattr(driver, "_helios_work_id", "") or work_id or ""),
+            provider=provider,
+            permission_mode=permission_mode,
+            max_wait_seconds=GTK_COLD_WAIT_CAP_SECONDS,
+        )
+        if delegation_env:
+            setter(delegation_env)
+
+    def _prefetch_driver_delegation(
+        self,
+        *,
+        work_id: str,
+        provider: str,
+        permission_mode: str,
+    ) -> None:
+        broker = getattr(self, "_delegation_broker", None)
+        if broker is None or not work_id or provider == model_catalog.PROVIDER_OPENAI:
+            return
+        broker.prefetch_for_work_async(
+            work_id=work_id,
+            provider=provider,
+            permission_mode=permission_mode,
+        )
+
+    def _release_driver_delegation(self, driver: object) -> None:
+        broker = getattr(self, "_delegation_broker", None)
+        if broker is None or driver is None:
+            return
+        try:
+            broker.release_driver(id(driver))
+        except Exception:
+            _log.exception("delegation lease release failed")
+
+    def _shutdown_delegation_broker(self) -> None:
+        broker = getattr(self, "_delegation_broker", None)
+        if broker is None:
+            return
+        try:
+            broker.revoke_all(timeout=1.5)
+        except Exception:
+            _log.exception("delegation shutdown revocation failed")

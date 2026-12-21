@@ -208,6 +208,7 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         self._proc: subprocess.Popen[bytes] | None = None
         self._child_identity: ProcessIdentity | None = None
         self._child_group_token: str | None = None
+        self._delegation_env: dict[str, str] = {}
         self._session_id = ""
         self._is_busy = False
         self._accepting_input = False
@@ -473,6 +474,10 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
 
     # ── lifecycle ───────────────────────────────────────────────────────────
 
+    def set_delegation_env(self, env: dict[str, str] | None) -> None:
+        """Attach scoped delegation environment variables injected after env_scrub."""
+        self._delegation_env = dict(env) if env else {}
+
     def start(self) -> None:
         if not self._model or not self._model.startswith("muse-"):
             raise MuseDriverSpawnError("Choose a discovered Muse model before starting a session.")
@@ -485,6 +490,7 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         cmd = [str(binary.path), *serve_args(self._model, self._permission_mode)]
         group_token = new_group_token()
         spawn_env = dict(scrubbed_child_env(keep=MUSE_INTERACTIVE_ENV))
+        spawn_env.update(self._delegation_env)
         spawn_env[CHILD_GROUP_ENV] = group_token
         try:
             self._proc = subprocess.Popen(

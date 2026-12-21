@@ -114,6 +114,7 @@ HELIOS_INTERNAL_ENV = (
     "HELIOS_CODEX_TRANSPORT",
     "HELIOS_TANDEM_BINARY",
     "HELIOS_CHILD_GROUP",
+    "HELIOS_DELEGATION_CONFIG",
 )
 
 # Layer 4 — sockets DROPPED by explicit policy (see module doc). SSH_AUTH_SOCK is
@@ -225,6 +226,31 @@ NORVI_TRACKER_ENV = frozenset({"NORVI_TRACKER_API_TOKEN"})
 # adding one is a policy decision; "import interesting vars from systemd" is
 # not on the table.
 ADOPTED_ENV = INFISICAL_ENV | NORVI_TRACKER_ENV
+
+# Env names an opt-in delegation config may never target for token injection.
+RESERVED_DELEGATION_ENV = frozenset(
+    set(CLAUDE_AUTH_ENV)
+    | set(MUSE_AUTH_ENV)
+    | set(CODEX_EXEC_ENV)
+    | set(ADOPTED_ENV)
+    | set(POLICY_KEEP)
+    | set(HELIOS_INTERNAL_ENV)
+    | set(DESKTOP_DISPLAY_ENV)
+    | {
+        "WAYLAND_DISPLAY",
+        "OPENAI_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "OPENROUTER_API_KEY",
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "PYTHONPATH",
+        "HELIOS_STATE_DIR",
+        "HELIOS_SESSION_POOL",
+    }
+)
 
 # Layer 2 — substrings that mark a credential-bearing variable NAME (uppercased).
 # `_KEY`/`_PWD`/`_PAT` use a leading underscore to avoid benign collisions

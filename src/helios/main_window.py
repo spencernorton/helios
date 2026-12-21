@@ -60,6 +60,7 @@ from helios.backend.process.driver_manager import (
     working_session_ids,
 )
 from helios.backend.claude_binary import ClaudeBinaryNotFound
+from helios.backend.delegation_broker import DelegationBroker, DelegationBrokerError
 from helios.backend.composer_state import DraftBook, draft_key
 from helios.backend.composite_transcript import (
     HandoffBoundary,
@@ -418,6 +419,7 @@ class MainWindow(
             _log.warning("Work graph unavailable; using legacy sessions: %s", exc)
             self._work_coordinator = None
         self._child_registry_path = child_registry.REGISTRY_PATH
+        self._delegation_broker = DelegationBroker()
         self._orphan_cleanup_block_reason = ""
         self._reclaim_orphaned_execution_lanes()
         if self._work_coordinator is not None:
@@ -3267,6 +3269,8 @@ class MainWindow(
         else:
             driver_cls = ClaudeCliDriver
 
+        created_driver: list[object] = []
+
         def make_driver():
             # Translate the effort key to the driver parameters.
             effort_kw: dict = {}
@@ -3385,6 +3389,10 @@ class MainWindow(
             )
             if isinstance(driver, OpenRouterDriver):
                 driver.set_work_budget_store(self._work_coordinator.store)
+            MainWindow._acquire_driver_delegation(
+                self, driver, work_id=target.work_id, provider=provider, permission_mode=spawn_permission_mode,
+            )
+            created_driver.append(driver)
             return driver
 
         def connect_handlers(driver):
@@ -3599,7 +3607,9 @@ class MainWindow(
 
         try:
             self._driver_manager.start_new(make_driver, connect_handlers)
-        except (ClaudeBinaryNotFound, DriverSpawnError, GeminiDriverSpawnError, MuseDriverSpawnError, KimiDriverSpawnError) as e:
+        except (ClaudeBinaryNotFound, DriverSpawnError, GeminiDriverSpawnError, MuseDriverSpawnError, KimiDriverSpawnError, DelegationBrokerError) as e:
+            if created_driver:
+                MainWindow._release_driver_delegation(self, created_driver[0])
             self._toast(str(e))
             return False
 
@@ -7179,6 +7189,7 @@ class MainWindow(
         )
         self._resolve_questions_for_driver(drv)
         self._driver_manager.forget(drv)
+        MainWindow._release_driver_delegation(self, drv)
 
     def _on_driver_exited(self, drv, code: int) -> None:
         was_visible = self._drv_is_current(drv)
@@ -7340,6 +7351,7 @@ class MainWindow(
         # did NOT ask to interrupt, so don't let claude stamp
         # "[Request interrupted by user]" into the JSONL.
         self._driver_manager.teardown(old, interrupt=False)
+        MainWindow._release_driver_delegation(self, old)
         if was_visible:
             if not self._destroyed:
                 MainWindow._reset_observed_agent_activity(self)
@@ -7660,6 +7672,7 @@ class MainWindow(
                 hub.shutdown()
         except Exception:
             pass
+        MainWindow._shutdown_delegation_broker(self)
         if registry_path is not None:
             try:
                 if child_registry.owned_child_targets(
