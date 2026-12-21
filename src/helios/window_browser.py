@@ -26,7 +26,7 @@ from helios.backend import (
     playtest,
     ui_state,
 )
-from helios.backend.process.snap_env import apply_host_env_to_gio_launcher
+from helios.backend.process.env_scrub import scrub_helios_env
 from helios.log import get_logger
 from helios.widgets.browser_pane import launch_external
 
@@ -181,9 +181,7 @@ class WindowBrowserMixin:
         launcher = Gio.SubprocessLauncher.new(
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE
         )
-        apply_host_env_to_gio_launcher(launcher)
-        for var in ("HELIOS_CHILD_GROUP", "HELIOS_BROWSER_TOKEN", "HELIOS_BROWSER_BUS"):
-            launcher.unsetenv(var)
+        scrub_helios_env(launcher, keep=(), desktop=True)
         launcher.set_cwd(plan.cwd)
         try:
             proc = launcher.spawnv(list(plan.argv))
