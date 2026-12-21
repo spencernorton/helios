@@ -8,6 +8,7 @@ embedded WebKit preview only on explicit user click.
 
 from __future__ import annotations
 
+import json
 from typing import Callable
 
 import gi
@@ -16,7 +17,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from helios.backend import browser_target, media  # noqa: E402
+from helios.backend import browser_target, media, playtest  # noqa: E402
 from helios.backend.rich_chat import (  # noqa: E402
     CALLOUT_KINDS,
     ActionItem,
@@ -27,6 +28,7 @@ from helios.backend.rich_chat import (  # noqa: E402
     FilesBlock,
     HtmlPreviewBlock,
     MetricsBlock,
+    PlaytestBlock,
     RichCardBlock,
     StepsBlock,
     TabsBlock,
@@ -38,7 +40,12 @@ from helios.widgets._clipboard import copy_text_with_feedback, flash_copied  # n
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, FAST_MS  # noqa: E402
 from helios.widgets.code_block import CodeBlock  # noqa: E402
-from helios.widgets.rich_media import load_scaled_image  # noqa: E402
+from helios.widgets.rich_media import (  # noqa: E402
+    LightboxItem,
+    load_full_texture,
+    load_scaled_image,
+    present_media_lightbox,
+)
 
 BodyRenderer = Callable[[str], Gtk.Widget]
 
@@ -1187,3 +1194,281 @@ class GenericRichCard(Gtk.Box):
 def copy_button_flash(button: Gtk.Button, restore_icon: str = "edit-copy-symbolic") -> None:
     """Re-export for convenience."""
     flash_copied(button, restore_icon=restore_icon)
+
+
+# --- Interactive Playtest Build Card ----------------------------------------
+
+
+class PlaytestCard(Gtk.Box):
+    """One-click launcher card for a registered local interactive playtest build."""
+
+    def __init__(self, block: PlaytestBlock, *, cwd: str = "") -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add_css_class("helios-rich-card")
+        self.add_css_class("helios-playtest-card")
+        self.add_css_class("helios-rich-enter")
+        self.set_hexpand(True)
+        self._block = block
+        self._cwd = cwd
+
+        slot = playtest.load_slot(block.slot)
+        rev_id = block.revision or (slot.current if slot else "")
+        rev = slot.revisions.get(rev_id) if (slot and rev_id) else None
+        compare_id = block.compare or (rev.compare_default if rev else "")
+        compare_rev = (
+            slot.revisions.get(compare_id)
+            if (slot and compare_id and compare_id != rev_id)
+            else None
+        )
+        running = playtest.active_run_info(slot) if slot else None
+        self._targets = list(rev.targets) if rev else []
+        default_target = block.target or (rev.default_target if rev else "")
+        self._selected_target = default_target
+
+        # Header
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        header.add_css_class("helios-rich-header")
+        header.add_css_class("helios-playtest-header")
+
+        icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
+        icon.set_pixel_size(16)
+        icon.add_css_class("helios-playtest-icon")
+        header.append(icon)
+
+        title_text = (
+            block.title
+            or (f"{slot.title} · {rev.label}" if slot and rev else "")
+            or (slot.title if slot else "")
+            or f"Playtest · {block.slot}"
+        )
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        col.set_hexpand(True)
+        title_lbl = Gtk.Label(label=title_text, xalign=0)
+        title_lbl.add_css_class("heading")
+        title_lbl.set_ellipsize(3)
+        col.append(title_lbl)
+
+        sub_parts: list[str] = []
+        if rev is not None:
+            sub_parts.append(rev.label)
+            if rev.git_sha:
+                sub_parts.append(rev.git_sha[:8])
+            if rev.built_at:
+                sub_parts.append(rev.built_at.replace("T", " ").rstrip("Z")[:16] + " UTC")
+        elif slot is not None:
+            sub_parts.append(f"Slot {slot.slot}")
+        else:
+            sub_parts.append(f"Slot {block.slot} · not staged")
+        sub_lbl = Gtk.Label(label=" · ".join(sub_parts), xalign=0)
+        sub_lbl.add_css_class("caption")
+        sub_lbl.add_css_class("dim-label")
+        sub_lbl.add_css_class("helios-tabular")
+        sub_lbl.set_ellipsize(3)
+        col.append(sub_lbl)
+        header.append(col)
+
+        if rev is None:
+            badge_text, badge_tone = "Not staged", "warning"
+        elif running and running.get("revision") == rev.id:
+            badge_text, badge_tone = "Running", "success"
+        elif slot and slot.current == rev.id:
+            badge_text, badge_tone = "Latest", "accent"
+        else:
+            badge_text, badge_tone = "Archived build", "neutral"
+        badge = Gtk.Label(label=badge_text)
+        badge.add_css_class("caption")
+        badge.add_css_class("helios-tone-pill")
+        badge.add_css_class(f"helios-tone-{badge_tone}")
+        badge.set_valign(Gtk.Align.CENTER)
+        header.append(badge)
+        self.append(header)
+
+        # Body
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("helios-playtest-body")
+
+        img_src = block.image or (rev.preview_image if rev else "")
+        if img_src:
+            img_path = resolve_local_image(img_src, cwd)
+            if img_path is not None:
+                loaded = load_scaled_image(img_path, max_w=540, max_h=230)
+                if loaded is not None:
+                    tex, dw, dh, _nw, _nh = loaded
+                    pic = Gtk.Picture.new_for_paintable(tex)
+                    pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+                    pic.set_can_shrink(True)
+                    pic.set_size_request(min(dw, 540), min(dh, 230))
+                    pic.add_css_class("helios-browser-thumb")
+                    lb_item = LightboxItem(
+                        title=title_text,
+                        subtitle=rev.label if rev else block.slot,
+                        texture_loader=lambda p=img_path: load_full_texture(p),
+                        file_path=img_path,
+                        open_target=str(img_path),
+                    )
+                    thumb_btn = Gtk.Button(child=pic)
+                    thumb_btn.add_css_class("flat")
+                    thumb_btn.add_css_class("helios-media-stage")
+                    thumb_btn.set_tooltip_text("Expand preview image")
+                    thumb_btn.connect("clicked", lambda b, it=lb_item: present_media_lightbox(b, [it]))
+                    body.append(thumb_btn)
+
+        summary = block.summary or (rev.summary if rev else "")
+        if summary:
+            sum_lbl = Gtk.Label(label=summary, xalign=0)
+            sum_lbl.set_wrap(True)
+            sum_lbl.set_wrap_mode(2)
+            body.append(sum_lbl)
+
+        if rev is None:
+            miss = Gtk.Label(
+                label=f"Build revision '{rev_id or 'latest'}' is not staged in slot '{block.slot}'. "
+                      "Push a build to this slot to enable one-click play.",
+                xalign=0,
+            )
+            miss.set_wrap(True)
+            miss.add_css_class("caption")
+            miss.add_css_class("dim-label")
+            body.append(miss)
+            self.append(body)
+            return
+
+        # Optional target/map selector when multiple maps/scenarios exist
+        if self._targets:
+            trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            trow.add_css_class("helios-playtest-target-row")
+            tlbl = Gtk.Label(label="Map / Scenario", xalign=0)
+            tlbl.add_css_class("caption-heading")
+            tlbl.add_css_class("dim-label")
+            trow.append(tlbl)
+
+            labels = [t.label for t in self._targets]
+            dropdown = Gtk.DropDown.new_from_strings(labels)
+            dropdown.set_hexpand(True)
+            sel_idx = 0
+            for idx, tgt in enumerate(self._targets):
+                if tgt.id == self._selected_target:
+                    sel_idx = idx
+                    break
+            dropdown.set_selected(sel_idx)
+            self._selected_target = self._targets[sel_idx].id
+
+            def _on_target_changed(dd: Gtk.DropDown, _pspec) -> None:
+                idx = dd.get_selected()
+                if 0 <= idx < len(self._targets):
+                    self._selected_target = self._targets[idx].id
+
+            dropdown.connect("notify::selected", _on_target_changed)
+            trow.append(dropdown)
+            body.append(trow)
+
+        # Action buttons
+        actions_flow = Gtk.FlowBox()
+        actions_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        actions_flow.set_homogeneous(False)
+        actions_flow.set_max_children_per_line(6)
+        actions_flow.set_column_spacing(8)
+        actions_flow.set_row_spacing(6)
+        actions_flow.add_css_class("helios-rich-actions-row")
+
+        play_btn = Gtk.Button()
+        pbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pbox.append(Gtk.Image.new_from_icon_name("media-playback-start-symbolic"))
+        pbox.append(Gtk.Label(label=f"Play {rev.label}"))
+        play_btn.set_child(pbox)
+        play_btn.add_css_class("suggested-action")
+        play_btn.add_css_class("helios-rich-action-btn")
+        play_btn.set_tooltip_text(f"Launch native interactive build ({rev.id})")
+        play_btn.connect(
+            "clicked",
+            weak_callback(self, lambda owner, btn: owner._trigger(btn, rev.id, "launch")),
+        )
+        actions_flow.append(play_btn)
+
+        if compare_rev is not None:
+            cmp_btn = Gtk.Button()
+            cbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            cbox.append(Gtk.Image.new_from_icon_name("media-playlist-repeat-symbolic"))
+            cbox.append(Gtk.Label(label=f"Compare · {compare_rev.label}"))
+            cmp_btn.set_child(cbox)
+            cmp_btn.add_css_class("helios-rich-action-btn")
+            cmp_btn.set_tooltip_text(f"Switch playtest window to baseline ({compare_rev.id}) at the same map")
+            cmp_btn.connect(
+                "clicked",
+                weak_callback(self, lambda owner, btn, rid=compare_rev.id: owner._trigger(btn, rid, "launch")),
+            )
+            actions_flow.append(cmp_btn)
+
+        if slot and slot.supports_remote:
+            rem_btn = Gtk.Button()
+            rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            rbox.append(Gtk.Image.new_from_icon_name("preferences-desktop-remote-desktop-symbolic"))
+            rbox.append(Gtk.Label(label="Remote Stage"))
+            rem_btn.set_child(rbox)
+            rem_btn.add_css_class("helios-rich-action-btn")
+            rem_btn.set_tooltip_text("Launch in remote stage session")
+            rem_btn.connect(
+                "clicked",
+                weak_callback(self, lambda owner, btn: owner._trigger(btn, rev.id, "remote")),
+            )
+            actions_flow.append(rem_btn)
+
+        if block.video:
+            clip_btn = _build_action_button(
+                ActionItem(
+                    label="Watch Clip",
+                    kind="browser",
+                    target=block.video,
+                    style="secondary",
+                    icon="video-x-generic-symbolic",
+                )
+            )
+            actions_flow.append(clip_btn)
+
+        if rev.build_dir:
+            folder_btn = _build_action_button(
+                ActionItem(
+                    label="Build Folder",
+                    kind="files",
+                    target=rev.build_dir,
+                    style="secondary",
+                    icon="folder-open-symbolic",
+                )
+            )
+            actions_flow.append(folder_btn)
+
+        stop_btn = Gtk.Button()
+        sbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        sbox.append(Gtk.Image.new_from_icon_name("media-playback-stop-symbolic"))
+        sbox.append(Gtk.Label(label="Stop"))
+        stop_btn.set_child(sbox)
+        stop_btn.add_css_class("flat")
+        stop_btn.add_css_class("helios-rich-action-btn")
+        stop_btn.set_tooltip_text("Close the running playtest window")
+        stop_btn.connect(
+            "clicked",
+            weak_callback(self, lambda owner, btn: owner._trigger(btn, "", "stop")),
+        )
+        actions_flow.append(stop_btn)
+
+        body.append(actions_flow)
+
+        controls = block.controls_hint or rev.controls_hint
+        if controls:
+            ctrl_lbl = Gtk.Label(label=controls, xalign=0)
+            ctrl_lbl.set_wrap(True)
+            ctrl_lbl.add_css_class("caption")
+            ctrl_lbl.add_css_class("dim-label")
+            ctrl_lbl.add_css_class("helios-playtest-controls")
+            body.append(ctrl_lbl)
+
+        self.append(body)
+
+    def _trigger(self, btn: Gtk.Widget, revision_id: str, action: str) -> None:
+        payload = json.dumps({
+            "slot": self._block.slot,
+            "revision": revision_id,
+            "target": self._selected_target if action != "stop" else "",
+            "action": action,
+        })
+        btn.activate_action("win.launch-playtest", GLib.Variant.new_string(payload))

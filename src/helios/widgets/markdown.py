@@ -48,6 +48,7 @@ from helios.backend.rich_chat import (
     ImageGalleryBlock,
     MermaidDiagram,
     MetricsBlock,
+    PlaytestBlock,
     RichCardBlock,
     StepsBlock,
     SvgBlock,
@@ -68,6 +69,7 @@ from helios.widgets.rich_cards import (
     GenericRichCard,
     HtmlPreviewCard,
     MetricsCard,
+    PlaytestCard,
     StepsCard,
     TabsCard,
 )
@@ -561,6 +563,8 @@ def _render_rich_block(rich: object, render_body, *, cwd: str = "") -> Gtk.Widge
         return CalloutCard(rich, render_body)
     if isinstance(rich, HtmlPreviewBlock):
         return HtmlPreviewCard(rich)
+    if isinstance(rich, PlaytestBlock):
+        return PlaytestCard(rich, cwd=cwd)
     if isinstance(rich, RichCardBlock):
         return GenericRichCard(rich, render_body, cwd=cwd)
     return None

@@ -22,18 +22,23 @@ import secrets
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
+from helios.backend import local_media_server
+
 SCHEME = "helios-file"
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 _LOOPBACK_HOST = re.compile(
     r"^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(:\d+)?(?:[/?#]|$)", re.IGNORECASE
 )
+VIDEO_SUFFIXES = frozenset("mp4 m4v webm mov mkv ogv avi".split())
+AUDIO_SUFFIXES = frozenset("mp3 wav ogg opus flac m4a".split())
+MEDIA_SUFFIXES = VIDEO_SUFFIXES | AUDIO_SUFFIXES
 _FILE_SUFFIXES = frozenset(
     "html htm xhtml pdf svg png jpg jpeg gif webp txt json xml csv js css".split()
-)
+) | MEDIA_SUFFIXES
 # Python and WebKit disagree about backslashes and control characters in URLs
 # (``http://evil.com\\@localhost`` is localhost to urlsplit, evil.com to WebKit).
 _AMBIGUOUS = re.compile(r"[\\\x00-\x1f\x7f]")
-# These have document handlers on the desktop. Other local files can be
+# These have document or media handlers on the desktop. Other local files can be
 # shown as text in the pane, but should not be handed to the OS as launchers.
 _EXTERNAL_FILES = _FILE_SUFFIXES | {"avif", "bmp", "ico", "md", "tif", "tiff"}
 
@@ -76,8 +81,22 @@ def resolve(target: str, cwd: str = "") -> str:
 
 
 def preview_url(target: str, cwd: str = "") -> str:
-    """Resolve a target and give workspace files their isolated origin."""
-    return localize(resolve(target, cwd), cwd)
+    """Resolve a target and give workspace files or local media their safe origin.
+
+    Local video/audio files are served through the loopback Range-streaming
+    media server so WebKitGTK's sandboxed GStreamer pipeline can play and scrub
+    them without weakening the sandbox or hitting custom-URI-scheme limits.
+    """
+    resolved = resolve(target, cwd)
+    parts = urlsplit(resolved)
+    if parts.scheme.lower() == "file":
+        real_path = os.path.realpath(unquote(parts.path))
+        if Path(real_path).suffix[1:].lower() in MEDIA_SUFFIXES and os.path.isfile(real_path):
+            try:
+                return local_media_server.register_media(real_path)
+            except (OSError, ValueError):
+                pass
+    return localize(resolved, cwd)
 
 
 def _resolve(target: str, cwd: str) -> str:
@@ -175,6 +194,11 @@ def resolve_local_file_or_dir(target: str, cwd: str = "") -> tuple[str, bool] | 
             return None
         text = original
         lowered = text.lower()
+    elif lowered.startswith("http://127.0.0.1:"):
+        media_orig = local_media_server.original_uri(text)
+        if media_orig:
+            text = media_orig
+            lowered = text.lower()
     if lowered.startswith(("http://", "https://", "mailto:", "about:")):
         return None
     candidates: list[str] = []
@@ -240,7 +264,10 @@ def localize(url: str, cwd: str) -> str:
 
 
 def delocalize(url: str) -> str:
-    """The ``file://`` URL a ``helios-file`` page stands for (for other apps)."""
+    """The ``file://`` URL a ``helios-file`` or loopback media page stands for."""
+    media_orig = local_media_server.original_uri(url)
+    if media_orig:
+        return media_orig
     parts = urlsplit(url)
     root = _roots.get(parts.hostname or "") if parts.scheme == SCHEME else None
     if root is None:
@@ -262,6 +289,9 @@ def consent_scope(url: str, cwd: str = "") -> str:
     for anything else (an ``about:blank`` popup inherits its opener's origin,
     so it is never free). Fails closed: anything unparsable needs consent.
     """
+    media_real = local_media_server.original_path(url or "")
+    if media_real:
+        return "" if any(within(media_real, root) for root in free_roots(cwd)) else media_real
     try:
         parts = urlsplit(url or "")
         scheme = parts.scheme.lower()

@@ -8,6 +8,7 @@ giving the browser-pane and agent-navigation surfaces clear module ownership.
 from __future__ import annotations
 
 import json
+import shlex
 import threading
 import time
 
@@ -22,8 +23,10 @@ from helios.backend import (
     browser_tools,
     external_browser,
     os_navigator,
+    playtest,
     ui_state,
 )
+from helios.backend.process.env_scrub import scrub_helios_env
 from helios.log import get_logger
 from helios.widgets.browser_pane import launch_external
 
@@ -125,6 +128,94 @@ class WindowBrowserMixin:
             return
         composer.set_text(text)
         composer.grab_input_focus()
+
+    def _launch_playtest(self, raw_payload: str) -> None:
+        """Validate and execute a user-clicked playtest slot launch."""
+        try:
+            data = json.loads(raw_payload)
+        except ValueError:
+            self._toast("Invalid playtest launch request.")
+            return
+        if not isinstance(data, dict):
+            self._toast("Invalid playtest launch request.")
+            return
+        try:
+            plan = playtest.resolve_launch(
+                str(data.get("slot") or ""),
+                revision=str(data.get("revision") or ""),
+                target=str(data.get("target") or ""),
+                action=str(data.get("action") or "launch"),
+            )
+        except playtest.PlaytestError as exc:
+            self._toast(str(exc))
+            return
+
+        if playtest.is_slot_allowed(plan.trust_key):
+            self._spawn_playtest_plan(plan)
+            return
+
+        verb = "Stop" if plan.action == "stop" else "Launch"
+        cmd_preview = shlex.join(plan.argv)
+        dialog = Adw.AlertDialog(
+            heading=f"{verb} {plan.slot_title}?",
+            body=f"Helios will run this registered local playtest launcher:\n\n{cmd_preview}",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("once", f"{verb} once")
+        dialog.add_response("always", "Always allow this slot")
+        dialog.set_response_appearance("always", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("always")
+        dialog.set_close_response("cancel")
+
+        def answered(_dlg, response: str) -> None:
+            if response == "always":
+                playtest.allow_slot(plan.trust_key)
+                self._spawn_playtest_plan(plan)
+            elif response == "once":
+                self._spawn_playtest_plan(plan)
+
+        dialog.connect("response", answered)
+        dialog.present(self)
+
+    def _spawn_playtest_plan(self, plan: playtest.PlaytestLaunchPlan) -> None:
+        launcher = Gio.SubprocessLauncher.new(
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE
+        )
+        scrub_helios_env(launcher, keep=(), desktop=True)
+        launcher.set_cwd(plan.cwd)
+        try:
+            proc = launcher.spawnv(list(plan.argv))
+        except GLib.Error as exc:
+            self._toast(f"Could not start playtest: {exc.message}")
+            return
+
+        if plan.action == "stop":
+            self._toast(f"Stopping {plan.slot_title}…")
+        else:
+            where = f" — {plan.target_label}" if plan.target_label else ""
+            self._toast(f"Launching {plan.revision_label}{where}…")
+
+        def _done(source, result) -> None:
+            try:
+                ok, stdout, _stderr = source.communicate_utf8_finish(result)
+                code = source.get_exit_status()
+                if not ok or code != 0:
+                    detail = (stdout or "").strip().splitlines()
+                    msg = detail[-1][:180] if detail else f"exit code {code}"
+                    self._toast(f"Playtest launcher failed: {msg}")
+                elif plan.action == "stop":
+                    self._toast(f"Stopped {plan.slot_title}.")
+            except GLib.Error as exc:
+                self._toast(f"Playtest error: {exc.message}")
+            finally:
+                self._active_playtest_procs.discard(_done)
+
+        procs = getattr(self, "_active_playtest_procs", None)
+        if procs is None:
+            procs = set()
+            self._active_playtest_procs = procs
+        procs.add(_done)
+        proc.communicate_utf8_async(None, None, _done)
 
     def _on_browser_toggle(self, button: Gtk.ToggleButton) -> None:
         shown = button.get_active()
