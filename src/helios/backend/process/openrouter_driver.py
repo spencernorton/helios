@@ -2042,12 +2042,19 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             self._init_mcp_servers = [dict(row) for row in self._estate.statuses]
             return outcome
 
+        if self._delegation_env:
+            return tools.execute_tool(
+                call.name,
+                arguments,
+                cwd=self._cwd,
+                cancellation=self._cancel_token,
+                extra_env=self._delegation_env,
+            )
         return tools.execute_tool(
             call.name,
             arguments,
             cwd=self._cwd,
             cancellation=self._cancel_token,
-            extra_env=self._delegation_env or None,
         )
 
     def _prompt_tokens_upper_bound(self) -> int:

@@ -357,6 +357,24 @@ def test_offline_attenuation_chain_verifies_and_enforces_monotonicity() -> None:
     assert v2.act_chain == ("helios:anthropic", "subagent:scout", "subagent:reader")
     assert v2.effective_exp == now + 120
 
+    # RFC 8693 nested root.act.sub claim also populates act_chain
+    rfc_root = {
+        "jti": f"dt_{secrets.token_hex(8)}",
+        "iat": now,
+        "exp": now + 600,
+        "act": {"sub": "helios:anthropic", "host": "workstation"},
+        "aud": ["service-a"],
+        "scope": ["service-a:read"],
+    }
+    raw_rfc = db._canonical_json(rfc_root)
+    rfc_tag = hmac.new(signing_key, db.root_domain_for("dt_v1") + raw_rfc, hashlib.sha256).digest()
+    rfc_tok = f"dt_v1.{db._b64u_encode(raw_rfc)}.{db._b64u_encode(b'[]')}.{db._b64u_encode(rfc_tag)}"
+    rfc_child = db.attenuate_token(rfc_tok, act_sub="subagent:rfc", now=now)
+    assert db.verify_token_chain(rfc_child, signing_key, now=now).act_chain == (
+        "helios:anthropic",
+        "subagent:rfc",
+    )
+
     # Widening attempts must fail closed
     with pytest.raises(db.DelegationError, match="audience"):
         db.attenuate_token(hop1, aud=["service-b"], now=now)

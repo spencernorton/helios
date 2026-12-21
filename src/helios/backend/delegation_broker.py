@@ -314,6 +314,12 @@ def parse_token(
             if not isinstance(actor, str) or not _ITEM_RE.fullmatch(actor):
                 raise DelegationError("Invalid actor in root act_chain")
             act_chain.append(actor)
+    elif (
+        isinstance(root.get("act"), dict)
+        and isinstance(root["act"].get("sub"), str)
+        and _ITEM_RE.fullmatch(root["act"]["sub"])
+    ):
+        act_chain.append(root["act"]["sub"])
     elif isinstance(root.get("actor"), str) and _ITEM_RE.fullmatch(root["actor"]):
         act_chain.append(root["actor"])
 
