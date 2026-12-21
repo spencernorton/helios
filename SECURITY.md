@@ -50,6 +50,20 @@ Understanding the trust model helps you judge what is and is not a finding:
   OpenRouter Bash tools; Helios also adopts those four names from
   `systemctl --user show-environment` at startup when they are missing. On a
   standard install they are unset everywhere and inert.
+- **Optional short-lived delegation token brokering** is off by default. When
+  an operator creates a private (`0600`) `$HELIOS_STATE_DIR/delegation.json`
+  (or sets `$HELIOS_DELEGATION_CONFIG`, which is always scrubbed from child
+  processes), Helios exchanges the referenced `0600` API key file against the
+  configured HTTPS token service (redirects and ambient proxies disabled) for
+  a short-lived, audience- and scope-bound token injected after environment
+  scrubbing into per-session providers (Claude, Codex `exec`, Google, Muse,
+  Kimi, and OpenRouter Bash tools). *Plan* mode clamps requests to read-only
+  scopes and `GET`, child subagents can be narrowed offline via chained
+  HMAC-SHA256 caveats, delegation tokens are scrubbed from durable transcripts
+  and work records, and active leases are revoked when the last driver for a
+  Work exits or the window closes. Because the shared Codex App Server
+  multiplexes multiple sessions in one process, it does not receive a per-Work
+  delegation token.
 - **OpenRouter sessions** use a key you paste into Settings, stored at
   `~/.helios/openrouter.key` (mode 0600; this path ignores
   `HELIOS_STATE_DIR`). The key is sent only as a bearer token to

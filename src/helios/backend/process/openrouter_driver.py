@@ -453,6 +453,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         self._session_grants: set[str] = set()
         self._permission_epoch = 0
         self._approval_choices: dict[str, tuple[str, ...]] = {}
+        self._delegation_env: dict[str, str] = {}
         #: Which allow option answered a pending approval, by token.
         self._session_answers: dict[str, str] = {}
 
@@ -465,6 +466,10 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
     def set_work_budget_store(self, store) -> None:
         """Bind durable per-request reservations to the admission ledger."""
         self._budget_store = store
+
+    def set_delegation_env(self, env: dict[str, str] | None) -> None:
+        """Attach scoped delegation environment variables for Bash tools."""
+        self._delegation_env = dict(env) if env else {}
 
     @property
     def model(self) -> str:
@@ -2042,6 +2047,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             arguments,
             cwd=self._cwd,
             cancellation=self._cancel_token,
+            extra_env=self._delegation_env or None,
         )
 
     def _prompt_tokens_upper_bound(self) -> int:

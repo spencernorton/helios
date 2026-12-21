@@ -358,6 +358,7 @@ def execute_tool(
     *,
     cwd: str,
     cancellation: CancellationToken | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[str, bool]:
     """Run one approved tool call. Returns (content, is_error). Never raises."""
     try:
@@ -370,7 +371,12 @@ def execute_tool(
         if tool_name == "Edit":
             return _run_edit(arguments, cwd), False
         if tool_name == "Bash":
-            return _run_bash(arguments, cwd, cancellation=cancellation), False
+            return _run_bash(
+                arguments,
+                cwd,
+                cancellation=cancellation,
+                extra_env=extra_env,
+            ), False
         if tool_name == "Grep":
             return _run_grep(arguments, cwd), False
         if tool_name == "Glob":
@@ -602,18 +608,23 @@ def _run_bash(
     cwd: str,
     *,
     cancellation: CancellationToken | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> str:
     command = arguments.get("command")
     if not isinstance(command, str) or not command.strip():
         raise ToolFailed("missing or invalid command")
     timeout = arguments.get("timeout")
     seconds = min(float(timeout), _BASH_MAX_TIMEOUT) if type(timeout) in (int, float) else _BASH_DEFAULT_TIMEOUT
+    bash_env = dict(scrubbed_child_env(keep=NORVI_TRACKER_ENV))
+    if extra_env:
+        bash_env.update(extra_env)
     process = subprocess.Popen(
         ["/bin/bash", "-c", command],
         cwd=cwd,
         # Same grant as the Claude and Codex sessions: this Bash tool is how an
-        # OpenRouter session reaches the optional work-tracker CLI.
-        env=scrubbed_child_env(keep=NORVI_TRACKER_ENV),
+        # OpenRouter session reaches the optional work-tracker CLI, plus any
+        # scoped delegation token minted for this session.
+        env=bash_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,

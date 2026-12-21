@@ -24,6 +24,7 @@ _KNOWN_TOKEN_RE = re.compile(
     r"gl(?:pat|ptt|dt|rt|cbt|soat|imt|agent|ffct|oat|deploy)-"
     r"[A-Za-z0-9_-]{20,}|"
     r"xox[baprs]-[A-Za-z0-9-]{12,}|"
+    r"(?:[a-z][a-z0-9_]{0,15}_)?dt_v[0-9]+\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{16,}|"
     r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b"
 )
 # The separator and the value must stay on ONE line. `\s` matches a newline, so

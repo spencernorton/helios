@@ -121,6 +121,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         self._proc: subprocess.Popen[bytes] | None = None
         self._child_identity: ProcessIdentity | None = None
         self._child_group_token: str | None = None
+        self._delegation_env: dict[str, str] = {}
         self._session_id = ""
         self._is_busy = False
         self._accepting_input = False
@@ -167,6 +168,10 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         if self._is_busy and not self._stopped and self._streaming and self._streaming.blocks:
             return self._streaming
         return None
+
+    def set_delegation_env(self, env: dict[str, str] | None) -> None:
+        """Attach scoped delegation environment variables injected after env_scrub."""
+        self._delegation_env = dict(env) if env else {}
 
     def permission_change_requires_restart(self, mode: str) -> bool:
         """Google CLI permission flags are fixed at process spawn."""
@@ -230,6 +235,7 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
             cmd.append("--sandbox")
         group_token = new_group_token()
         spawn_env = dict(env)
+        spawn_env.update(self._delegation_env)
         spawn_env[CHILD_GROUP_ENV] = group_token
         try:
             self._proc = subprocess.Popen(cmd, cwd=self._cwd, stdin=subprocess.PIPE,
