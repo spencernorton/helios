@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from helios.backend import browser_target
+from helios.backend import browser_target, playtest
 
 # --- Constants & Limits -----------------------------------------------------
 
@@ -82,6 +82,8 @@ _FENCE_ALIASES: dict[str, str] = {
     "callout": "callout",
     "helios-html": "html",
     "helios-preview": "html",
+    "helios-playtest": "playtest",
+    "playtest": "playtest",
 }
 
 _CALLOUT_HEADER_RE = re.compile(
@@ -313,6 +315,19 @@ class HtmlPreviewBlock:
 
 
 @dataclass(slots=True)
+class PlaytestBlock:
+    slot: str
+    revision: str = ""
+    target: str = ""
+    compare: str = ""
+    title: str = ""
+    summary: str = ""
+    image: str = ""
+    video: str = ""
+    controls_hint: str = ""
+
+
+@dataclass(slots=True)
 class RichCardBlock:
     title: str = ""
     subtitle: str = ""
@@ -339,6 +354,7 @@ RichBlockData = (
     | TabsBlock
     | ActionsBlock
     | HtmlPreviewBlock
+    | PlaytestBlock
     | RichCardBlock
 )
 
@@ -981,6 +997,7 @@ def classify_rich_fence(lang: str, title: str, text: str, cwd: str = "") -> Rich
         "tabs": _build_tabs_block,
         "actions": _build_actions_block,
         "callout": _build_callout_block,
+        "playtest": _build_playtest_block,
         "card": _build_card_block,
     }
     builder = builders.get(kind, _build_card_block)
@@ -1452,6 +1469,41 @@ def _build_html_block(
         description=description.strip(),
         height=px,
         auto_expand=auto_expand,
+    )
+
+
+def _build_playtest_block(payload: Any, *, title: str = "", cwd: str = "") -> PlaytestBlock | None:
+    del cwd
+    if not isinstance(payload, dict):
+        return None
+    slot = _as_str(payload.get("slot") or payload.get("id"))
+    if not playtest.is_valid_slug(slot):
+        return None
+    revision = _as_str(payload.get("revision") or payload.get("rev") or payload.get("build"))
+    if revision and not playtest.is_valid_slug(revision):
+        revision = ""
+    target = _as_str(payload.get("target") or payload.get("layout") or payload.get("map"))
+    if target and not playtest.is_valid_slug(target):
+        target = ""
+    compare = _as_str(payload.get("compare") or payload.get("baseline"))
+    if compare and not playtest.is_valid_slug(compare):
+        compare = ""
+    image = _as_str(payload.get("image") or payload.get("thumbnail") or payload.get("preview_image"))
+    if image and not browser_target.is_preview_link(image):
+        image = ""
+    video = _as_str(payload.get("video") or payload.get("clip"))
+    if video and not browser_target.is_preview_link(video):
+        video = ""
+    return PlaytestBlock(
+        slot=slot,
+        revision=revision,
+        target=target,
+        compare=compare,
+        title=_as_str(payload.get("title")) or title,
+        summary=_as_str(payload.get("summary") or payload.get("description") or payload.get("notes")),
+        image=image,
+        video=video,
+        controls_hint=_as_str(payload.get("controls") or payload.get("controls_hint")),
     )
 
 

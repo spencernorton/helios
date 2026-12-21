@@ -52,9 +52,9 @@ INSTRUCTIONS = (
     "Within chat replies, Helios also natively renders inline local images "
     "(`![caption](path)`), `svg` illustrations, `mermaid` diagrams, `> [!NOTE]` "
     "callouts, `<details>` sections, clickable folder links, and fenced "
-    "`helios-browser`, `helios-files`, `helios-chart`, `helios-metrics`, "
-    "`helios-steps`, `helios-tabs`, `helios-actions`, `helios-html`, and "
-    "`helios-card` blocks."
+    "`helios-browser`, `helios-files`, `helios-playtest`, `helios-chart`, "
+    "`helios-metrics`, `helios-steps`, `helios-tabs`, `helios-actions`, "
+    "`helios-html`, and `helios-card` blocks."
 )
 
 _TAB = {

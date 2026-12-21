@@ -28,7 +28,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from helios import paths  # noqa: E402
-from helios.backend import browser_scripts, browser_target, browser_tools, ui_state  # noqa: E402
+from helios.backend import browser_scripts, browser_target, browser_tools, local_media_server, ui_state  # noqa: E402
 from helios.backend.browser_target import (  # noqa: E402
     TargetError,
     consent_scope,
@@ -498,6 +498,7 @@ class SessionBrowser(Gtk.Stack):
             self._destroy_pane(scope)
         self._scopes.clear()
         self._scope_cwds.clear()
+        local_media_server.shutdown()
 
     def _reveal(self, scope: object) -> None:
         self._shown.add(scope)
@@ -1285,6 +1286,8 @@ class BrowserPane(Gtk.Box):
         view.set_vexpand(True)
         settings = view.get_settings()
         settings.set_enable_developer_extras(True)
+        if hasattr(settings, "set_media_playback_requires_user_gesture"):
+            settings.set_media_playback_requires_user_gesture(False)
         # Agent-written reports often omit <meta charset>; WebKit would read
         # them as Latin-1 and turn every "→" into mojibake.
         settings.set_default_charset("utf-8")
@@ -1402,11 +1405,20 @@ class BrowserPane(Gtk.Box):
 
     def _on_load_failed(self, view, _event, _uri, error) -> bool:
         # Cancellation and its FINISHED can straddle STARTED for another
-        # request. Neither tells us that the current request failed.
+        # request. Standalone media documents also emit PluginError.WILL_HANDLE_LOAD
+        # before handing playback to WebKit's built-in media element.
         cancelled = error.matches(
             self._webkit.network_error_quark(), int(self._webkit.NetworkError.CANCELLED),
         )
-        if not cancelled and self._is_open(view):
+        plugin_handled = bool(
+            hasattr(self._webkit, "plugin_error_quark")
+            and hasattr(self._webkit, "PluginError")
+            and error.matches(
+                self._webkit.plugin_error_quark(),
+                int(self._webkit.PluginError.WILL_HANDLE_LOAD),
+            )
+        )
+        if not cancelled and not plugin_handled and self._is_open(view):
             nav = view._helios_navigation
             if nav.pending and nav.started:
                 self._settle(view, nav, "failed", error.message)
