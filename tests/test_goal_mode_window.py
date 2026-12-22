@@ -679,13 +679,11 @@ def test_native_goal_status_reconciles_without_deleting_work_on_clear(
 def test_native_user_bubble_and_work_event_wait_for_prompt_acceptance():
     drv = FakeDrv("thread-1", "work-1")
     turns = []
-    plan_turns = []
     recorded = []
     f = types.SimpleNamespace(
         _destroyed=False,
         _native_pending_user={id(drv): (drv, "Build it")},
         _transcript=types.SimpleNamespace(append_turn=turns.append),
-        _plan=types.SimpleNamespace(append_turn=plan_turns.append),
         _work_coordinator=types.SimpleNamespace(
             record_user_message=lambda driver, text: recorded.append((driver, text))
         ),
@@ -705,15 +703,13 @@ def test_native_user_bubble_and_work_event_wait_for_prompt_acceptance():
     f._on_native_prompt_accepted(drv, "Build it")
 
     assert [turn.text for turn in turns] == ["Build it"]
-    assert [turn.text for turn in plan_turns] == ["Build it"]
     assert recorded == [(drv, "Build it")]
     assert f._native_pending_user == {}
 
 
-def test_queued_user_promotion_stages_the_plan_boundary_once():
+def test_queued_user_promotion_shows_the_message_once():
     drv = FakeDrv("thread-1", "work-1")
     transcript_turns = []
-    plan_turns = []
     removed = []
     busy = []
     activity = []
@@ -725,7 +721,6 @@ def test_queued_user_promotion_stages_the_plan_boundary_once():
             remove_queued=removed.append,
             append_turn=transcript_turns.append,
         ),
-        _plan=types.SimpleNamespace(append_turn=plan_turns.append),
         _composer=types.SimpleNamespace(set_busy=busy.append),
         _chat_toolbar=types.SimpleNamespace(set_busy=busy.append),
         _activity=types.SimpleNamespace(set_activity=activity.append),
@@ -736,7 +731,6 @@ def test_queued_user_promotion_stages_the_plan_boundary_once():
 
     assert removed == [7]
     assert [turn.text for turn in transcript_turns] == ["Queued request"]
-    assert plan_turns == transcript_turns
     assert busy == [True, True]
     assert len(activity) == 1
 

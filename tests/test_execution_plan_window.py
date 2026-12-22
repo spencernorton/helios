@@ -9,20 +9,6 @@ pytest.importorskip("gi")
 from helios.main_window import MainWindow  # noqa: E402
 
 
-class _PlanPane:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, object]] = []
-
-    def show_execution_plan(self, plan) -> None:
-        self.calls.append(("durable", plan))
-
-    def show_native_plan(self, payload) -> None:
-        self.calls.append(("native", payload))
-
-    def begin_native_turn(self) -> None:
-        self.calls.append(("begin", None))
-
-
 class _Progress:
     def __init__(self) -> None:
         self.plans = []
@@ -35,7 +21,6 @@ def test_background_native_plan_is_persisted_without_mutating_visible_work():
     driver = object()
     durable = object()
     recorded = []
-    pane = _PlanPane()
     progress = _Progress()
     window = types.SimpleNamespace(
         _destroyed=False,
@@ -46,7 +31,6 @@ def test_background_native_plan_is_persisted_without_mutating_visible_work():
                 durable,
             )[1]
         ),
-        _plan=pane,
         _plan_progress=progress,
     )
     payload = {
@@ -58,14 +42,12 @@ def test_background_native_plan_is_persisted_without_mutating_visible_work():
     MainWindow._on_native_plan_updated(window, driver, payload)
 
     assert recorded == [(driver, payload)]
-    assert pane.calls == []
     assert progress.plans == []
 
 
-def test_current_native_plan_updates_both_durable_surfaces():
+def test_current_native_plan_updates_the_progress_strip():
     driver = object()
     durable = object()
-    pane = _PlanPane()
     progress = _Progress()
     window = types.SimpleNamespace(
         _destroyed=False,
@@ -73,7 +55,6 @@ def test_current_native_plan_updates_both_durable_surfaces():
         _work_coordinator=types.SimpleNamespace(
             record_execution_plan=lambda _driver, _payload: durable
         ),
-        _plan=pane,
         _plan_progress=progress,
     )
 
@@ -86,7 +67,6 @@ def test_current_native_plan_updates_both_durable_surfaces():
         },
     )
 
-    assert pane.calls == [("durable", durable)]
     assert progress.plans == [durable]
 
 
@@ -94,7 +74,6 @@ def test_turn_completion_never_infers_plan_completion_but_interrupt_does_persist
     driver = object()
     durable = object()
     interrupted = []
-    pane = _PlanPane()
     progress = _Progress()
     coordinator = types.SimpleNamespace(
         interrupt_execution_plan=lambda candidate, payload: (
@@ -106,7 +85,6 @@ def test_turn_completion_never_infers_plan_completion_but_interrupt_does_persist
         _destroyed=False,
         _drv_is_current=lambda candidate: candidate is driver,
         _work_coordinator=coordinator,
-        _plan=pane,
         _plan_progress=progress,
         _begin_observed_agent_scope=lambda *_args: None,
     )
@@ -117,7 +95,7 @@ def test_turn_completion_never_infers_plan_completion_but_interrupt_does_persist
         {"turnId": "turn-current", "status": "completed"},
     )
     assert interrupted == []
-    assert pane.calls == []
+    assert progress.plans == []
 
     MainWindow._on_native_turn_status(
         window,
@@ -125,13 +103,11 @@ def test_turn_completion_never_infers_plan_completion_but_interrupt_does_persist
         {"turnId": "turn-current", "status": "interrupted"},
     )
     assert len(interrupted) == 1
-    assert pane.calls == [("durable", durable)]
     assert progress.plans == [durable]
 
 
 def test_selected_work_reload_projects_the_persisted_plan():
     durable = object()
-    pane = _PlanPane()
     progress = _Progress()
     reads = []
     driver = types.SimpleNamespace(_helios_work_id="work-selected")
@@ -146,12 +122,10 @@ def test_selected_work_reload_projects_the_persisted_plan():
                 )[1]
             )
         ),
-        _plan=pane,
         _plan_progress=progress,
     )
 
     MainWindow._refresh_execution_plan(window)
 
     assert reads == ["work-selected"]
-    assert pane.calls == [("durable", durable)]
     assert progress.plans == [durable]

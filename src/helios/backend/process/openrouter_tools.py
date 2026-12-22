@@ -674,7 +674,7 @@ def _run_bash(
 def normalize_plan(arguments: dict) -> dict:
     """Coerce an ExitPlanMode call into the plan payload the UI consumes.
 
-    Shaped to match Codex's ``turn/plan/updated`` so ``PlanPane`` renders it
+    Shaped to match Codex's ``turn/plan/updated`` so the Work records it
     through the same path rather than growing a second plan format. Steps
     arrive as ``{"step": ...}`` and every one starts pending — nothing has been
     done yet, which is the entire point of proposing rather than acting.

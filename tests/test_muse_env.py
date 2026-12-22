@@ -9,13 +9,6 @@ import pytest
 from helios.backend import model_catalog, muse_env, project_perms
 from helios.backend import muse_binary as mb
 from helios.backend.muse_binary import MuseBinaryNotFound
-from helios.backend.provider_identity import (
-    DEFAULT_PROVIDER_REGISTRY,
-    MUSE_NATIVE,
-    NativeBindingKind,
-    ProviderDescriptor,
-    RuntimeKind,
-)
 from helios.backend.muse_env import MuseAuthStatus, MuseModel
 
 
@@ -109,14 +102,8 @@ def muse(monkeypatch, tmp_path):
     return binary
 
 
-def test_muse_is_a_native_primary_provider():
-    assert MUSE_NATIVE.provider_id == model_catalog.PROVIDER_MUSE == "muse"
-    assert MUSE_NATIVE.runtime_kind is RuntimeKind.NATIVE
-    assert MUSE_NATIVE.native_binding_kind is NativeBindingKind.SESSION
-    assert MUSE_NATIVE.supports_primary_driver is True
-    assert MUSE_NATIVE.catalog_source == "muse-serve"
-    assert DEFAULT_PROVIDER_REGISTRY.require("muse") is MUSE_NATIVE
-    assert ProviderDescriptor.from_json(MUSE_NATIVE.to_json()) == MUSE_NATIVE
+def test_muse_has_its_own_provider_and_label():
+    assert model_catalog.PROVIDER_MUSE == "muse"
     assert model_catalog.PROVIDER_LABELS[model_catalog.PROVIDER_MUSE] == "Muse"
 
 

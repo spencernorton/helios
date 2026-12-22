@@ -162,9 +162,9 @@ class MessageBubble(Gtk.Box):
         self._cwd = cwd
         self._turn = turn
         # Results delivered in a LATER transcript record (attach_tool_result).
-        # Deliberately NOT written back into `turn`: plan_pane and
-        # context_breakdown hold the same Turn object and count tool_results,
-        # so mutating it would double-count the same output.
+        # Deliberately NOT written back into `turn`: context_breakdown holds
+        # the same Turn object and counts tool_results, so mutating it would
+        # double-count the same output.
         self._attached: list[ToolResult] = []
         self._elapsed: dict[str, str] = {}  # tool_use_id -> "1.4s"
         self._activity_expander: Gtk.Expander | None = None

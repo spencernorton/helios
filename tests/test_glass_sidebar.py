@@ -401,7 +401,7 @@ def test_the_right_pane_pages_do_not_double_paint_the_column() -> None:
         "the pages inside the right pane must be cleared under glass, or the "
         "column's :backdrop state never shows"
     )
-    for page in (".helios-plan-pane", ".helios-context", ".helios-mission-pane"):
+    for page in (".helios-context", ".helios-mission-pane"):
         assert page in cleared.group(1), f"{page} still paints over the column"
 
 

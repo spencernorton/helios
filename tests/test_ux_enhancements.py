@@ -160,7 +160,7 @@ def test_workspace_paned_reparents_between_wide_and_compact_layouts() -> None:
     assert win._saved["panel_context"] is False
 
 
-def test_handoff_target_works_without_shared_context_pane() -> None:
+def test_header_handoff_uses_the_viewed_session() -> None:
     _gtk_or_skip()
     import types
     from helios.window_goal import GoalWorkMixin
@@ -177,17 +177,14 @@ def test_handoff_target_works_without_shared_context_pane() -> None:
 
 
 def test_main_window_does_not_mount_retired_right_panes() -> None:
-    """Static guard ensuring retired panes are not eagerly constructed in MainWindow."""
+    """The drawer holds Changes, Terminal and Background; the rest opens on demand."""
     from pathlib import Path
 
     src = Path(__file__).resolve().parent.parent / "src" / "helios" / "main_window.py"
     text = src.read_text(encoding="utf-8")
     for retired in (
-        "self._plan = PlanPane()",
         "self._missions = MissionPane()",
         "self._context = ContextPane()",
-        "self._capabilities = CapabilitiesPane()",
-        "self._shared = SharedContextPane()",
     ):
         assert retired not in text, f"Retired pane should not be constructed in MainWindow: {retired}"
     assert 'self._right_pages = ("changes", "terminal", "background")' in text

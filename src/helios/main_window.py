@@ -2303,9 +2303,6 @@ class MainWindow(
         )
         # Whatever is (or isn't) open is what the hand-off button targets.
         self._handoff_target = session
-        shared = getattr(self, "_shared", None)
-        if shared is not None:
-            shared.set_handoff_target(session)
         # Park the outgoing draft before anything re-points the view. Must
         # precede every return below, including the `session is None` one.
         self._drafts.stash(self._draft_key, self._composer.current_text())
@@ -2324,9 +2321,6 @@ class MainWindow(
             if progress is not None:
                 progress.clear()
             self._main_stack.set_visible_child_name("welcome")
-            plan_pane = getattr(self, "_plan", None)
-            if plan_pane is not None:
-                plan_pane.clear()
             banner = getattr(self, "_stuck_attempt_banner", None)
             if banner is not None:
                 banner.set_revealed(False)
@@ -2560,7 +2554,6 @@ class MainWindow(
         MainWindow._set_context_project_lazy(
             self, None if session.project.read_only else session.project
         )
-        MainWindow._refresh_capabilities(self)
 
         self._chat_toolbar.set_context_usage(0, 0)
         # Size the meter to the selected model's window even before a turn runs.
@@ -2625,9 +2618,6 @@ class MainWindow(
         else:
             self._transcript.set_session(active_session)
         self._refresh_goal_strip()
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.set_session(active_session)
         MainWindow._refresh_execution_plan(self)
         if live is not None:
             MainWindow._sync_visible_agent_activity(self, live)
@@ -2730,9 +2720,6 @@ class MainWindow(
         self._staged_effort_key = ""
         self._staged_workflow_mode = ""
         self._handoff_target = None
-        shared = getattr(self, "_shared", None)
-        if shared is not None:
-            shared.set_handoff_target(None)
         self._sessions.clear_selection()
         # Don't stop the current session — it keeps running in the background
         # (registry). Just unbind the visible UI so the next send spawns a
@@ -2753,12 +2740,8 @@ class MainWindow(
         else:
             self._draft_key = key
             self._composer.set_text(self._drafts.take(key))
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.set_live_pending(self._assistant_label())
         self._sync_execution_control()
         MainWindow._set_context_project_lazy(self, project)
-        MainWindow._refresh_capabilities(self)
         MainWindow._set_changes_project_lazy(self, project)
         self._chat_toolbar.set_context_usage(0, 0)
         self._chat_toolbar.set_session_tokens(0, 0)
@@ -3492,7 +3475,6 @@ class MainWindow(
                             "turn-status-updated", self._on_native_turn_status
                         ),
                         driver.connect("plan-updated", self._on_native_plan_updated),
-                        driver.connect("diff-updated", self._on_native_diff_updated),
                         driver.connect("agents-updated", self._on_native_agents_updated),
                         driver.connect(
                             "native-goal-updated", self._on_native_goal_updated
@@ -3803,19 +3785,10 @@ class MainWindow(
         dock.set_spend(snapshot)
 
     def _project_agent_activity(self, snapshot) -> None:
-        """Paint one actor snapshot on the dock, and the plan pane if built.
-
-        The plan pane is optional: the workspace drawer stopped building it in
-        0.127.0. Requiring it here made every reset, rebind and turn start
-        return before touching the dock, so one chat's subagents stayed on
-        screen in every chat opened after it, a fresh one included.
-        """
+        """Paint one actor snapshot on the dock."""
         dock = getattr(self, "_agent_dock", None)
         if dock is not None:
             dock.set_snapshot(snapshot)
-        plan = getattr(self, "_plan", None)
-        if plan is not None:
-            plan.show_agent_activity(snapshot)
 
     def _reset_observed_agent_activity(self) -> None:
         model = getattr(self, "_agent_activity", None)
@@ -4226,9 +4199,6 @@ class MainWindow(
         user_turn.images.extend(ImageRef(media, path=path) for path, media in mentioned_images(text))
         MainWindow._stamp_turn_provenance(self, drv, user_turn)
         self._transcript.append_turn(user_turn)
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.append_turn(user_turn)
         self._composer.set_busy(True)
         self._chat_toolbar.set_busy(True)
         self._activity.set_activity(STATE_THINKING)
@@ -4303,9 +4273,6 @@ class MainWindow(
         user_turn.images.extend(ImageRef(media, path=path) for path, media in mentioned_images(text))
         MainWindow._stamp_turn_provenance(self, getattr(self, "_driver", None), user_turn)
         self._transcript.append_turn(user_turn)
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.append_turn(user_turn)
 
     def _acknowledge_accepted_send(self, drv) -> None:
         """Run the send flourish only for a live, visible, durable ACK."""
@@ -5511,7 +5478,6 @@ class MainWindow(
         self._sync_effort_sensitivity()
         self._sync_execution_control()
         self._chat_toolbar.set_context_model(model)
-        MainWindow._refresh_capabilities(self)
         # Show the session in the sidebar NOW, in this same turn. The row
         # used to wait for the transcript file: claude writes it ~100ms
         # after `system/init`, and other providers only once the first turn
@@ -5573,9 +5539,6 @@ class MainWindow(
             self._push_background_activity(drv, *derive_state(streaming.blocks))
             return
         self._transcript.show_streaming_assistant(streaming)
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.show_streaming(streaming)
         state, detail = derive_state(streaming.blocks)
         self._remember_activity(drv, state, detail)
         self._activity.set_token_estimate(estimate_streamed_tokens(streaming.blocks))
@@ -5599,9 +5562,6 @@ class MainWindow(
         if self._destroyed or not self._drv_is_current(drv):
             return
         self._transcript.append_turn(turn)
-        plan_pane = getattr(self, "_plan", None)
-        if plan_pane is not None:
-            plan_pane.append_turn(turn)
 
     def _on_turn_result(self, drv, result: dict) -> None:
         # A background wake-up (a finished Claude task) is not the new model
@@ -5679,7 +5639,6 @@ class MainWindow(
         # A completed turn is the only thing that moves OpenRouter's balance,
         # and it is the moment the panel is most likely to be read.
         self._refresh_openrouter_credits(throttle=True)
-        MainWindow._refresh_capabilities(self)
         # Re-enable composer, clear activity strip.
         self._composer.set_busy(False)
         self._chat_toolbar.set_busy(False)
@@ -6127,9 +6086,6 @@ class MainWindow(
         if self._destroyed or not self._drv_is_current(drv):
             return
         if plan is not None:
-            plan_pane = getattr(self, "_plan", None)
-            if plan_pane is not None:
-                plan_pane.show_execution_plan(plan)
             self._plan_progress.set_plan(plan)
         if status == "inProgress":
             composer = getattr(self, "_composer", None)
@@ -6138,9 +6094,6 @@ class MainWindow(
             toolbar = getattr(self, "_chat_toolbar", None)
             if toolbar is not None:
                 toolbar.set_busy(True)
-            plan_pane = getattr(self, "_plan", None)
-            if plan_pane is not None:
-                plan_pane.begin_native_turn()
             MainWindow._begin_observed_agent_scope(
                 self,
                 drv,
@@ -6162,19 +6115,8 @@ class MainWindow(
         )
         if self._destroyed or not self._drv_is_current(drv):
             return
-        plan_pane = getattr(self, "_plan", None)
         if plan is not None:
-            if plan_pane is not None:
-                plan_pane.show_execution_plan(plan)
             self._plan_progress.set_plan(plan)
-        elif plan_pane is not None:
-            plan_pane.show_native_plan(payload)
-
-    def _on_native_diff_updated(self, drv, payload: dict) -> None:
-        if not self._destroyed and self._drv_is_current(drv):
-            plan_pane = getattr(self, "_plan", None)
-            if plan_pane is not None:
-                plan_pane.show_native_diff(payload)
 
     def _on_context_compacted(self, drv, info: dict) -> None:
         """Surface one provider-owned compaction boundary.
@@ -6727,7 +6669,6 @@ class MainWindow(
         dialog = self._settings_dialog
         if dialog is not None:
             dialog.set_codex_mcp_servers(snapshot)
-        MainWindow._refresh_capabilities(self)
 
     def _on_codex_transport_status(self, drv, payload: dict) -> None:
         if self._destroyed or not self._drv_is_current(drv):
@@ -7382,9 +7323,6 @@ class MainWindow(
         if self._destroyed:
             return
         self._toast(f"Handed off → {key}", kind="success")
-        shared = getattr(self, "_shared", None)
-        if shared is not None:
-            shared.refresh()
 
     # --- preferences ---
 
@@ -7581,13 +7519,6 @@ class MainWindow(
             self._composer.shutdown()
         except Exception:
             pass
-        for attr in ("_context", "_shared"):
-            pane = getattr(self, attr, None)
-            if pane is not None:
-                try:
-                    pane.shutdown()
-                except Exception:
-                    pass
         try:
             self._activity.shutdown()
         except Exception:
@@ -7603,16 +7534,6 @@ class MainWindow(
                 palette.close()
             except Exception:
                 pass
-        # Panes fast-close (join=False) so several loader joins can't stack into
-        # a multi-second stall on quit; delivery stops immediately either way,
-        # and every late idle/callback is already guarded by _destroyed.
-        for attr in ("_plan", "_missions"):
-            pane = getattr(self, attr, None)
-            if pane is not None:
-                try:
-                    pane.shutdown(join=False)
-                except Exception:
-                    pass
         # GoalStrip owns no timers/threads, but a late native goal-status event
         # persists to disk and then updates it — refuse that widget update.
         try:

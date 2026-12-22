@@ -2,8 +2,8 @@
 
 Renders the on-disk contract parsed by `backend/mission_store.py` (GTK-free
 seam — see that module's docstring for the full G1-G12 gotcha table this
-pane honors). Structurally follows `plan_pane.py`: header -> ScrolledWindow
--> sections, with a `_render()` that clears and repopulates.
+pane honors). Layout: header -> ScrolledWindow -> sections, with a `_render()`
+that clears and repopulates.
 
 **Single mutation path.** This pane never writes to `~/.tandem/` itself.
 The only state change it can cause is the Approve button, which shells
@@ -21,8 +21,7 @@ new/removed mission dirs) plus one on the selected mission's directory
 single 400ms `GLib.timeout_add` debounce and ignoring any `*.tmp` path
 (G5 — `state.json.tmp` is a real sibling file mid-write, never valid JSON).
 Reloads run on a `LatestTaskRunner` with a monotonic token, delivered back
-via `GLib.idle_add`, exactly like `plan_pane.py`'s session load path. There
-is no periodic poll while the tab is hidden — only the monitor callbacks and
+via `GLib.idle_add`. There is no periodic poll while the tab is hidden — only the monitor callbacks and
 a one-shot re-scan when the tab becomes visible.
 """
 
@@ -672,8 +671,7 @@ class MissionPane(Gtk.Box):
             return
         self._approve_btn.set_sensitive(False)
         # Capture the selection token at click time (mirrors the
-        # token==self._token guard `_apply_missions` and
-        # plan_pane.py's `_apply_session_state` already use). The subprocess
+        # token==self._token guard in `_apply_missions`). The subprocess
         # can take up to the 30s timeout below; if the user picks a different
         # mission (or the selector reloads onto a different one) before it
         # returns, the slug-specific UI mutations in `_approve_done` (toast,

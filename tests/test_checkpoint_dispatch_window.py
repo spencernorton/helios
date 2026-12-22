@@ -690,7 +690,6 @@ def test_queued_user_record_returning_none_has_no_flourish(monkeypatch):
         record_user_message=lambda _drv, text: recorded.append(text)
     )
     h.window._transcript.append_turn = lambda _turn: None
-    h.window._plan = types.SimpleNamespace(append_turn=lambda _turn: None)
 
     MainWindow._on_queued_user_sent(h.window, h.driver, 7, "QUEUED")
 

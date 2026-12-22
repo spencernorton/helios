@@ -330,7 +330,6 @@ def test_read_only_pool_copy_never_reuses_matching_local_live_driver(tmp_path):
         _conversation_perms=types.SimpleNamespace(
             providers_for_session=lambda _session_id: frozenset(),
         ),
-        _shared=types.SimpleNamespace(set_handoff_target=lambda _session: None),
         _staged_permission_mode="",
         _staged_effort_key="",
         _model="opus",
@@ -341,7 +340,6 @@ def test_read_only_pool_copy_never_reuses_matching_local_live_driver(tmp_path):
         _stop_following=lambda: None,
         _start_following=lambda _session: None,
         _sync_execution_control=lambda: None,
-        _context=types.SimpleNamespace(set_project=lambda _project: None),
         _chat_toolbar=types.SimpleNamespace(
             set_context_usage=lambda *_args: None,
             set_session_tokens=lambda *_args: None,
@@ -351,7 +349,6 @@ def test_read_only_pool_copy_never_reuses_matching_local_live_driver(tmp_path):
         _load_context_fill_async=lambda _session: None,
         _transcript=types.SimpleNamespace(set_session=lambda _session: None),
         _refresh_goal_strip=lambda: None,
-        _plan=types.SimpleNamespace(set_session=lambda _session: None),
         _drafts=DraftBook(),
         _draft_key="",
         _composer=types.SimpleNamespace(
@@ -457,7 +454,6 @@ def test_sidebar_refresh_keeps_initializing_resume_driver_bound(tmp_path):
         _conversation_perms=types.SimpleNamespace(
             providers_for_session=lambda _session_id: frozenset(),
         ),
-        _shared=types.SimpleNamespace(set_handoff_target=lambda _session: None),
         _staged_permission_mode="",
         _staged_effort_key="",
         _staged_workflow_mode="",
@@ -471,7 +467,6 @@ def test_sidebar_refresh_keeps_initializing_resume_driver_bound(tmp_path):
         _start_following=lambda _session: None,
         _sync_execution_control=lambda: None,
         _refresh_execution_plan=lambda: None,
-        _context=types.SimpleNamespace(set_project=lambda _project: None),
         _chat_toolbar=types.SimpleNamespace(
             set_context_usage=lambda *_args: None,
             set_session_tokens=lambda *_args: None,
@@ -481,7 +476,6 @@ def test_sidebar_refresh_keeps_initializing_resume_driver_bound(tmp_path):
         _load_context_fill_async=lambda _session: None,
         _transcript=types.SimpleNamespace(set_session=lambda _session: None),
         _refresh_goal_strip=lambda: None,
-        _plan=types.SimpleNamespace(set_session=lambda _session: None),
         _drafts=DraftBook(),
         _draft_key="",
         _composer=types.SimpleNamespace(
