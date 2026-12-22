@@ -4,6 +4,19 @@ All notable changes to Helios are documented here. Each release is a
 `vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
 source (`source.tar.gz`) and `SHA256SUMS.txt`.
 
+## 0.131.0 — 2026-12-22
+
+### Added
+
+- Follow turns running in another Helios process that shares your local profile. The sidebar shows when a turn needs a reply. You can draft a message while the other process controls the conversation.
+- Select several sessions and archive them together. Helios asks before stopping any active turns.
+- Administrators can opt into scoped delegation for agent runs. It is off by default.
+
+### Fixed
+
+- A change to one configured tool server no longer prevents the other verified servers from starting. Kimi receives the selected servers when a session starts, resumes or forks.
+- Background windows do less work. Status updates pause while the desktop is locked or the display is off. Closing a session releases its tool output and toolbar menus.
+
 ## 0.130.1 — 2026-12-12
 
 ### Fixed
