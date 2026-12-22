@@ -980,7 +980,7 @@ class ChatToolbar(Gtk.Box):
         )
         self._workflow_rows: dict[str, tuple[Gtk.Button, Gtk.Image]] = {}
         for descriptor in WORKFLOW_MODE_DESCRIPTORS:
-            button, indicator = self._build_workflow_row(descriptor, popover)
+            button, indicator = self._build_workflow_row(descriptor)
             self._workflow_rows[descriptor.key] = (button, indicator)
             workflow_list.append(button)
         self._workflow_box.append(workflow_list)
@@ -1113,10 +1113,7 @@ class ChatToolbar(Gtk.Box):
         permission_list.add_css_class("helios-permission-list")
         self._permission_rows: dict[str, tuple[Gtk.Button, Gtk.Image]] = {}
         for descriptor in PERMISSION_MODE_DESCRIPTORS:
-            button, indicator = self._build_permission_row(
-                descriptor,
-                popover,
-            )
+            button, indicator = self._build_permission_row(descriptor)
             self._permission_rows[descriptor.key] = (button, indicator)
             permission_list.append(button)
         self._permission_scroll = Gtk.ScrolledWindow()
@@ -1157,7 +1154,6 @@ class ChatToolbar(Gtk.Box):
     def _build_permission_row(
         self,
         descriptor,
-        popover: Gtk.Popover,
     ) -> tuple[Gtk.Button, Gtk.Image]:
         button = Gtk.Button()
         button.add_css_class("flat")
@@ -1212,14 +1208,12 @@ class ChatToolbar(Gtk.Box):
             "clicked",
             self._on_permission_requested,
             descriptor.key,
-            popover,
         )
         return button, indicator
 
     def _build_workflow_row(
         self,
         descriptor,
-        popover: Gtk.Popover,
     ) -> tuple[Gtk.Button, Gtk.Image]:
         button = Gtk.Button()
         button.add_css_class("flat")
@@ -1257,7 +1251,6 @@ class ChatToolbar(Gtk.Box):
             "clicked",
             self._on_workflow_requested,
             descriptor.key,
-            popover,
         )
         return button, indicator
 
@@ -1422,7 +1415,6 @@ class ChatToolbar(Gtk.Box):
         self,
         _button: Gtk.Button,
         mode: str,
-        popover: Gtk.Popover,
     ) -> None:
         if (
             self._destroyed
@@ -1431,7 +1423,7 @@ class ChatToolbar(Gtk.Box):
             or mode not in _PERMISSION_BY_KEY
         ):
             return
-        popover.popdown()
+        self._execution_btn.popdown()
         if mode == self._permission_mode:
             return
         # Intent only. MainWindow/provider owns confirmation and calls
@@ -1442,7 +1434,6 @@ class ChatToolbar(Gtk.Box):
         self,
         _button: Gtk.Button,
         mode: str,
-        popover: Gtk.Popover,
     ) -> None:
         if (
             self._destroyed
@@ -1452,7 +1443,7 @@ class ChatToolbar(Gtk.Box):
             or mode not in self._workflow_options
         ):
             return
-        popover.popdown()
+        self._execution_btn.popdown()
         if mode == self._workflow_mode:
             return
         self.emit("workflow-changed", mode)
@@ -1515,9 +1506,7 @@ class ChatToolbar(Gtk.Box):
         search.set_hexpand(True)
         search.connect(
             "search-changed",
-            lambda entry: self._fill_model_rows(
-                box, popover, entry.get_text() or ""
-            ),
+            lambda entry: self._fill_model_rows(box, entry.get_text() or ""),
         )
         self._model_search = search
         top.append(search)
@@ -1540,7 +1529,7 @@ class ChatToolbar(Gtk.Box):
         hint.set_visible(False)
         self._model_edit_hint = hint
 
-        self._fill_model_rows(box, popover, "")
+        self._fill_model_rows(box, "")
         scroller.set_child(box)
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1557,7 +1546,7 @@ class ChatToolbar(Gtk.Box):
             if edit.get_active():
                 edit.set_active(False)
             search.set_text("")
-            self._fill_model_rows(box, popover, "")
+            self._fill_model_rows(box, "")
             search.grab_focus()
 
         popover.connect("show", _on_show)
@@ -1577,7 +1566,7 @@ class ChatToolbar(Gtk.Box):
         # A pin that is today's alias model is shown as that alias row.
         return model_catalog.claude_twin_alias(self._choices, selected) or selected
 
-    def _fill_model_rows(self, box, popover, query: str) -> None:
+    def _fill_model_rows(self, box, query: str) -> None:
         """(Re)populate the picker rows, optionally filtered by ``query``.
 
         Each provider gets one header, the user's list, then a folded "More"
@@ -1606,7 +1595,7 @@ class ChatToolbar(Gtk.Box):
                 first = False
                 for entry, listed in rows:
                     box.append(self._model_row(
-                        entry, section, popover,
+                        entry, section,
                         listed=listed, selected=selected, editing=editing,
                     ))
             if first:
@@ -1635,14 +1624,14 @@ class ChatToolbar(Gtk.Box):
             first = False
             for index, entry in enumerate(section.main):
                 box.append(self._model_row(
-                    entry, section, popover,
+                    entry, section,
                     listed=True, selected=selected, editing=editing,
                     index=index, count=len(section.main),
                 ))
             if section.more and show_more:
                 holds_selection = any(e.id == selected for e in section.more)
                 box.append(self._more_expander(
-                    section, popover, selected=selected, editing=editing,
+                    section, selected=selected, editing=editing,
                     expanded=more_state.get(section.provider, holds_selection),
                 ))
             elif section.more:
@@ -1651,7 +1640,7 @@ class ChatToolbar(Gtk.Box):
                 for entry in section.more:
                     if entry.id == selected:
                         box.append(self._model_row(
-                            entry, section, popover,
+                            entry, section,
                             listed=False, selected=selected, editing=editing,
                         ))
 
@@ -1684,7 +1673,6 @@ class ChatToolbar(Gtk.Box):
     def _more_expander(
         self,
         section: model_picker.PickerSection,
-        popover,
         *,
         selected: str,
         editing: bool,
@@ -1697,7 +1685,9 @@ class ChatToolbar(Gtk.Box):
         expander.add_css_class("helios-model-more")
         expander.set_tooltip_text(_more_tooltip(section.provider))
 
-        def build() -> None:
+        # The expander arrives as an argument: a handler that captured it would
+        # keep it, and every row in it, alive forever.
+        def build(expander) -> None:
             if expander.get_child() is not None:
                 return
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1717,7 +1707,7 @@ class ChatToolbar(Gtk.Box):
                     inner.append(sub)
                     last_group = entry.group
                 inner.append(self._model_row(
-                    entry, section, popover,
+                    entry, section,
                     listed=False, selected=selected, editing=editing,
                 ))
             expander.set_child(inner)
@@ -1727,10 +1717,10 @@ class ChatToolbar(Gtk.Box):
                 self._model_more_state = {}
             self._model_more_state[section.provider] = exp.get_expanded()
             if exp.get_expanded():
-                build()
+                build(exp)
 
         if expanded:
-            build()
+            build(expander)
             expander.set_expanded(True)
         expander.connect("notify::expanded", on_expanded)
         return expander
@@ -1739,7 +1729,6 @@ class ChatToolbar(Gtk.Box):
         self,
         entry: ModelEntry,
         section: model_picker.PickerSection,
-        popover,
         *,
         listed: bool,
         selected: str,
@@ -1817,7 +1806,7 @@ class ChatToolbar(Gtk.Box):
                 label_child.set_ellipsize(Pango.EllipsizeMode.END)
             if tooltip:
                 btn.set_tooltip_text(tooltip)
-            btn.connect("clicked", self._on_pick_model, entry.id, popover)
+            btn.connect("clicked", self._on_pick_model, entry.id)
             row.append(btn)
 
         kind = "hide" if listed else "add"
@@ -1933,7 +1922,6 @@ class ChatToolbar(Gtk.Box):
             value = adj.get_value()
             self._fill_model_rows(
                 self._model_rows_box,
-                self._model_popover_ref,
                 self._model_search.get_text() or "",
             )
             # A target folded away (a hidden row under a closed More) must not
@@ -1959,16 +1947,15 @@ class ChatToolbar(Gtk.Box):
             self._model_popover_ref.remove_css_class("helios-model-editing")
         self._fill_model_rows(
             self._model_rows_box,
-            self._model_popover_ref,
             self._model_search.get_text() or "",
         )
 
-    def _on_pick_model(self, _btn: Gtk.Button, alias: str, popover: Gtk.Popover) -> None:
+    def _on_pick_model(self, _btn: Gtk.Button, alias: str) -> None:
         if self._destroyed:
             return
         self.set_model(alias)
         self.emit("model-changed", alias)
-        popover.popdown()
+        self._model_btn.popdown()
 
     def _on_effort_change_requested(
         self,

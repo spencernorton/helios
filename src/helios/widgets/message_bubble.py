@@ -1484,7 +1484,13 @@ def _tool_result_widget(tr: ToolResult, name: str = "") -> Gtk.Widget:
     more = Gtk.Button(label=f"Show full output ({len(full):,} chars)")
     more.add_css_class("flat")
     more.set_halign(Gtk.Align.START)
-    more.connect("clicked", lambda btn: (view.get_buffer().set_text(full), box.remove(btn)))
+    # The handler finds its neighbours instead of capturing them. The box owns the
+    # button, so capturing the box would keep all three, and the text, alive forever.
+    def _show_all(btn: Gtk.Button) -> None:
+        btn.get_prev_sibling().get_buffer().set_text(full)
+        btn.get_parent().remove(btn)
+
+    more.connect("clicked", _show_all)
     box.append(more)
     expander.set_child(box)
     return expander

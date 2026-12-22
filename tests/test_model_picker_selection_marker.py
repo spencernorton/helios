@@ -23,7 +23,7 @@ _ENTRIES = [
 
 
 def _ticked(toolbar: ChatToolbar) -> list[str]:
-    toolbar._fill_model_rows(toolbar._model_rows_box, toolbar._model_popover_ref, "")
+    toolbar._fill_model_rows(toolbar._model_rows_box, "")
     out: list[str] = []
 
     def walk(widget) -> None:

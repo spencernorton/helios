@@ -150,14 +150,14 @@ class TestHiddenModelsInToolbar:
         bar._model_alias = "sonnet"
         bar._model_more_state = {}
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        bar._fill_model_rows(box, Gtk.Popover(), "")
+        bar._fill_model_rows(box, "")
         # Folded: More builds its rows only when opened.
         assert not any("GLM 5.2" in text for text in rendered(box))
         assert "DeepSeek V4" in rendered(box)
 
         # A search spans both tiers, so a hidden model is never unreachable.
         box2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        bar._fill_model_rows(box2, Gtk.Popover(), "glm")
+        bar._fill_model_rows(box2, "glm")
         assert "GLM 5.2" in rendered(box2)
 
     def test_selected_hidden_model_opens_its_more_with_the_tick(self, toolbar):
@@ -169,7 +169,7 @@ class TestHiddenModelsInToolbar:
         bar._model_alias = "z-ai/glm-5.2"
         bar._model_more_state = {}
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        bar._fill_model_rows(box, Gtk.Popover(), "")
+        bar._fill_model_rows(box, "")
         assert "✓ GLM 5.2" in rendered(box)
 
 
