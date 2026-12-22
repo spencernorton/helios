@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Prepare 0.131.0
+
+- Align the package version, installation instructions and release notes.
+- Include the existing activity observer for local clients that share a profile. The process running a turn retains control.
+
 ## 2026-12-19 — Archive every selected session
 
 - Add *Archive* beside *Delete* in select mode. Previously a bulk selection could only be deleted, although each row already offered both.
