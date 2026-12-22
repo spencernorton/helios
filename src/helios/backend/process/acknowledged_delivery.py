@@ -75,7 +75,7 @@ class AcknowledgedDeliveryMixin(UserMessageQueueMixin):
 
     def _flush_user_queue(self) -> None:
         """Keep a written queue head provisional until native acceptance."""
-        if not self._user_queue or not self.is_accepting_input \
+        if not self._user_queue or self.queue_held or not self.is_accepting_input \
                 or self._uncertain_queue_delivery is not None:
             return
         reason = self._execution_block_reason()

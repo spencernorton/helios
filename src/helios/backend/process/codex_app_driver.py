@@ -2447,6 +2447,7 @@ class CodexAppServerDriver(CodexCliDriver):
             return
         if (
             not self._user_queue
+            or self.queue_held
             or not self.is_accepting_input
             or self._pending_queue_delivery is not None
             # OpenAI refuses this thread; MainWindow hands the rows back.

@@ -241,6 +241,8 @@ class UserMessageQueueMixin:
     def _init_user_queue(self) -> None:
         self._user_queue: list[tuple[int, str]] = []
         self._user_queue_seq: int = 0
+        # Set while the window still has a message that was typed before these.
+        self.queue_held = False
         # A queued head whose provider handoff may have crossed the wire is
         # not an ordinary unsent queue row. Keep its identity until provider
         # evidence accepts it or recovery quarantines it; never auto-replay it.
@@ -750,6 +752,7 @@ class UserMessageQueueMixin:
         message goes back to the head so the exit path can surface it."""
         if (
             not self._user_queue
+            or self.queue_held
             or not self.is_accepting_input
             or self._uncertain_queue_delivery is not None
         ):

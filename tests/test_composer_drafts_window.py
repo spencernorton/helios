@@ -29,6 +29,7 @@ from helios.backend.work_coordinator import WorkCoordinator  # noqa: E402
 from helios.backend.work_store import WorkStore  # noqa: E402
 from helios.main_window import MainWindow  # noqa: E402
 from helios.widgets.composer import Composer  # noqa: E402
+from helios.window_models import _PendingModelSwitch  # noqa: E402
 
 from gi.repository import Gtk  # noqa: E402
 
@@ -176,6 +177,38 @@ def test_new_chat_does_not_inherit_the_previous_conversations_text(
 
     MainWindow._on_session_selected(win, None, a)
     assert win._composer.text == "meant for A"
+
+
+@pytest.mark.parametrize("draft", ["", "half a thought"])
+@pytest.mark.parametrize("new_chat", [True, False])
+@pytest.mark.parametrize("in_work", [True, False])
+def test_messages_that_wait_for_another_model_stay_with_their_chat(tmp_path, draft, new_chat, in_work):
+    """New Chat put the composer's text in their place, so an empty composer erased them."""
+    store = WorkStore(tmp_path / "work.db")
+    try:
+        win = _window()
+        a = _session(tmp_path, "sess-a", "/repo/a")
+        MainWindow._on_session_selected(win, None, a)
+        coordinator = win._work_coordinator = WorkCoordinator(store)
+        work = coordinator.ensure_work(cwd="/repo/a", lead_provider="anthropic")
+        coordinator.bind_participant(work.work_id, "anthropic", native_id="sess-a")
+        if in_work:  # the switch itself moves the draft there, once the turn is over
+            MainWindow._rekey_visible_draft(win, f"work:{work.work_id}")
+        win._transcript.remove_queued = lambda _qid: None
+        win._pending_model_switch = _PendingModelSwitch(
+            work_id=work.work_id, from_provider="anthropic", from_model="opus", to_provider="google",
+            to_model="gemini-4-neon", queued_items=[(-1, "first"), (-2, "second")])
+        win._composer.text = draft
+
+        if new_chat:
+            MainWindow._show_fresh_chat_ui(win, a.project)
+        else:
+            MainWindow._on_session_selected(win, None, _session(tmp_path, "sess-b", "/repo/b"))
+        assert win._pending_model_switch is None and win._composer.text == ""
+        MainWindow._on_session_selected(win, None, a)
+        assert win._composer.text == "\n\n".join(["first", "second", draft]).strip()
+    finally:
+        store.close()
 
 
 @pytest.mark.skipif(not _HAVE_DISPLAY, reason="no display available")

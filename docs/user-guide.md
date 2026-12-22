@@ -141,7 +141,8 @@ continuity summary, active `ProductBrief` constraints, and recent verified
 images, and mark the transition with an inline handoff divider (*Inspect
 context* shows what was transferred) plus model chips on replies. If a turn is
 currently streaming, your selection queues and applies as soon as the turn
-finishes; `Esc` cancels a queued switch alongside the turn.
+finishes. Messages you type after the selection go to the new model, in order.
+`Esc` stops the turn and returns them to the composer.
 
 **Chat in a worktree.** The new-chat menu's *Chat in a Worktree* creates a
 git worktree of the current chat's repository (else the default folder's) on

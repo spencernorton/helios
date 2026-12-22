@@ -601,7 +601,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             self.emit("error", "Cannot send: OpenRouter driver is not running")
             return MessageDelivery("rejected")
         if (
-            (self._busy or self._user_queue)
+            (self._busy or (self._user_queue and not self.queue_held))
             and not self._queue_dispatch_in_progress
         ):
             self.emit(

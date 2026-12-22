@@ -69,6 +69,7 @@ class WindowCheckpointsMixin:
             self._pending_checkpoint_dispatches = pending
         target = getattr(self, "_next_chat", None)
         target_project = getattr(target, "project", None)
+        drv.queue_held = True
         pending[id(drv)] = _CheckpointDispatch(
             drv,
             generation,
@@ -121,6 +122,7 @@ class WindowCheckpointsMixin:
         ):
             return None
         self._pending_checkpoint_dispatches.pop(id(drv), None)
+        drv.queue_held = False
         return entry
 
     def _restore_checkpoint_dispatch_text(self, drv, text: str) -> bool:

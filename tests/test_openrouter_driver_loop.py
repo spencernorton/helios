@@ -100,8 +100,8 @@ def test_direct_openrouter_send_rechecks_execution_guard(driver):
     assert driver.is_busy is False
 
 
-@pytest.mark.parametrize("ownership", ["busy", "queued"])
-def test_direct_openrouter_send_cannot_bypass_fifo_ownership(driver, ownership):
+@pytest.mark.parametrize("ownership, held", [("busy", False), ("busy", True), ("queued", False)])
+def test_direct_openrouter_send_cannot_bypass_fifo_ownership(driver, ownership, held):
     errors = []
     before = list(driver._history)
     driver.connect("error", lambda _driver, message: errors.append(message))
@@ -110,6 +110,7 @@ def test_direct_openrouter_send_cannot_bypass_fifo_ownership(driver, ownership):
     else:
         driver.queue_user_text("older")
 
+    driver.queue_held = held
     outcome = driver.send_user_text("newer")
 
     assert outcome.rejected
