@@ -192,6 +192,21 @@ def test_reduced_motion_kills_animation_before_any_per_class_rule() -> None:
     )
 
 
+def test_endless_animations_step_instead_of_following_the_display() -> None:
+    """An endless eased animation redraws at the display's refresh rate.
+
+    On a 120 Hz screen that is 120 window updates a second, for the window and
+    for the compositor, for as long as a dot pulses.
+    """
+    endless = re.findall(r"animation\s*:\s*([\w-]+)\s+(\d+)ms\s+([^;]*?)\s+infinite\s*;", _body())
+    assert len(endless) == _body().count("infinite"), "write endless animations as `name <n>ms steps(<n>) infinite`"
+    too_fast = [
+        name for name, ms, timing in endless
+        if not (m := re.fullmatch(r"steps\((\d+)\)", timing)) or int(m.group(1)) * 1000 > 20 * int(ms)
+    ]
+    assert not too_fast, f"use steps() with at most 20 steps a second: {too_fast}"
+
+
 # ── T-2: styled classes and applied classes must be the same set ─────────
 
 #: Classes defined in `helios.css` with no caller in `src/`, left alone on
