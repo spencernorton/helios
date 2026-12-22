@@ -65,7 +65,7 @@ def toolbar():
 
 
 def _fill(bar: ChatToolbar, query: str = "") -> None:
-    bar._fill_model_rows(bar._model_rows_box, bar._model_popover_ref, query)
+    bar._fill_model_rows(bar._model_rows_box, query)
 
 
 def _drain() -> None:

@@ -259,6 +259,8 @@ class TranscriptView(Gtk.Box):
         self._live_call_ids.clear()
         self._early_results.clear()
         self._deferred_tail_rows.clear()
+        self._bulk_render_items = []
+        self._bulk_render_idx = 0
         while (child := self._list.get_first_child()) is not None:
             self._remove_content_child(child)
 
@@ -1288,6 +1290,8 @@ class TranscriptView(Gtk.Box):
         follow debounce.
         """
         self._bulk_loading = False
+        self._bulk_render_items = []
+        self._bulk_render_idx = 0
         self.append_new_from_disk()
         if self._bulk_loading:
             # The drain found `restarted` and re-entered set_session, which
