@@ -7,6 +7,7 @@ import json
 import helios.backend.projects as P
 import helios.backend.session_providers as SP
 from helios.backend.process.codex_transcript import (
+    CONTENT_SCHEMA,
     CodexTranscriptWriter,
     _MAX_TOOL_RESULT_CHARS,
     _MAX_TOOL_USE_INPUT_CHARS,
@@ -14,7 +15,13 @@ from helios.backend.process.codex_transcript import (
     _elide_tool_use_input,
     clone_transcript_for_fork,
 )
-from helios.backend.transcript import ToolResult, ToolUse, Turn, parse_transcript
+from helios.backend.transcript import (
+    CONTENT_SCHEMA_KEY,
+    ToolResult,
+    ToolUse,
+    Turn,
+    parse_transcript,
+)
 
 
 def _redirect(monkeypatch, tmp_path):
@@ -220,6 +227,10 @@ def test_resume_appends_to_existing_transcript(monkeypatch, tmp_path):
     path = tmp_path / "projects" / P.encode_project_dirname("/p") / "tid.jsonl"
     turns = parse_transcript(path)
     assert [t.text for t in turns] == ["q1", "a1", "q2", "a2"]
+    # Every record, not only the first: an unmarked one reloads its earlier
+    # answer spans as thinking.
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    assert all(record[CONTENT_SCHEMA_KEY] == CONTENT_SCHEMA for record in records)
 
 
 def test_compaction_boundary_is_visible_without_storing_provider_summary(
@@ -336,8 +347,7 @@ def test_new_mirror_marks_schema_so_multi_text_survives_reload(monkeypatch, tmp_
     """A NEW mirror record carries the ordered-content schema marker, so a
     legitimate two-text-span answer reloads verbatim — the pre-H0.5 multi-text
     demotion (first text -> thinking) must NOT fire on marked records."""
-    from helios.backend.process.codex_transcript import CONTENT_SCHEMA
-    from helios.backend.transcript import CONTENT_SCHEMA_KEY, ContentSpan
+    from helios.backend.transcript import ContentSpan
 
     _redirect(monkeypatch, tmp_path)
     w = CodexTranscriptWriter("/p", thread_id="tid-schema")

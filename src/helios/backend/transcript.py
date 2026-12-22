@@ -132,8 +132,8 @@ def activity_items(turn: "Turn") -> list[tuple[str, object, str]]:
     GTK-free so the pairing is testable on the slim CI image.
 
     Known limit: the first invocation claims every result sharing its id.
-    ``session_insights._ambiguous_tool_ids`` shows ids do get reused; per-call
-    disambiguation only if a real transcript shows it mattering.
+    Ids do get reused; per-call disambiguation only if a real transcript shows
+    it mattering.
     """
     by_id: dict[str, list[int]] = {}
     for idx, tr in enumerate(turn.tool_results):

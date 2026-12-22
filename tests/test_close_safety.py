@@ -48,7 +48,6 @@ def _window_after_close():
     f._destroyed = True
     # The driver is STILL current — only `_destroyed` should stop these events.
     f._drv_is_current = lambda _drv: True
-    f._plan = _Recorder(calls, "plan")
     f._activity = _Recorder(calls, "activity")
     f._transcript = _Recorder(calls, "transcript")
     f._chat_toolbar = _Recorder(calls, "toolbar")
@@ -68,7 +67,6 @@ _WIDGET_ONLY_HANDLERS = [
     ("_on_rate_limit_updated", ({"used": 1},)),
     ("_on_native_turn_status", ({"status": "inProgress"},)),
     ("_on_native_plan_updated", ({"plan": [{"step": "x", "status": "inProgress"}]},)),
-    ("_on_native_diff_updated", ({"diff": "+late\n"},)),
     ("_on_native_agents_updated", ({"child": {"name": "R", "status": "running"}},)),
     ("_on_native_activity_updated", ({"category": "command"},)),
     ("_on_codex_transport_status", ({"transport": "exec"},)),
@@ -400,12 +398,8 @@ def test_close_shuts_every_leaf_before_stopping_drivers(monkeypatch):
         _transcript=Leaf("transcript"),
         _chat_toolbar=Leaf("toolbar"),
         _composer=Leaf("composer"),
-        _context=Leaf("context"),
-        _shared=Leaf("shared"),
         _activity=Leaf("activity"),
         _agent_dock=Leaf("agent-dock"),
-        _plan=Leaf("plan"),
-        _missions=Leaf("missions"),
         _goal_strip=Leaf("goal"),
         _save_window_layout=lambda: order.append("save-layout"),
         _driver_manager=types.SimpleNamespace(
@@ -421,8 +415,6 @@ def test_close_shuts_every_leaf_before_stopping_drivers(monkeypatch):
         "transcript",
         "toolbar",
         "composer",
-        "context",
-        "shared",
         "agent-dock",
     ):
         assert order.index(f"shutdown:{name}") < stop_index
@@ -471,12 +463,8 @@ def test_close_request_passes_bounded_wait_timeout_to_stop_all(monkeypatch):
         _transcript=noop,
         _chat_toolbar=noop,
         _composer=noop,
-        _context=noop,
-        _shared=noop,
         _activity=noop,
         _agent_dock=noop,
-        _plan=noop,
-        _missions=noop,
         _goal_strip=noop,
         _plan_progress=noop,
         _save_window_layout=lambda: None,
@@ -530,12 +518,8 @@ def test_close_request_sweeps_remaining_owned_registry_entries(tmp_path, monkeyp
         _transcript=noop,
         _chat_toolbar=noop,
         _composer=noop,
-        _context=noop,
-        _shared=noop,
         _activity=noop,
         _agent_dock=noop,
-        _plan=noop,
-        _missions=noop,
         _goal_strip=noop,
         _plan_progress=noop,
         _save_window_layout=lambda: None,

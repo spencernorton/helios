@@ -1638,7 +1638,6 @@ class WindowModelsMixin:
 
         self._sync_effort_sensitivity()
         self._sync_execution_control()
-        _mw().MainWindow._refresh_capabilities(self)
         telemetry.settled(
             probe,
             key=probe_key,

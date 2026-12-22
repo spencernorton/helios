@@ -232,9 +232,6 @@ class WindowWorkspaceMixin:
     def _set_context_project_lazy(self, project) -> None:
         """Remember the current local project for the on-demand Project memory dialog."""
         self._pending_context_project = project
-        ctx = getattr(self, "_context", None)
-        if ctx is not None:
-            ctx.set_project(project)
 
     def _on_context_toggle(self, btn: Gtk.ToggleButton) -> None:
         self._set_right_pane_visible(btn.get_active(), persist=True)
@@ -271,19 +268,6 @@ class WindowWorkspaceMixin:
             self._ui_state.set(RIGHT_PANE_TAB_KEY, page)
         if self._is_right_page_visible(page):
             self._hydrate_right_page(page)
-
-    def _refresh_capabilities(self, *_args, force: bool = False) -> None:
-        """Retained no-op hook when Capabilities is absent; keeps stubs compatible."""
-        pane = getattr(self, "_capabilities", None)
-        if pane is None or getattr(self, "_destroyed", False):
-            return
-        driver = self._driver
-        if driver is not None and (
-            not self._driver_matches_selected_provider(driver)
-            or not self._driver_matches_target_binding(driver)
-        ):
-            driver = None
-        pane.set_driver(driver, self._selected_provider(), self._current_project_cwd())
 
     # --- on-demand dialogs (retired sidebar tabs, zero startup cost) ---
 

@@ -191,8 +191,7 @@ def test_approve_stale_selection_does_not_clobber_new_selection(monkeypatch, tmp
     bumps self._token) before a pending approve's subprocess result comes
     back, `_approve_done` must no-op the toast/button mutation for the
     stale slug rather than clobber whatever is now selected. Mirrors the
-    token==self._token guard in `_apply_missions`/plan_pane.py's
-    `_apply_session_state`."""
+    token==self._token guard in `_apply_missions`."""
     monkeypatch.setenv("TANDEM_STATE_DIR", str(tmp_path))
     _write_mission(tmp_path, "mission-a", status="gated", phases={"plan": {"status": "gated"}})
     _write_mission(tmp_path, "mission-b", status="gated", phases={"plan": {"status": "gated"}})

@@ -19,7 +19,7 @@ def test_no_gi_import():
     process's ``sys.modules``. On a GTK-capable box the full suite has already
     imported and initialised `gi`/GTK by the time this runs; wiping it and
     forcing a re-import re-registers the process-global GObject type system,
-    which segfaults the next widget construction (e.g. PlanPane). That crash
+    which segfaults the next widget construction (e.g. ActivityIndicator). That crash
     is invisible in gi-less CI but fatal when the whole suite runs in one
     process locally. A subprocess reproduces the CI condition hermetically
     without touching this interpreter's GTK state.

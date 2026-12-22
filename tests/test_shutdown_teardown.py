@@ -30,10 +30,8 @@ from helios.widgets.context_pane import ContextPane  # noqa: E402
 from helios.widgets.goal_strip import GoalStrip  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble  # noqa: E402
 from helios.widgets.mission_pane import MissionPane  # noqa: E402
-from helios.widgets.plan_pane import PlanPane  # noqa: E402
 from helios.widgets.search_dialog import SearchDialog  # noqa: E402
 from helios.widgets.session_list import SessionList  # noqa: E402
-from helios.widgets.shared_context_pane import SharedContextPane  # noqa: E402
 from helios.widgets.transcript_view import TranscriptView  # noqa: E402
 
 
@@ -161,36 +159,6 @@ def test_native_goal_persists_but_strip_not_revealed_after_shutdown(monkeypatch,
     assert sg.get_goal("w1").status == sg.GOAL_PAUSED   # persistence completed
     assert gs.get_reveal_child() is False                # strip not revealed
     assert gs._native_goal is None                       # overlay state untouched
-
-
-def test_plan_pane_mutators_noop_after_shutdown():
-    """[blocker #1] Late provider events (show_streaming / append_turn /
-    show_native_plan / show_native_diff / show_native_agents /
-    show_agent_activity, and the
-    session-swap mutators) must not touch a shut-down PlanPane."""
-    pane = PlanPane()
-    pane.shutdown()
-    assert pane._destroyed is True
-
-    before_diff = pane._native_diff
-    # None of these may raise or mutate the finalizing pane.
-    pane.show_streaming(object())
-    pane.append_turn(object())
-    pane.show_native_plan({"plan": [{"step": "late", "status": "inProgress"}]})
-    pane.show_native_diff({"diff": "+late\n"})
-    pane.show_native_agents({"child": {"name": "R", "status": "running"}})
-    from helios.backend.agent_activity import AgentActivityModel
-
-    pane.show_agent_activity(AgentActivityModel().snapshot())
-    pane.begin_native_turn()
-    pane.set_session(object())
-    pane.set_live_pending("Claude")
-    pane.clear()
-
-    assert pane._native_diff == before_diff
-    assert pane._native_plan_summary is None
-    assert pane._agents_section.get_visible() is False
-    assert pane._diff_window is None
 
 
 def test_goal_strip_mutators_noop_after_shutdown():
@@ -403,38 +371,6 @@ def test_context_pane_shutdown_cancels_memory_monitor_and_debounce(tmp_path):
     pane.shutdown()
 
 
-def test_shared_context_worker_does_not_schedule_after_shutdown(monkeypatch):
-    from helios.widgets import shared_context_pane as shared_module
-
-    targets = []
-    scheduled = []
-
-    class DeferredThread:
-        def __init__(self, *, target, **_kwargs):
-            targets.append(target)
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(shared_module.threading, "Thread", DeferredThread)
-    monkeypatch.setattr(shared_module.scratchpad, "list_entries", lambda: [])
-    monkeypatch.setattr(
-        shared_module.GLib,
-        "idle_add",
-        lambda *args: scheduled.append(args) or 1,
-    )
-
-    pane = SharedContextPane()
-    pane.refresh()
-    assert len(targets) == 1
-    pane.shutdown()
-    targets[0]()
-
-    assert scheduled == []
-    assert pane._apply_entries([], "", pane._gen) is False
-    assert pane._apply_detail("key", object(), "", pane._gen) is False
-
-
 def test_search_shutdown_removes_debounce_source():
     owner = Gtk.Window()
     owner._destroyed = False
@@ -546,26 +482,6 @@ def test_message_bubble_shutdown_cancels_batched_activity_idle(monkeypatch):
     monkeypatch.setattr(expander, "get_child", boom)
     bubble_module._on_activity_group_expanded(expander, None, turn)
     bubble_module._cancel_on_collapse(expander, None)
-
-
-def test_plan_pane_shutdown_closes_loader_and_noops_delivery():
-    """PlanPane owns a background session loader whose idle_add would
-    otherwise fire against a finalizing widget on window close."""
-    from helios.backend.plan_summary import empty_summary
-
-    pane = PlanPane()
-    assert pane._destroyed is False
-    pane.shutdown()
-    assert pane._destroyed is True
-    # A late session-state delivery (idle already queued) must no-op.
-    assert (
-        pane._apply_session_state(
-            empty_summary(), [], [], pane._token, pane._session_id
-        )
-        is False
-    )
-    # Idempotent.
-    pane.shutdown()
 
 
 def test_mission_pane_shutdown_cancels_timer_and_monitors(monkeypatch, tmp_path):

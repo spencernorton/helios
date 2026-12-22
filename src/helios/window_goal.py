@@ -100,13 +100,9 @@ class GoalWorkMixin:
         set_strip_brief = getattr(self._goal_strip, "set_brief", None)
         if callable(set_strip_brief):
             set_strip_brief(brief)
-        shared = getattr(self, "_shared", None)
-        set_shared_brief = getattr(shared, "set_product_brief", None)
-        if callable(set_shared_brief):
-            set_shared_brief(brief)
 
     def _refresh_execution_plan(self) -> None:
-        """Project the Work's durable model plan into both visible surfaces."""
+        """Show the Work's durable model plan in the progress strip."""
 
         plan = None
         coordinator = getattr(self, "_work_coordinator", None)
@@ -120,25 +116,11 @@ class GoalWorkMixin:
         set_progress = getattr(progress, "set_plan", None)
         if callable(set_progress):
             set_progress(plan)
-        pane = getattr(self, "_plan", None)
-        show_plan = getattr(pane, "show_execution_plan", None)
-        if callable(show_plan):
-            show_plan(plan)
 
     def _open_execution_plan(self) -> None:
         if self._destroyed:
             return
-        show_dialog = getattr(self, "_show_execution_plan_dialog", None)
-        if callable(show_dialog):
-            show_dialog()
-            return
-        # Fallback for test stubs that still mount a "plan" stack page.
-        stack = getattr(self, "_right_stack", None)
-        if stack is not None and stack.get_child_by_name("plan") is not None:
-            self._show_context = True
-            self._outer.set_show_sidebar(True)
-            self._context_btn.set_active(True)
-            stack.set_visible_child_name("plan")
+        self._show_execution_plan_dialog()
 
     def _update_work_indicator(self) -> None:
         """Show the current Work's participants + lead in the header when it
@@ -175,10 +157,6 @@ class GoalWorkMixin:
         # Offer click-to-hand-off in the popover when a hand-off-able session
         # is open — labelled with the other model, matching the dialog default.
         target = getattr(self, "_handoff_target", None)
-        if target is None:
-            shared = getattr(self, "_shared", None)
-            if shared is not None and callable(getattr(shared, "get_handoff_target", None)):
-                target = shared.get_handoff_target()
         handoff_label = None
         if target is not None:
             try:
@@ -201,10 +179,6 @@ class GoalWorkMixin:
         if self._destroyed:
             return
         session = getattr(self, "_handoff_target", None)
-        if session is None:
-            shared = getattr(self, "_shared", None)
-            if shared is not None and callable(getattr(shared, "get_handoff_target", None)):
-                session = shared.get_handoff_target()
         if session is not None:
             self._on_handoff_requested(None, session)
 

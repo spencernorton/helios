@@ -343,13 +343,11 @@ is executing. Set or edit it from the app menu → *Set a goal…* or from the
 goal strip between the transcript and the composer; pause, resume and
 complete it there. The
 model's own plan — Claude's task list, Codex's native plan — is tracked
-separately as *the execution plan* and drives the `X/Y tasks complete` chip;
-it can never rewrite the goal you accepted.
+separately as *the execution plan* and drives the `X/Y tasks complete` chip,
+which opens its steps; it can never rewrite the goal you accepted.
 
 The **workspace pane** (header, right) switches between:
 
-- **Plan** — the execution plan, the tasks done, and quality signals such as
-  whether a passing check actually covered the files that changed.
 - **Changes** — review the repository's current changes (from every
   session, not just this one). Each file's diff is split into hunks under
   *Staged* and *Unstaged*: stage, unstage or discard a hunk or the whole file
@@ -370,17 +368,10 @@ The **workspace pane** (header, right) switches between:
 - **Background** — shells, monitors and agents a Claude chat left running
   between turns, each with *Stop* and, once it has written some, *Output*
   (opens in the side pane). Helios keeps such a session alive until they end.
-- **Capabilities** — what the connected provider reported for this
-  conversation: the tools it has, its MCP servers, and the instruction files
-  it loaded.
-- **Claude memory** — the global and project `CLAUDE.md`, the memory index,
-  and a memory-file editor with atomic saves and rotating backups under
-  `~/.helios/backups/`.
-- **Missions** and **Shared** — optional integrations. Missions lists
-  *tandem* missions found under `$TANDEM_STATE_DIR` (default `~/.tandem`) and
-  is empty without the tandem engine; Shared reads a scratchpad service that
-  is not part of Helios and reports "can't reach the scratchpad" when there
-  is none. Neither affects chats.
+
+App menu → *Project memory…* opens the global and project `CLAUDE.md`, the
+memory index, and a memory-file editor with atomic saves and rotating backups
+under `~/.helios/backups/`.
 
 **Rewind.** In a folder that is a git repository (`git` installed), Helios
 snapshots the worktree as a dangling git tree before each message you send —
@@ -517,7 +508,7 @@ Paths written as `~/.helios` are the default app-state location. A configured `H
 | `HELIOS_LOG_LEVEL` | Python logging level name (`DEBUG` … `CRITICAL`); default `INFO`; an unknown name is treated as `INFO`. `WARNING` quiets startup |
 | `HELIOS_CODEX_TRANSPORT` | Leave unset; `exec` refuses every GPT chat |
 | `HELIOS_SESSION_POOL` | Root of an optional read-only session pool shared between machines (default `~/.local/share/helios/session-pool`); ignored when the path does not exist |
-| `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service the Shared pane reads |
+| `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service that *Hand off* can write to |
 | `HELIOS_TITLE_API_KEY`, `HELIOS_TITLE_API_KEY_HEADER` | Optional API key and header name for authenticated local `/v1` title servers (or `0600` `~/.helios/title-auth.json`) |
 | `HELIOS_TANDEM_BINARY` | Path of the optional `tandem` binary for the Missions pane |
 | `CLAUDE_HOME` | Where Claude Code transcripts are read (default `~/.claude`) |

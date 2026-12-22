@@ -643,7 +643,7 @@ When the Claude CLI supplies `permission_suggestions` with a tool request, the a
 | `HELIOS_LOG_LEVEL` | Python level name, case-insensitive, default `INFO`; an unknown name silently falls back to `INFO`; ignored when `HELIOS_DEBUG` is set |
 | `HELIOS_CODEX_TRANSPORT` | Only `exec` has an effect: every GPT session refuses to start. Leave unset |
 | `HELIOS_SESSION_POOL` | Optional read-only cross-machine session pool (default `$XDG_DATA_HOME/helios/session-pool`); inert unless the path exists and `show_pool_sessions` is `true` |
-| `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service the Shared pane reads; inert unless a service answers |
+| `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service that *Hand off* can write to; used for nothing else |
 | `HELIOS_TITLE_API_KEY`, `HELIOS_TITLE_API_KEY_HEADER` | Optional API key and HTTP header name (default `Authorization` bearer; else e.g. `X-API-Key`) for authenticated local `/v1` title servers; may also be placed in `0600` `$HELIOS_STATE_DIR/title-auth.json` (`{"api_key": "...", "header": "..."}`) |
 | `HELIOS_TANDEM_BINARY`, `TANDEM_STATE_DIR` | Optional Missions-pane integration with an external engine; inert unless used |
 | `CLAUDE_HOME` | Claude Code's home (default `~/.claude`); read once at import |

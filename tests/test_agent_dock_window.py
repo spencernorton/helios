@@ -39,41 +39,26 @@ class _Sink:
         self.snapshots.append(snapshot)
 
 
-class _Plan:
-    def __init__(self) -> None:
-        self.snapshots = []
-        self.turn_starts = 0
-
-    def show_agent_activity(self, snapshot) -> None:
-        self.snapshots.append(snapshot)
-
-    def begin_native_turn(self) -> None:
-        self.turn_starts += 1
-
-
 def _window(driver: _Driver):
     dock = _Sink()
-    plan = _Plan()
     window = types.SimpleNamespace(
         _destroyed=False,
         _drv_is_current=lambda candidate: candidate is driver,
         _agent_activity=AgentActivityModel(),
         _agent_dock=dock,
-        _plan=plan,
     )
-    return window, dock, plan
+    return window, dock
 
 
-def test_codex_snapshot_projects_once_to_dock_and_plan(monkeypatch) -> None:
+def test_codex_snapshot_reaches_the_dock(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
 
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
 
     latest = dock.snapshots[-1]
     assert [item.actor_id for item in latest.activities] == ["child"]
-    assert plan.snapshots[-1] == latest
 
 
 def test_background_driver_snapshot_never_changes_visible_dock(monkeypatch) -> None:
@@ -81,18 +66,17 @@ def test_background_driver_snapshot_never_changes_visible_dock(monkeypatch) -> N
     current = _Driver()
     background = _Driver()
     background.session_id = "background-root"
-    window, dock, plan = _window(current)
+    window, dock = _window(current)
 
     MainWindow._on_native_agents_updated(window, background, background.snapshot)
 
     assert dock.snapshots == []
-    assert plan.snapshots == []
 
 
 def test_new_root_turn_clears_old_projection_before_activity(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
 
     driver.observed_agent_root_turn_id = "turn-two"
@@ -102,7 +86,6 @@ def test_new_root_turn_clears_old_projection_before_activity(monkeypatch) -> Non
         {"status": "inProgress", "turnId": "turn-two"},
     )
 
-    assert plan.turn_starts == 1
     assert dock.snapshots[-1].scope.root_turn_id == "turn-two"
     assert dock.snapshots[-1].activities == ()
 
@@ -110,18 +93,17 @@ def test_new_root_turn_clears_old_projection_before_activity(monkeypatch) -> Non
 def test_live_driver_rebind_reprojects_only_its_current_snapshot(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
 
     MainWindow._sync_visible_agent_activity(window, driver)
 
     assert [item.actor_id for item in dock.snapshots[-1].activities] == ["child"]
-    assert plan.snapshots[-1] == dock.snapshots[-1]
 
 
 def test_missing_work_identity_hides_unowned_provider_activity(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
     driver._helios_work_id = ""
 
@@ -129,14 +111,13 @@ def test_missing_work_identity_hides_unowned_provider_activity(monkeypatch) -> N
 
     assert dock.snapshots[-1].scope is None
     assert dock.snapshots[-1].activities == ()
-    assert plan.snapshots[-1] == dock.snapshots[-1]
 
 
 def test_a_background_fan_out_is_said_on_its_row(monkeypatch) -> None:
     """Audit gap 17: a non-visible Work's subagents used to be invisible."""
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
     pushed: list[tuple[str, str]] = []
     window._drv_is_current = lambda candidate: False
     window._push_background_activity = lambda drv, state, detail: pushed.append((state, detail))
@@ -154,7 +135,7 @@ def test_a_background_fan_out_is_said_on_its_row(monkeypatch) -> None:
 def test_a_finished_background_fan_out_clears_its_caption(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock, plan = _window(driver)
+    window, dock = _window(driver)
     pushed: list[tuple[str, str]] = []
     window._drv_is_current = lambda candidate: False
     window._push_background_activity = lambda drv, state, detail: pushed.append((state, detail))
@@ -167,17 +148,14 @@ def test_a_finished_background_fan_out_clears_its_caption(monkeypatch) -> None:
     assert pushed == [("agent", "1 subagent running"), ("idle", "")]
 
 
-# ── The window as it really is: no plan pane ─────────────────────────────
+# ── Reset, rebind and turn start ─────────────────────────────────────────
 #
-# The workspace drawer stopped building PlanPane (0.127.0), so MainWindow has
-# no `_plan` at all. The reset/rebind/turn-start helpers still demanded one and
-# returned before touching the dock, while `_on_native_agents_updated` kept
-# painting it. One chat's subagents then stayed on screen in every chat opened
-# after it, including a brand-new one. Every fake above supplies `_plan`, which
-# is exactly why none of them noticed.
+# These paths once returned before touching the dock, while
+# `_on_native_agents_updated` kept painting it. One chat's subagents then stayed
+# on screen in every chat opened after it, including a brand-new one.
 
 
-def _window_without_plan(driver):
+def _bound_window(driver):
     dock = _Sink()
     window = types.SimpleNamespace(
         _destroyed=False,
@@ -201,7 +179,7 @@ def _window_without_plan(driver):
 def test_a_new_chat_does_not_show_the_previous_chats_agents(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     previous = _Driver()
-    window, dock = _window_without_plan(previous)
+    window, dock = _bound_window(previous)
     MainWindow._on_native_agents_updated(window, previous, previous.snapshot)
     assert [item.actor_id for item in dock.snapshots[-1].activities] == ["child"]
 
@@ -220,7 +198,7 @@ def test_switching_chats_shows_only_the_new_chats_agents(monkeypatch) -> None:
     second.session_id = "second-root"
     second._helios_work_id = "work-two"
     second.snapshot = {"other": {"status": "running", "name": "Tester"}}
-    window, dock = _window_without_plan(first)
+    window, dock = _bound_window(first)
     MainWindow._on_native_agents_updated(window, first, first.snapshot)
 
     # What both `_bind_visible_driver` and `_on_session_selected` run when a
@@ -232,12 +210,10 @@ def test_switching_chats_shows_only_the_new_chats_agents(monkeypatch) -> None:
     assert dock.snapshots[-1].scope.work_id == "work-two"
 
 
-def test_a_new_root_turn_clears_the_last_turns_agents_without_a_plan_pane(
-    monkeypatch,
-) -> None:
+def test_a_new_root_turn_clears_the_last_turns_agents(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock = _window_without_plan(driver)
+    window, dock = _bound_window(driver)
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
 
     driver.observed_agent_root_turn_id = "turn-two"
@@ -251,10 +227,10 @@ def test_a_new_root_turn_clears_the_last_turns_agents_without_a_plan_pane(
     assert dock.snapshots[-1].activities == ()
 
 
-def test_an_unowned_snapshot_clears_the_dock_without_a_plan_pane(monkeypatch) -> None:
+def test_an_unowned_snapshot_clears_the_dock(monkeypatch) -> None:
     monkeypatch.setattr(main_window_module, "CodexAppServerDriver", _Driver)
     driver = _Driver()
-    window, dock = _window_without_plan(driver)
+    window, dock = _bound_window(driver)
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
     driver._helios_work_id = ""
 

@@ -555,7 +555,7 @@ def test_all_six_providers_handoff_resume_dispositions_and_live_prompt_refresh(
 
 
 def test_gtk_brief_widgets_render_signals_under_xvfb(tmp_path: Path) -> None:
-    """H5: GoalStrip and SharedContextPane surface brief revision, stops, corrections, and references."""
+    """H5: GoalStrip surfaces brief revision, stops, corrections, and references."""
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
@@ -564,7 +564,6 @@ def test_gtk_brief_widgets_render_signals_under_xvfb(tmp_path: Path) -> None:
     if not Gtk.init_check():
         pytest.skip("no GTK display")
     from helios.widgets.goal_strip import GoalStrip
-    from helios.widgets.shared_context_pane import SharedContextPane
 
     store = WorkStore(tmp_path / "works.db")
     work = store.create_work(
@@ -604,8 +603,3 @@ def test_gtk_brief_widgets_render_signals_under_xvfb(tmp_path: Path) -> None:
     assert "1 open" in badge_text
     assert "1 ref" in badge_text
     assert f"Brief r{brief.revision}" in (strip._brief_badge.get_tooltip_text() or "")
-
-    pane = SharedContextPane()
-    pane.set_product_brief(brief)
-    assert pane._brief_expander.get_visible() is True
-    assert f"r{brief.revision}" in (pane._brief_expander.get_label() or "")

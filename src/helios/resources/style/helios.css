@@ -164,9 +164,7 @@ window.helios-glass .helios-context-column:backdrop {
 /* The pages sit ON the column, so they must not paint their own fill —
    otherwise the column's `:backdrop` clear is covered up and this pane alone
    stays solid when the window is not focused. Same rule, same reason, as
-   `.helios-session-list` above. `.helios-shared-pane` is absent because it
-   never painted one; that is what made it the visible half of this bug. */
-window.helios-glass .helios-context-column .helios-plan-pane,
+   `.helios-session-list` above. */
 window.helios-glass .helios-context-column .helios-context,
 window.helios-glass .helios-context-column .helios-mission-pane {
     background-color: transparent;
@@ -202,138 +200,6 @@ window.helios-glass .helios-session-list list {
    title size reads slightly large at 280px wide. */
 .helios-context-memory-banner {
     font-size: 10pt;
-}
-
-.helios-plan-pane {
-    background-color: @sidebar_bg_color;
-}
-
-.helios-plan-phase {
-    border-radius: 8px;
-    padding: 8px;
-    transition:
-        background-color 220ms cubic-bezier(0.4, 0, 0.2, 1),
-        color 220ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.helios-plan-phase.helios-plan-active {
-    background-color: alpha(@accent_color, 0.10);
-}
-
-.helios-plan-phase.helios-plan-blocked {
-    background-color: alpha(@warning_color, 0.10);
-}
-
-.helios-plan-phase.helios-plan-interrupted {
-    background-color: alpha(@view_fg_color, 0.06);
-}
-
-.helios-plan-marker {
-    min-width: 12px;
-    min-height: 12px;
-    border-radius: 100%;
-    background-color: alpha(@view_fg_color, 0.24);
-}
-
-.helios-plan-marker-done {
-    background-color: @success_color;
-}
-
-.helios-plan-marker-active {
-    background-color: @accent_color;
-    box-shadow: 0 0 0 0 alpha(@accent_color, 0.38);
-    animation: helios-plan-pulse 1500ms steps(30) infinite;
-}
-
-.helios-plan-marker-blocked {
-    background-color: @warning_color;
-}
-
-.helios-plan-marker-interrupted {
-    background-color: alpha(@view_fg_color, 0.52);
-}
-
-/* Endless pulses step 20 times a second. A smooth one repaints the window, and
- * the desktop behind it, on every display refresh for as long as it is shown.
- * The hold at 13% and 87% keeps the eased look: steps() replaces the easing. */
-@keyframes helios-plan-pulse {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        box-shadow: 0 0 0 0 alpha(@accent_color, 0.38);
-    }
-    50% {
-        opacity: 0.72;
-        box-shadow: 0 0 0 5px alpha(@accent_color, 0);
-    }
-}
-
-.helios-plan-detail {
-    border-left: 2px solid alpha(@accent_color, 0.45);
-    padding-left: 10px;
-    font-size: 9.5pt;
-}
-
-.helios-plan-step {
-    border-radius: 8px;
-    padding: 7px 8px;
-    background-color: alpha(@view_fg_color, 0.035);
-}
-
-.helios-plan-step-active {
-    background-color: alpha(@accent_color, 0.12);
-}
-
-.helios-plan-step-done {
-    color: alpha(@view_fg_color, 0.72);
-}
-
-.helios-plan-step-blocked {
-    color: @warning_color;
-    background-color: alpha(@warning_color, 0.10);
-}
-
-.helios-plan-step-interrupted {
-    color: alpha(@view_fg_color, 0.72);
-    background-color: alpha(@view_fg_color, 0.07);
-}
-
-.helios-plan-step-dropped {
-    color: alpha(@view_fg_color, 0.62);
-    opacity: 0.78;
-}
-
-.helios-plan-insight {
-    border-radius: 8px;
-    padding: 7px 8px;
-    background-color: alpha(@view_fg_color, 0.035);
-}
-
-.helios-plan-insight-marker {
-    min-width: 9px;
-    min-height: 9px;
-    border-radius: 100%;
-    margin-top: 4px;
-    background-color: alpha(@view_fg_color, 0.35);
-}
-
-.helios-plan-insight-marker-ok {
-    background-color: @success_color;
-}
-
-.helios-plan-insight-marker-warn {
-    background-color: @warning_color;
-}
-
-.helios-plan-insight-marker-error {
-    background-color: @error_color;
-}
-
-.helios-plan-insight-warn {
-    background-color: alpha(@warning_color, 0.08);
-}
-
-.helios-plan-insight-error {
-    background-color: alpha(@error_color, 0.08);
 }
 
 
@@ -1801,13 +1667,6 @@ paned > separator:hover {
         0 0 6px alpha(@warning_color, 0.60);
 }
 
-.helios-window.reduced-motion .helios-plan-marker-active,
-.helios-window:backdrop .helios-plan-marker-active,
-.helios-window.animations-paused .helios-plan-marker-active {
-    animation: none;
-    box-shadow: 0 0 5px alpha(@accent_color, 0.45);
-}
-
 .helios-window.reduced-motion .helios-send-button.helios-send-accepted,
 .helios-window:backdrop .helios-send-button.helios-send-accepted,
 .helios-window.animations-paused .helios-send-button.helios-send-accepted {
@@ -1928,22 +1787,6 @@ paned > separator:hover {
    visually quiet. */
 .helios-session-filter {
     font-size: 0.9em;
-}
-
-/* Shared Context pane: data payload renders monospace. */
-.helios-shared-data {
-    font-family: monospace;
-    font-size: 0.85em;
-}
-
-/* A GtkTextView paints @view_bg_color, which the Gtk.Label this replaced did
-   not — without this the detail body draws an opaque panel over the pane's own
-   ground. The paint is on the widget's own node (its `view` class), so that
-   node is cleared along with `text`, as .helios-codeview and
-   .helios-composer-text do above. */
-.helios-shared-data,
-.helios-shared-data text {
-    background: transparent;
 }
 
 /* Effort level changed — one accent flash on the collapsed Execution chip,

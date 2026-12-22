@@ -321,7 +321,7 @@ sentinel like `__HELIOS_PH_{i}__`) instead of space-padded numeric.
 **Symptom.** The whole suite passes module-by-module, but running it in ONE
 process on a GTK-capable box segfaults deep in `gi/_gi` — with the Python
 frame pointing at an innocent `super().__init__()` of some later widget
-(Helios saw it at `PlanPane`/`ActivityIndicator` construction). Invisible in
+(Helios saw it at `ActivityIndicator` construction). Invisible in
 gi-less CI (`python:3.13-slim`), fatal locally.
 
 **Cause.** A "is this module import-clean?" test tried to prove `mission_store`

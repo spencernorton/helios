@@ -89,10 +89,9 @@ class AgentActivity:
     ordinal: int
     #: Monotonic clock reading when this actor first entered the projection,
     #: and when it first reached a terminal status (0.0 while it has not).
-    #: These belong to the model rather than to the dock because the Plan pane
-    #: rebuilds its rows from scratch on every revision and has nowhere to keep
-    #: an origin — and because "when did Helios first see this actor" is a
-    #: lifecycle fact about the observation, which is what this module owns.
+    #: These belong to the model rather than to the dock because "when did
+    #: Helios first see this actor" is a lifecycle fact about the observation,
+    #: which is what this module owns.
     #: Both default to 0.0 so a hand-built AgentActivity stays legal and simply
     #: reports no duration.
     first_observed_at: float = 0.0
@@ -128,7 +127,7 @@ class AgentActivity:
 
 @dataclass(frozen=True, slots=True)
 class AgentActivitySnapshot:
-    """Immutable view consumed by the dock and optional Plan pane."""
+    """Immutable view consumed by the dock."""
 
     scope: AgentActivityScope | None = None
     activities: tuple[AgentActivity, ...] = ()

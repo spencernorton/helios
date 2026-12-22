@@ -921,7 +921,7 @@ def test_attach_tool_result_resolves_a_card_delivered_in_a_later_record():
     assert _chip_text(card) == "done · 3.0s"
     card.set_expanded(True)
     assert "↳ Bash result  ·  ok" in _widget_text(card)
-    # The shared Turn is NOT mutated — plan_pane and context_breakdown hold it.
+    # The shared Turn is NOT mutated — context_breakdown holds it.
     assert turn.tool_results == []
 
 

@@ -1,5 +1,14 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Remove panes and tools that nothing opened
+
+- Delete the Plan, Shared Context and Capabilities side panes. The workspace drawer has held only Changes, Terminal and Background since 0.127.0, and the window kept branches for panes it never built. Plans stay in the progress strip and the *Execution plan* dialog; project memory and missions stay in their dialogs.
+- Delete what only those panes used: the session insight and plan summary readers, the capability inventory, their styles, and the half of the scratchpad client that read entries. Handing a session off still writes to it.
+- Delete the specialty tool registry with its schemas, verifiers and metadata. It was written for the Helios Router, which 0.125.0 removed, so nothing could dispatch those tools.
+- Delete `provider_identity`. The entry for 0.125.0 kept it as persisted Work identity, but no module ever imported it and nothing it defines was stored. Works keep identifying their provider by the ids in `model_catalog`.
+- No behaviour changes. About 5,100 lines of program code and 3,100 lines of tests go. The tests that remain check the progress strip and the agent dock instead of a stand-in for the old pane.
+- The Codex driver still emits `diff-updated`; no window listens to it, because Changes reads the working tree.
+
 ## 2026-12-22 — Send messages typed after a model change, in order
 
 - Keep messages that were typed after choosing another model during a turn until the provider confirms that model, then send them in order. Claude, Muse and Kimi confirm it in a later frame, and the window refuses a message until then. So the first message came back to the composer while the second went to the provider's queue. Claude then sent the second one first. Muse and Kimi sent neither, and every later message lined up behind it.

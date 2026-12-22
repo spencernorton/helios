@@ -9,10 +9,9 @@ mutation path in the whole feature is the Missions pane's Approve button,
 which shells out to `tandem mission approve <slug>` (see `mission_pane.py`) —
 never a direct file write.
 
-This module is a GTK-free seam (mirrors `plan_summary.py`'s role for
-PlanPane): it must import with no `gi` dependency because CI runs the test
-suite in a `python:3.13-slim` container that has no GTK stack installed at
-all (see `tests/test_mission_store.py::test_no_gi_import`).
+This module is a GTK-free seam: it must import with no `gi` dependency because
+CI runs the test suite in a `python:3.13-slim` container that has no GTK stack
+installed at all (see `tests/test_mission_store.py::test_no_gi_import`).
 
 Facts this module encodes, verified against the tandem repository `main@85097be`
 (source file:line cites — see MISSION-PANE-PLAN.md §3 for the full table):

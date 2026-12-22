@@ -444,7 +444,6 @@ def test_round_pause_returns_queued_drafts_before_the_next_send(bound_driver, mo
     ceiling = 25 if pause == "tool_stalled" else 1
     monkeypatch.setattr(od, "_MAX_TOOL_ROUNDS", ceiling)
     monkeypatch.setattr(od, "_MAX_PRODUCTIVE_TOOL_ROUNDS", ceiling)
-    monkeypatch.setattr(MainWindow, "_refresh_capabilities", lambda _window: None)
     composer = SimpleNamespace(text="existing draft")
     composer.current_text = lambda: composer.text
     composer.set_text = lambda text: setattr(composer, "text", text)

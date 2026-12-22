@@ -66,13 +66,14 @@ class TestPlanNormalization:
         assert [s["step"] for s in out["plan"]] == ["read", "fix"]
 
     def test_the_payload_matches_the_codex_plan_shape(self):
-        """Rendered through the same PlanPane path rather than growing a second
-        plan format."""
-        from helios.backend.plan_summary import summarize_native_plan
-
+        """Recorded through the same Work plan as Codex rather than growing a
+        second plan format."""
         out = t.normalize_plan({"plan": [{"step": "a"}], "explanation": "why"})
-        summary = summarize_native_plan(out["plan"], out["explanation"])
-        assert [s.text for s in summary.steps] == ["a"]
+        assert out == {
+            "source": "turn",
+            "plan": [{"step": "a", "status": "pending"}],
+            "explanation": "why",
+        }
 
     def test_junk_entries_are_dropped_not_rendered(self):
         out = t.normalize_plan({"plan": [None, 7, {"nope": 1}, {"step": "  "}, {"step": "ok"}]})
