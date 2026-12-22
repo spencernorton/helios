@@ -242,7 +242,7 @@ window.helios-glass .helios-session-list list {
 .helios-plan-marker-active {
     background-color: @accent_color;
     box-shadow: 0 0 0 0 alpha(@accent_color, 0.38);
-    animation: helios-plan-pulse 1500ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-plan-pulse 1500ms steps(30) infinite;
 }
 
 .helios-plan-marker-blocked {
@@ -253,8 +253,11 @@ window.helios-glass .helios-session-list list {
     background-color: alpha(@view_fg_color, 0.52);
 }
 
+/* Endless pulses step 20 times a second. A smooth one repaints the window, and
+ * the desktop behind it, on every display refresh for as long as it is shown.
+ * The hold at 13% and 87% keeps the eased look: steps() replaces the easing. */
 @keyframes helios-plan-pulse {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         box-shadow: 0 0 0 0 alpha(@accent_color, 0.38);
     }
@@ -372,7 +375,7 @@ window.helios-glass .helios-session-list list {
 .helios-mission-marker-running {
     background-color: @helios_working;
     box-shadow: 0 0 8px alpha(@helios_working, 0.55);
-    animation: helios-dot-blink-working 1800ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-dot-blink-working 1800ms steps(36) infinite;
 }
 
 .helios-mission-marker-gated {
@@ -516,7 +519,7 @@ window.helios-glass .helios-session-list list {
 .helios-status-dot.helios-status-working {
     background-color: @helios_working;
     box-shadow: 0 0 8px alpha(@helios_working, 0.55);
-    animation: helios-dot-blink-working 1800ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-dot-blink-working 1800ms steps(36) infinite;
 }
 
 /* READY — the turn finished and the process is still alive, waiting for the
@@ -546,7 +549,7 @@ window.helios-glass .helios-session-list list {
 .helios-status-dot.helios-status-awaiting {
     background-color: @warning_color;
     box-shadow: 0 0 8px alpha(@warning_color, 0.55);
-    animation: helios-dot-blink-warning 2200ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-dot-blink-warning 2200ms steps(44) infinite;
 }
 
 /* NEEDS YOU — a background session asked a question and is waiting on your
@@ -559,13 +562,13 @@ window.helios-glass .helios-session-list list {
     box-shadow:
         inset 0 0 0 3px @warning_color,
         0 0 8px alpha(@warning_color, 0.60);
-    animation: helios-question-dot-glow 2200ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-question-dot-glow 2200ms steps(44) infinite;
 }
 
 .helios-status-dot.helios-status-errored {
     background-color: @error_color;
     box-shadow: 0 0 8px alpha(@error_color, 0.55);
-    animation: helios-dot-blink-error 2200ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-dot-blink-error 2200ms steps(44) infinite;
 }
 
 /* Inline per-row delete button — dim until you hover (or keyboard-focus) the
@@ -641,7 +644,7 @@ window.helios-glass .helios-session-list list {
  * "blink" the user was promised does not happen. 0.45 is a breath, not a
  * strobe — the dots sit in peripheral vision for hours. */
 @keyframes helios-dot-blink-working {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         box-shadow: 0 0 6px alpha(@helios_working, 0.40);
     }
@@ -652,7 +655,7 @@ window.helios-glass .helios-session-list list {
 }
 
 @keyframes helios-dot-blink-warning {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         box-shadow: 0 0 6px alpha(@warning_color, 0.45);
     }
@@ -663,7 +666,7 @@ window.helios-glass .helios-session-list list {
 }
 
 @keyframes helios-dot-blink-error {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         box-shadow: 0 0 6px alpha(@error_color, 0.45);
     }
@@ -677,7 +680,7 @@ window.helios-glass .helios-session-list list {
  * so this one animates the glow only. Blinking its opacity would fade the ring
  * itself out, taking the shape channel with it. */
 @keyframes helios-question-dot-glow {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         box-shadow:
             inset 0 0 0 3px @warning_color,
             0 0 6px alpha(@warning_color, 0.45);
@@ -1012,11 +1015,11 @@ window.helios-glass .helios-session-list list {
     min-height: 8px;
     border-radius: 100%;
     background-color: @accent_color;
-    animation: helios-pulse 1400ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-pulse 1400ms steps(28) infinite;
 }
 
 @keyframes helios-pulse {
-    0%, 100% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         background-color: @accent_color;
         box-shadow: 0 0 0 0 alpha(@accent_color, 0.35);
@@ -1032,11 +1035,11 @@ window.helios-glass .helios-session-list list {
    layout shift. Slightly out of phase with the dot so the strip doesn't
    blink as one rigid unit. */
 .helios-activity-breathe {
-    animation: helios-title-breathe 2800ms ease-in-out infinite;
+    animation: helios-title-breathe 2800ms steps(56) infinite;
 }
 
 @keyframes helios-title-breathe {
-    0%, 100% { opacity: 1; }
+    0%, 13%, 87%, 100% { opacity: 1; }
     50% { opacity: 0.55; }
 }
 
@@ -1074,21 +1077,17 @@ window.helios-glass .helios-session-list list {
 /* One aggregate pulse communicates concurrent work without making every
    child node blink independently. */
 .helios-agent-running-pulse {
-    animation: helios-agent-shared-pulse 2200ms cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    animation: helios-agent-shared-pulse 2200ms steps(44) infinite;
 }
 
 @keyframes helios-agent-shared-pulse {
-    0% {
+    0%, 13%, 87%, 100% {
         opacity: 1;
         color: @accent_color;
     }
     50% {
         opacity: 0.52;
         color: alpha(@accent_color, 0.78);
-    }
-    100% {
-        opacity: 1;
-        color: @accent_color;
     }
 }
 
