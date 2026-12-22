@@ -7,6 +7,8 @@ and lives in tests/test_transcript_activity.py, which does run there.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("gi")
@@ -867,18 +869,25 @@ def test_the_group_label_counts_errors():
 
 
 @_skip_gtk
-def test_files_changed_lists_the_paths_a_turn_touched():
+def test_files_changed_lists_the_paths_a_turn_touched(monkeypatch):
+    from helios.backend.projects import CLAUDE_HOME
     from helios.widgets.message_bubble import _files_changed_label
 
+    monkeypatch.delenv("KIMI_CODE_HOME", raising=False)
     uses = [
         ToolUse(name="Write", input={"file_path": "/tmp/a.py", "content": ""}, id="1"),
         ToolUse(name="Edit", input={"file_path": "/tmp/a.py"}, id="2"),  # deduped
         ToolUse(name="NotebookEdit", input={"notebook_path": "/tmp/nb.ipynb"}, id="3"),
         ToolUse(name="Bash", input={"command": "ls"}, id="4"),  # not an edit
+        # the agent's own draft of a plan, outside the work
+        ToolUse(name="Write", input={"file_path": f"{Path.home()}/.kimi-code/sessions/w/s/agents/main/plans/fox.md"}, id="5"),
+        ToolUse(name="Write", input={"file_path": f"{CLAUDE_HOME}/plans/fox.md"}, id="6"),
     ]
 
     assert _files_changed_label(uses).get_text() == "Files changed: a.py, nb.ipynb"
     assert _files_changed_label(uses[3:]) is None
+    monkeypatch.setenv("KIMI_CODE_HOME", "/srv/kimi")
+    assert _files_changed_label([ToolUse(name="Write", input={"file_path": "/srv/kimi/sessions/w/fox.md"})]) is None
 
 
 @_skip_gtk
@@ -991,6 +1000,161 @@ def test_settled_paragraph_is_rendered_markdown_before_message_stop():
     assert "Title" in _widget_text(children[0])
     assert children[1].get_text() == "Still typing"
     assert seg.stable_len == len("# Title\n\n")
+
+
+def _thinking_rows(bubble) -> list:
+    return [w for w in _direct_children(_body_of(bubble))
+            if isinstance(w, Gtk.Expander) and w.get_label() == "Thinking"]
+
+
+def _row_text(row) -> str:
+    buffer = row.get_child().get_buffer()
+    return buffer.get_text(*buffer.get_bounds(), False)
+
+
+@_skip_gtk
+def test_thoughts_between_tool_calls_share_one_row():
+    from helios.backend.transcript import ContentSpan
+    from helios.widgets.message_bubble import MessageBubble
+
+    turn = Turn(role="assistant")
+    turn.content.extend([ContentSpan("thinking", "First."), ContentSpan("text", "ANSWER"),
+                         ContentSpan("thinking", " "), ContentSpan("thinking", "Second.")])
+    bubble = MessageBubble(turn)
+    row, = _thinking_rows(bubble)
+    assert _row_text(row) == "First.\n\nSecond."
+    assert _direct_children(_body_of(bubble))[0] is row
+
+
+@_skip_gtk
+def test_live_thoughts_grow_one_row_and_keep_it_open():
+    from helios.backend.process.streaming import Block, StreamingAssistant
+    from helios.widgets.message_bubble import StreamingBubble
+
+    stream = StreamingAssistant(blocks=[Block(type="thinking", text="First.")])
+    bubble = StreamingBubble()
+    bubble.update(stream)
+    row, = _thinking_rows(bubble)
+    row.set_expanded(True)
+    buffer = row.get_child().get_buffer()
+    buffer.select_range(buffer.get_start_iter(), buffer.get_iter_at_offset(5))
+
+    stream.blocks.append(Block(type="tool_use", tool_use_id="a", tool_use_name="Read"))
+    stream.blocks.append(Block(type="thinking", text="Sec"))
+    bubble.update(stream)
+    stream.blocks[-1].text += "ond."
+    stream.blocks.append(Block(type="text", text="ANSWER"))
+    bubble.update(stream)
+
+    assert _thinking_rows(bubble) == [row]
+    assert row.get_expanded()
+    assert _row_text(row) == "First.\n\nSecond."
+    assert buffer.get_text(*buffer.get_selection_bounds(), False) == "First"
+    assert "ANSWER" in _widget_text(bubble)
+
+
+@_skip_gtk
+def test_a_message_that_became_a_work_update_is_redrawn():
+    """Kimi's driver learns only afterwards that a message was narration."""
+    from helios.backend.process.streaming import Block, StreamingAssistant
+    from helios.widgets.message_bubble import StreamingBubble
+
+    stream = StreamingAssistant(blocks=[Block(type="text", text="Next, I will look.")])
+    bubble = StreamingBubble()
+    bubble.update(stream)
+    assert "Work update" not in _widget_text(bubble)
+    stream.blocks[0].type = "commentary"
+    stream.blocks.append(Block(type="text", text="ANSWER"))
+    bubble.update(stream)
+    text = _widget_text(bubble)
+    assert text.count("Next, I will look.") == 1 and "Work update" in text
+
+
+@pytest.mark.parametrize(("name", "inp", "text"), [
+    ("Bash", {"command": "pytest -q", "timeout": 60, "description": "Test"},
+     "pytest -q\n\ntimeout: 60\ndescription: Test"),
+    ("TodoWrite", {"todos": [{"title": "Read", "status": "done"},
+                             {"content": "Edit", "status": "in_progress"},
+                             {"content": "Test", "status": "pending"}]},
+     "✓ Read\n→ Edit\n○ Test"),
+    ("Read", {"file_path": "a.py", "limit": 3}, "file_path: a.py\nlimit: 3"),
+    ("Grep", {"_raw": '{"pattern": "wid'}, '{"pattern": "wid'),
+    ("Agent", {"tools": ["Read"]}, 'tools: [\n  "Read"\n]'),
+    # A step without words must not disappear from the list.
+    ("TodoWrite", {"todos": [{"status": "done"}]}, 'todos: [\n  {\n    "status": "done"\n  }\n]'),
+])
+def test_tool_input_reads_like_the_call(name, inp, text):
+    from helios.widgets.message_bubble import _format_tool_input
+
+    before = dict(inp)
+    assert _format_tool_input(name, inp) == text
+    assert inp == before
+
+
+def test_card_titles_are_readable():
+    from helios.widgets.message_bubble import _summarize_tool_input, _tool_title
+
+    assert _tool_title("mcp__maple__toolbar_preview") == "maple · toolbar_preview"
+    assert [_tool_title(name) for name in ("Bash", "mcp__odd")] == ["Bash", "mcp__odd"]
+    todos = [{"content": "Read", "status": "completed"}, {"content": "Edit", "status": "pending"}]
+    assert _summarize_tool_input({"todos": todos}) == "1 of 2 done"
+
+
+def _descendants(widget, kind):
+    found = [widget] if isinstance(widget, kind) else []
+    child = widget.get_first_child()
+    while child is not None:
+        found += _descendants(child, kind)
+        child = child.get_next_sibling()
+    return found
+
+
+def _shown_heights(widget):
+    """(height, height its text needs) of every visible text view, after layout."""
+    window = Gtk.Window(default_width=500, default_height=400)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.append(widget)
+    window.set_child(box)
+    window.present()
+    for _ in range(2):  # opening a row maps the ones inside it
+        for row in _descendants(widget, Gtk.Expander):
+            row.set_expanded(True)
+        done = []
+        GLib.timeout_add(300, lambda: (done.append(True), False)[1])
+        while not done:
+            GLib.MainContext.default().iteration(True)
+    heights = []
+    for view in _descendants(widget, Gtk.TextView):
+        top, height = view.get_line_yrange(view.get_buffer().get_end_iter())
+        heights.append((view.get_height(),
+                        top + height + view.get_top_margin() + view.get_bottom_margin()))
+    window.destroy()
+    return heights
+
+
+@_skip_gtk
+@pytest.mark.parametrize("lines", [1, 2, 6])
+def test_a_code_block_shows_every_line(lines):
+    from helios.widgets.code_block import CodeBlock
+
+    block = CodeBlock("\n".join(["value = 640"] * lines), "python")
+    [(height, needed)] = _shown_heights(block)
+    assert needed > 14 * lines and height >= needed
+    assert "Python 2" not in _widget_text(block)
+
+
+@_skip_gtk
+@pytest.mark.parametrize("text", ["ls", "One sentence that has to wrap in a narrow window. " * 3])
+def test_an_opened_row_shows_every_line(text):
+    from helios.widgets.message_bubble import _collapsible, _tool_use_widget
+
+    call = ToolUse(name="Bash", input={"command": text}, id="a")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.append(_collapsible("Thinking", text))
+    box.append(_tool_use_widget(call, [ToolResult("a", text)]))
+    heights = _shown_heights(box)
+    assert len(heights) == 3
+    assert all(height >= needed > 14 for height, needed in heights)
 
 
 @_skip_gtk

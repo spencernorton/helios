@@ -125,6 +125,9 @@ def test_plan_mode_presents_the_plan_instead_of_denying_it():
     assert writes == [], "nothing auto-denied"
     payload, token = asked[0]
     assert payload["detail"] == {"kind": "markdown", "title": "Proposed plan", "text": "# Plan\n\n1. Do the thing"}
+    labels = [option["label"] for option in payload["questions"][0]["options"]]
+    assert payload["presentation"] == "plan-review"
+    assert {payload["feedback"], payload["suggested"]} <= set(labels)
     assert "p.md" in payload["caption"]
     assert [o["label"] for o in payload["questions"][0]["options"]] == [
         "Approve plan",
@@ -277,6 +280,16 @@ def test_approval_detail_prefers_a_diff_and_falls_back_to_content():
     long_command = "echo " + "a" * 200
     assert _approval_detail("Bash", {"command": long_command})["kind"] == "code"
     assert _approval_detail("Read", {"file_path": "a"}) is None
+
+
+def test_approval_detail_never_hides_part_of_an_action_unsaid():
+    command = "echo start\n" + "x" * 30_000 + "\nrm -r build"
+    assert _approval_detail("Bash", {"command": command})["text"] == command
+    content = "y = 1\n" * 5_000
+    assert _approval_detail("Write", {"file_path": "a.py", "content": content})["text"].endswith("more characters not shown")
+    # Without the old text there is no diff, only the new content.
+    assert _approval_detail("Edit", {"file_path": "a.py", "new_string": "z" * 20_500})["text"].endswith(
+        "… 500 more characters not shown")
 
 
 # --- control_cancel_request --------------------------------------------------

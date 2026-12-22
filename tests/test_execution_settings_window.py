@@ -622,6 +622,42 @@ def test_live_permission_failure_reverts_without_persisting():
     assert h.toasts == ["Could not change permissions: mode disabled by policy"]
 
 
+def _provider_changes_mode(h, driver, mode: str) -> None:
+    h.window._drv_is_current = lambda candidate: candidate is driver
+    h.window._on_toolbar_permission_changed = lambda toolbar, value: (
+        MainWindow._on_toolbar_permission_changed(h.window, toolbar, value))
+    driver.permission_mode = mode
+    MainWindow._on_driver_permission_mode_changed(h.window, driver, mode)
+
+
+def test_a_mode_that_the_provider_changed_follows_into_its_chat():
+    driver = _AsyncDriver(provider="kimi", session_id="kimi-1", permission_mode="plan")
+    h = _window(driver, session_id="kimi-1", selected_provider="kimi")
+
+    _provider_changes_mode(h, driver, "default")
+    driver.permission_request[1](True, "")
+
+    assert h.conversations.permission_calls == [("kimi", "kimi-1", "default", None)]
+    assert h.toolbar.permission == "default"
+
+
+@pytest.mark.parametrize("next_session", ["thread-gpt", ""])
+def test_a_plan_that_ends_before_a_queued_switch_leaves_the_next_provider_alone(next_session):
+    driver = _AsyncDriver(provider="kimi", session_id="kimi-1", permission_mode="plan")
+    h = _window(driver, session_id=next_session, selected_provider="openai")
+    h.window._driver_matches_selected_provider = lambda candidate: candidate.provider == "openai"
+    h.window._staged_permission_mode = "" if next_session else "plan"
+    h.conversations.set("openai", "thread-gpt", "plan")
+    h.toolbar.permission = "plan"
+
+    _provider_changes_mode(h, driver, "default")
+
+    assert h.conversations.get("kimi", "kimi-1") == "default"
+    assert h.conversations.get("openai", "thread-gpt") == "plan"
+    assert h.window._staged_permission_mode == ("" if next_session else "plan")
+    assert (h.toolbar.permission, driver.permission_request) == ("plan", None)
+
+
 @pytest.mark.parametrize("setting", ["permission", "effort"])
 def test_ambiguous_live_change_tears_down_exact_driver_without_persisting(setting):
     driver = _AsyncDriver()

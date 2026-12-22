@@ -272,6 +272,29 @@ def test_a_finished_background_turn_clears_the_row() -> None:
     assert notified == [drv]
 
 
+def test_words_from_a_dialog_wait_in_their_chat_and_keep_it_busy() -> None:
+    """The provider may take seconds to accept them after the turn stopped."""
+
+    drv = _bg_driver("kimi-1")
+    drv.is_busy = True
+    log: list[tuple] = []
+    window, _sessions = _fake_window(visible=drv)
+    window._make_queued_remover = lambda _drv: None
+    window._transcript = types.SimpleNamespace(append_queued=lambda qid, text, _remove: log.append((qid, text)))
+    window._composer = window._chat_toolbar = types.SimpleNamespace(set_busy=lambda on: log.append(("busy", on)))
+    window._activity = types.SimpleNamespace(set_activity=lambda state: log.append(("activity", state)))
+
+    MainWindow._on_reply_queued(window, drv, 3, "Teal")
+    MainWindow._after_queued_send(window, drv)
+    assert log == [(3, "Teal"), ("busy", True), ("busy", True), ("activity", STATE_THINKING)]
+
+    # Nothing was sent, or the user is looking at another chat.
+    drv.is_busy = False
+    MainWindow._after_queued_send(window, drv)
+    MainWindow._on_reply_queued(window, _bg_driver("other"), 4, "Red")
+    assert len(log) == 4
+
+
 def test_a_driver_with_no_session_id_yet_writes_to_no_row() -> None:
     window, sessions = _fake_window(visible=object())
     MainWindow._on_native_activity_updated(

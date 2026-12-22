@@ -50,6 +50,7 @@ STATE_SEARCH_CODE = "search_code"
 STATE_FIND_FILES = "find_files"
 STATE_AGENT = "agent"
 STATE_TODO = "todo"
+STATE_ASKING = "asking"
 STATE_GENERIC_TOOL = "generic_tool"
 # Provider-truth phases the CLI reports directly. Helios cannot infer
 # either one from the stream, because during both of them the stream is silent:
@@ -84,6 +85,7 @@ _STATE_ICONS = {
     STATE_FIND_FILES: "folder-symbolic",
     STATE_AGENT: "system-users-symbolic",
     STATE_TODO: "checkbox-checked-symbolic",
+    STATE_ASKING: "dialog-question-symbolic",
     STATE_GENERIC_TOOL: "emblem-system-symbolic",
     STATE_RETRYING: "view-refresh-symbolic",
     STATE_STALLED: "dialog-warning-symbolic",
@@ -107,6 +109,7 @@ _STATE_LABELS = {
     STATE_FIND_FILES: "Finding files",
     STATE_AGENT: "Delegating to agent",
     STATE_TODO: "Updating tasks",
+    STATE_ASKING: "Asking you",
     STATE_GENERIC_TOOL: "Using",
 }
 
@@ -578,8 +581,8 @@ def estimate_streamed_tokens(blocks) -> int:
 
 def _state_for_tool(name: str, inp: dict) -> tuple[str, str]:
     n = name.lower()
-    file_path = inp.get("file_path", "") or ""
-    short_path = _shorten_path(file_path)
+    path = inp.get("file_path") or inp.get("path")
+    short_path = _shorten_path(path) if isinstance(path, str) else ""
 
     if n == "read":
         return STATE_READING, short_path
@@ -616,6 +619,8 @@ def _state_for_tool(name: str, inp: dict) -> tuple[str, str]:
         if isinstance(todos, list) and todos:
             return STATE_TODO, f"{len(todos)} task{'s' if len(todos) != 1 else ''}"
         return STATE_TODO, ""
+    if n in {"askuserquestion", "exitplanmode"}:
+        return STATE_ASKING, ""
     if n.startswith("mcp__"):
         # mcp__server__tool → "server · tool" reads better than the raw id.
         parts = name.split("__")
@@ -640,7 +645,7 @@ def _safe_partial_input(raw: str) -> dict:
         pass
     # Best-effort grab of the first string value for each known key.
     out: dict = {}
-    for key in ("file_path", "command", "query", "url", "pattern", "subagent_type", "description"):
+    for key in ("file_path", "path", "command", "query", "url", "pattern", "subagent_type", "description"):
         m = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', raw)
         if m:
             try:

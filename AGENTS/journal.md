@@ -1,5 +1,31 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Make Kimi's dialogs and messages read like the others
+
+- Read Kimi's tool frames by contract. The opening frame names the tool, argument frames are cumulative JSON, and later titles are prose for people. Transcripts now show the tool, its readable arguments, a checklist for todos and one *Thinking* row. Reasoning no longer runs into the answer.
+- Open approvals and plan reviews as a dialog with one button per answer. Approvals show the whole command, diff or arguments and what a session grant covers, including Kimi's loose matching of a leading `./`, quotes and capital letters. Text that is cut says how much is missing. Nothing is selected in advance, and a stray Space or Enter answers nothing.
+- Follow Kimi out of plan mode. Approving or dropping a plan makes the CLI leave plan mode without telling its client. Helios stayed in Plan, so every edit of an approved plan was declined. A plan can also come without a streamed call, from a sub-agent or from a turn that Kimi started by itself. Typed changes to it wait in line and never stop the running turn. Approving it leaves Plan as well, because Ask still asks about every edit.
+- Keep that change of mode in its own chat. When a switch to another provider waits for the turn, the next provider's chat took the looser mode over. Claude's plans had the same fault.
+- Resume a chat that was in plan mode. Kimi answers a repeated `session/set_mode plan` with an internal error, also after `session/resume`, so Helios enters plan mode from default.
+- Send typed plan changes and own-word answers at once. Kimi's ACP form drops values outside its options and its permission answer has no comment. Helios ends that turn and sends the words first, shown as queued until Kimi takes them. A turn that only asked in the background goes on with its work, and the words wait in line. They quote each question in full. Previously they waited until Kimi had finished guessing.
+- Complete a waiting switch to another provider only after such words have had their turn. Before, the switch went first. The plan that Kimi then submitted waited in a driver that nobody saw, and held up the chat.
+- Build an approval from the arguments Kimi streams before it asks. A sub-agent's request has only a one-line summary, cut at 50 characters. The dialog says so and names no folder, because the command may run elsewhere. The call's card names the action while the dialog is open, not only after the answer.
+- Keep an answer tied to what was shown. A fixed label such as *Deny* comes only from an option's kind. A second request under an open ID is refused. The button of an approach reads *Start: …*, because the model may also name one *Deny*, and one that it names *Revise* cannot start the work. An own-words answer quotes the question, but a `@/path` in it attaches nothing: a space goes after the `@`, which holds in the queue, in a draft and for the next provider.
+- Close a dialog at the end of a turn only when it held up that turn. Kimi can ask in the background, and an agent can outlive the turn that started it. Helios closed every dialog then, so an answer was lost and an agent waited for ever. A late answer goes out as a message of its own, behind what is already queued. It never stops or answers a later turn, which does other work. Answering the request itself makes Kimi start a turn that its ACP server reports to no client. A finished background command does the same, and a prompt sent meanwhile ends at once without a word. A question from such a turn gets its reply directly, because the turn waits for it and holds up every later message. Helios now reports that turn as failed and keeps the queue, instead of showing nothing.
+- Hold a prompt that is sent before Kimi confirms the permission mode. A queued message waits as well and goes out once. Kimi, Muse and Gemini free the reservation of a held first prompt that is refused at the last moment, and return a refused queued message to the composer. Before, the chat refused every later message.
+- Redact secrets with one shared function in all three drivers that show arguments. Never cut a Claude command in its approval, which used to drop everything after 20,000 characters without a word.
+- Size rows and dialogs after their first layout. A text view measured before it had a width kept that height, which cut off opened tool rows and one-line code blocks for every provider. Release a closed dialog's children, which kept it in memory.
+- Name the edited file in the status strip for providers that call it `path`, and show *Asking you* during a question or plan review.
+- Leave an agent's own plan draft out of *Files changed*.
+- Say why a turn stopped early (response limit, refusal). That error also returns queued messages to the composer. Before, they stayed in the queue and nothing sent them.
+- Send typed plan feedback that happens to match a button, such as an approach's name, as words. It never presses that button.
+- Return Kimi to its previous mode when it refuses a switch to Plan, because the switch starts by leaving that mode. A prompt sent meanwhile waits.
+- Keep Kimi's notices about a compaction out of the answer, also when it is cancelled or blocked. Call one automatic only when Kimi announced it.
+- Show the address of remote media in a tool result. Helios does not fetch it, and it was dropped.
+- Mark a failed Kimi tool call as failed, also when it has no output. Until now the outcome of the whole turn decided that, and a call without output stayed *running*. A call that its turn left open is closed as unfinished.
+- Accept plan entries that call their text `content`, as ACP does. Kimi's checklist stayed empty.
+- Checked against Kimi Code 2.3.2 with recorded and live sessions: a typed plan change, a new plan, its approval and both edits, a question answered in own words, and a resumed plan chat. The previous code failed the approval and the resume.
+
 ## 2026-12-22 — Prepare 0.131.0
 
 - Align the package version, installation instructions and release notes.

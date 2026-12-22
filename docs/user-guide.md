@@ -281,7 +281,9 @@ reads.
 and submits it. Helios renders the plan and offers *approve*, *approve with
 edits auto-accepted*, or *keep planning* with your feedback. Approving
 switches the conversation out of Plan; the toolbar and the saved settings
-follow.
+follow. Kimi's plan reviews use the same dialog. Text typed under *What
+should change?* always asks for a revision and never approves the plan;
+for Kimi it goes out as your next message.
 
 **Questions.** Claude, Codex, Muse and Kimi Code can ask for input during
 a turn. Helios shows one question at a time with choices or a text field

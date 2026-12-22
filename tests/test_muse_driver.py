@@ -875,6 +875,16 @@ def test_host_turn_started_during_resume_is_not_the_held_prompt(tmp_path):
     assert errors == []
 
 
+def test_a_held_prompt_refused_at_the_last_moment_frees_its_reservation(tmp_path):
+    driver, log = _held_startup_driver(tmp_path)
+    driver.set_execution_guard(lambda _d: "This Work is closed.")
+    _bind_resumed_session(driver, tmp_path)
+    assert _turn_starts(driver) == [] and not driver.is_busy
+    assert log["finish"] == [("attempt-1", "aborted", "local_abort", "restored")]
+    driver.set_execution_guard(None)
+    assert driver.send_user_text("next step").accepted
+
+
 def test_host_turn_that_ends_before_resume_reply_releases_prompt_on_bind(tmp_path):
     driver, log = _held_startup_driver(tmp_path)
     driver._dispatch_message({"method": "turn/started", "params": {"turnId": "host-1"}})

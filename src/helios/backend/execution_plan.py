@@ -298,7 +298,12 @@ def _normalize_raw_steps(value: Any) -> list[tuple[str, ExecutionStepStatus]]:
     for item in value:
         if not isinstance(item, dict):
             continue
-        raw_text = item.get("step") or item.get("text") or item.get("task")
+        raw_text = (
+            item.get("step") or item.get("text") or item.get("task")
+            or item.get("content") or item.get("title")
+        )
+        if not isinstance(raw_text, str):
+            continue
         text, _redacted = scrub_sensitive(raw_text)
         text = _normalize_text(text, max_chars=_MAX_STEP_CHARS)
         if not text:

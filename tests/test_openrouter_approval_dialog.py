@@ -1,5 +1,6 @@
 """Real approval actions, complete command display and constrained windows."""
 
+import gc
 import os
 import subprocess
 import time
@@ -103,14 +104,13 @@ def test_one_explicit_button_click_returns_the_original_grant(show_dialog, answe
     assert not dismissed
 
 
-@pytest.mark.parametrize("response", ["default", "close", "force_close"])
-def test_default_dismissal_and_late_responses_cannot_grant(show_dialog, response):
+@pytest.mark.parametrize("response", ["deny", "close", "force_close"])
+def test_dismissal_and_late_responses_cannot_grant(show_dialog, response):
     window, dialog, answers, dismissed = show_dialog()
-    assert dialog.get_default_widget().get_label() == "Deny"
     allow = next(widget for widget in _walk(window)
                  if isinstance(widget, Gtk.Button) and widget.get_label() == "Allow once")
-    if response == "default":
-        dialog.get_default_widget().emit("clicked")
+    if response == "deny":
+        _button(window, "Deny").emit("clicked")
     else:
         getattr(dialog, response)()
     _settle()
@@ -152,6 +152,162 @@ def test_consent_buttons_fit_the_window_with_a_long_command(show_dialog, width, 
         subprocess.run(["import", "-window", "root", str(destination)], check=True)
     assert len([widget for widget in _walk(dialog.get_child())
                 if isinstance(widget, Gtk.ScrolledWindow)]) == 1
+
+
+def _button(root, label):
+    return next(widget for widget in _walk(root)
+                if isinstance(widget, Gtk.Button) and widget.get_label() == label)
+
+
+def test_a_short_command_gets_a_compact_dialog(show_dialog):
+    payload = _payload()
+    payload["detail"]["text"] = "ls -la"
+    _window, short, _answers, _dismissed = show_dialog(payload)
+    _window, long, _answers, _dismissed = show_dialog()
+    assert short.get_child().get_height() < long.get_child().get_height() - 100
+
+
+@pytest.mark.parametrize("kind", ["long caption", "diff", "plan"])
+def test_a_short_approval_fits_its_text(show_dialog, kind):
+    """A long caption used to hide the question, and a short plan left a gap."""
+    payload = _plan() if kind == "plan" else _payload()
+    if kind == "long caption":
+        payload["caption"] = "Working directory: /srv/maple\n" + "A sub-agent asked for this. " * 9
+        payload["detail"]["text"] = "ls"
+    elif kind == "diff":
+        payload["detail"] = {"kind": "diff", "title": "a.py", "text": "--- a.py\n+++ a.py\n@@ -1 +1,2 @@\n x = 1\n+y = 2\n"}
+    _window, dialog, _answers, _dismissed = show_dialog(payload)
+    for _ in range(3):
+        _settle()
+    scroller = next(w for w in _walk(dialog.get_child()) if isinstance(w, Gtk.ScrolledWindow))
+    position, width = scroller.get_vadjustment(), scroller.get_width()
+    needed = scroller.get_child().measure(Gtk.Orientation.VERTICAL, width)[1]
+    assert position.get_value() == 0 and needed > 80
+    assert abs(scroller.get_height() - needed) <= 1
+
+
+@pytest.mark.parametrize("kind", ["approval", "plan", "question"])
+def test_an_answered_dialog_leaves_memory(show_dialog, kind):
+    question = {"questions": [{"id": "q", "header": "Pick", "question": "Which?", "options": ["A", "B"]}]}
+    shown = show_dialog({"approval": _payload, "plan": _plan, "question": lambda: question}[kind]())
+    released = []
+    shown[1].weak_ref(lambda: released.append(True))
+    shown[1].force_close()
+    del shown
+    for _ in range(4):
+        _settle()
+        gc.collect()
+    assert released
+
+
+def _plan():
+    return {
+        "presentation": "plan-review", "allowOther": True, "requireExplicitChoice": True,
+        "feedback": "Revise", "suggested": "Approve",
+        "detail": {"kind": "markdown", "text": "# Plan\n\n1. Change <one> & only one constant."},
+        "questions": [{"header": "Plan review", "question": "Approve this plan?", "options": [
+            {"label": "Approve", "description": "Start the work."}, {"label": "Revise"},
+            {"label": "Reject and Exit"}]}],
+    }
+
+
+@pytest.mark.parametrize("width,height", [(900, 700), (460, 600)])
+def test_plan_review_buttons_fit(show_dialog, width, height):
+    window, dialog, answers, _dismissed = show_dialog(_plan(), width, height)
+    assert not isinstance(dialog, Adw.AlertDialog)
+    for label in ("Approve", "Revise", "Reject and Exit"):
+        ok, bounds = _button(window, label).compute_bounds(window)
+        assert ok and bounds.get_x() >= 0
+        assert bounds.get_x() + bounds.get_width() <= window.get_width()
+        assert bounds.get_y() + bounds.get_height() <= window.get_height()
+    row = next(widget for widget in _walk(window) if isinstance(widget, Adw.EntryRow))
+    _ok, approve = _button(window, "Approve").compute_bounds(window)
+    assert 2 * approve.get_width() > row.get_width() - 40  # no empty third place
+    _button(window, "Approve").emit("clicked")
+    assert answers == ["Approve"]
+
+
+@pytest.mark.parametrize("payload", [_payload, _plan])
+def test_a_stray_key_answers_nothing(show_dialog, payload):
+    """The dialog can open while someone types. A focused button takes their
+    next space, and a default button their next Enter."""
+    _window, dialog, answers, dismissed = show_dialog(payload())
+    assert isinstance(dialog.get_focus(), Gtk.ScrolledWindow)
+    dialog.get_focus().activate()
+    dialog.get_focus().activate_default()
+    _settle()
+    assert not answers and not dismissed
+
+
+@pytest.mark.parametrize(("typed", "answer"), [
+    ("Keep the old name", "Keep the old name"),
+    ("", "Revise"),
+    ("Revise", "Revise: Revise"),
+    ("Approve", "Revise: Approve"),  # typed words never approve, and none get lost
+    ("Deny", "Deny"),
+])
+def test_plan_changes_travel_with_the_revise_button(show_dialog, typed, answer):
+    window, _dialog, answers, dismissed = show_dialog(_plan())
+    entry = next(widget for widget in _walk(window) if isinstance(widget, Adw.EntryRow))
+    entry.set_text(typed)
+    assert _button(window, "Approve").get_sensitive() is not bool(typed)
+    assert _button(window, "Revise").get_sensitive()
+    _button(window, "Revise").emit("clicked")
+    assert answers == [answer] and not dismissed
+
+
+def test_an_approach_called_deny_says_that_it_starts_the_work(show_dialog):
+    payload = {**_plan(), "approvalButtonLabels": {"Deny": "Start: Deny"}}
+    payload["questions"][0]["options"].insert(1, {"label": "Deny"})
+    window, _dialog, answers, dismissed = show_dialog(payload)
+    assert "Deny" not in [widget.get_label() for widget in _walk(window) if isinstance(widget, Gtk.Button)]
+    _button(window, "Start: Deny").emit("clicked")
+    assert answers == ["Deny"] and not dismissed
+
+
+def test_enter_sends_typed_plan_changes_and_nothing_else(show_dialog):
+    window, dialog, answers, dismissed = show_dialog(_plan())
+    entry = next(widget for widget in _walk(window) if isinstance(widget, Adw.EntryRow))
+    entry.emit("entry-activated")
+    assert not answers
+    entry.set_text("Split it")
+    entry.emit("entry-activated")
+    assert answers == ["Split it"]
+    _window, dialog, answers, dismissed = show_dialog(_plan())
+    dialog.close()
+    _settle()
+    assert dismissed == [True] and not answers
+
+
+def test_question_choices_are_plain_text_rows(show_dialog):
+    payload = {"questions": [{"id": "q", "header": "Path", "question": "Which?", "options": [
+        {"label": "Keep <b> & go", "description": "Fast & small"}, {"label": "Drop"}]}]}
+    _window, dialog, answers, _dismissed = show_dialog(payload)
+    extra = dialog.get_extra_child()
+    texts = [widget.get_text() for widget in _walk(extra) if isinstance(widget, Gtk.Label)]
+    assert "Keep <b> & go" in texts and "Fast & small" in texts and "Required" not in texts
+    checks = [widget for widget in _walk(extra) if isinstance(widget, Gtk.CheckButton)]
+    assert [check.get_active() for check in checks] == [True, False, False]
+
+    entry = next(widget for widget in _walk(extra) if isinstance(widget, Adw.EntryRow))
+    entry.set_text("My own way")
+    assert [check.get_active() for check in checks] == [False, False, True]
+    entry.set_text("  ")
+    assert not dialog.get_response_enabled("submit")
+    entry.set_text("My own way")
+    dialog.emit("response", "submit")
+    assert answers == [{"q": {"answers": ["My own way"]}}]
+
+
+@pytest.mark.parametrize(("secret", "row"), [(False, Adw.EntryRow), (True, Adw.PasswordEntryRow)])
+def test_a_question_without_choices_takes_text(show_dialog, secret, row):
+    payload = {"questions": [{"id": "q", "question": "Name?", "isSecret": secret}]}
+    _window, dialog, answers, _dismissed = show_dialog(payload)
+    entry = next(widget for widget in _walk(dialog.get_extra_child()) if isinstance(widget, Adw.EntryRow))
+    assert type(entry) is row and not dialog.get_response_enabled("submit")
+    entry.set_text("Maple")
+    dialog.emit("response", "submit")
+    assert answers == [{"q": {"answers": ["Maple"]}}]
 
 
 def test_normal_questions_keep_their_select_then_submit_flow(show_dialog):

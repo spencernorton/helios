@@ -81,3 +81,30 @@ def scrub_sensitive(value: Any, *, named_pairs: bool = True) -> tuple[str, bool]
         )
     text = _CREDENTIAL_URL_RE.sub(rf"\1{REDACTED}\3", text)
     return text, text != original
+
+
+_SECRET_FIELDS = ("password", "passwd", "secret", "token", "api_key", "authorization")
+_SHOWN_ITEMS = 30
+
+
+def redact_arguments(value: Any, field_name: str = "") -> Any:
+    """Tool arguments as shown for approval: no secrets, and nothing left out unsaid."""
+    normalized = field_name.lower().replace("-", "_")
+    if any(marker in normalized for marker in _SECRET_FIELDS):
+        return REDACTED
+    if isinstance(value, dict):
+        shown = {str(key): redact_arguments(item, str(key))
+                 for key, item in list(value.items())[:_SHOWN_ITEMS]}
+        if len(value) > _SHOWN_ITEMS:
+            shown["…"] = f"{len(value) - _SHOWN_ITEMS} more not shown"
+        return shown
+    if isinstance(value, list):
+        shown = [redact_arguments(item) for item in value[:_SHOWN_ITEMS]]
+        if len(value) > _SHOWN_ITEMS:
+            shown.append(f"… {len(value) - _SHOWN_ITEMS} more not shown")
+        return shown
+    if isinstance(value, str):
+        return scrub_sensitive(value)[0]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)

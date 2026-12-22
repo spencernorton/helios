@@ -52,7 +52,7 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
-from helios.backend.sensitive_text import scrub_sensitive
+from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
 from helios.log import get_logger
 
 _log = get_logger("openrouter-tools")
@@ -964,7 +964,6 @@ def _run_glob(arguments: dict, cwd: str) -> str:
 
 # ── approval prompt text (mirrors cli_driver._tool_approval_summary) ──────
 
-_REDACTED = "[redacted]"
 _APPROVAL_TEXT_LIMIT = 1200
 
 
@@ -1046,7 +1045,7 @@ def approval_summary(
     if not details and raw_input:
         try:
             rendered = json.dumps(
-                _redact_tool_input(raw_input),
+                redact_arguments(raw_input),
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,
@@ -1058,21 +1057,3 @@ def approval_summary(
     if details:
         summary += "\n\n" + "\n".join(details)
     return summary
-
-
-def _redact_tool_input(value: object, field_name: str = "") -> object:
-    normalized = field_name.lower().replace("-", "_")
-    if any(
-        marker in normalized
-        for marker in ("password", "passwd", "secret", "token", "api_key", "authorization")
-    ):
-        return _REDACTED
-    if isinstance(value, dict):
-        return {str(key): _redact_tool_input(item, str(key)) for key, item in list(value.items())[:30]}
-    if isinstance(value, list):
-        return [_redact_tool_input(item) for item in value[:30]]
-    if isinstance(value, str):
-        return scrub_sensitive(value)[0]
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    return str(value)

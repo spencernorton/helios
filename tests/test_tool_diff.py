@@ -8,6 +8,8 @@ rendering rather than show an empty diff.
 
 from __future__ import annotations
 
+import re
+
 from helios.backend.tool_diff import MAX_DIFF_CHARS, edit_diff, edit_path
 
 
@@ -85,8 +87,24 @@ def test_an_oversized_diff_says_so() -> None:
     )
 
     assert diff is not None
-    assert diff.endswith("… (diff truncated)")
-    assert len(diff) <= MAX_DIFF_CHARS + len("\n… (diff truncated)")
+    shown, _, note = diff.rpartition("\n… ")
+    assert len(shown) == MAX_DIFF_CHARS
+    assert re.fullmatch(r"[\d,]+ more characters not shown", note)
+
+
+def test_an_approval_can_ask_for_more_of_the_diff() -> None:
+    content = "\n".join(f"line {i}" for i in range(1000))
+    diff = edit_diff("Write", {"file_path": "big.py", "content": content}, 20_000)
+
+    assert diff is not None
+    assert diff.endswith("+line 999")
+
+
+def test_an_absolute_path_has_no_double_slash() -> None:
+    diff = edit_diff("Edit", {"file_path": "/srv/a.py", "old_string": "x", "new_string": "y"})
+
+    assert diff is not None
+    assert diff.startswith("--- a/srv/a.py\n+++ b/srv/a.py\n")
 
 
 def test_edit_path_prefers_file_path_then_notebook_path() -> None:

@@ -100,7 +100,7 @@ from helios.backend.project_perms import (
     execution_mode_restriction_reason,
 )
 from helios.backend import browser_tools, model_catalog
-from helios.backend.sensitive_text import REDACTED, scrub_sensitive
+from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
 from helios.backend.rate_limits import claude_rate_limit
 from helios.backend.process.streaming import (  # noqa: F401 — re-exported names
     Block as _Block,
@@ -1759,6 +1759,9 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         self.emit(
             "question-asked",
             {
+                "presentation": "plan-review",
+                "feedback": "Keep planning",
+                "suggested": "Approve plan",
                 "allowOther": True,
                 "requireExplicitChoice": True,
                 "caption": (f"Saved to {plan_path}" if plan_path else ""),
@@ -1771,9 +1774,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                     {
                         "header": "Plan review",
                         "question": (
-                            "Claude proposes this plan. Approving starts the "
-                            "implementation; choose Other to say what should "
-                            "change."
+                            "Claude proposes this plan. Approve it to start the "
+                            "work, or say what should change."
                         ),
                         "multiSelect": False,
                         "allowOther": True,
@@ -3593,7 +3595,7 @@ def _approval_detail(tool_name: str, raw_input: object) -> dict | None:
         try:
             from helios.backend.tool_diff import edit_diff
 
-            diff = edit_diff(tool_name, raw_input)
+            diff = edit_diff(tool_name, raw_input, _DETAIL_CHARS)
         except ImportError:
             diff = None
         if diff:
@@ -3604,12 +3606,15 @@ def _approval_detail(tool_name: str, raw_input: object) -> dict | None:
             or raw_input.get("new_source")
         )
         if isinstance(text, str) and text:
-            return {"kind": "code", "title": path, "text": text[:_DETAIL_CHARS]}
+            left_out = len(text) - _DETAIL_CHARS
+            note = f"\n… {left_out:,} more characters not shown" if left_out > 0 else ""
+            return {"kind": "code", "title": path, "text": text[:_DETAIL_CHARS] + note}
         return None
     if tool_name == "Bash":
         command = raw_input.get("command")
         if isinstance(command, str) and ("\n" in command or len(command) > 160):
-            return {"kind": "code", "title": "Command", "text": command[:_DETAIL_CHARS]}
+            # Never cut: a hidden tail would be approved unseen.
+            return {"kind": "code", "title": "Command", "text": command}
     return None
 
 
@@ -3649,7 +3654,7 @@ def _tool_approval_summary(tool_name: str, raw_input: object) -> str:
     if not details and raw_input:
         try:
             rendered = json.dumps(
-                _redact_tool_input(raw_input),
+                redact_arguments(raw_input),
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,
@@ -3661,27 +3666,6 @@ def _tool_approval_summary(tool_name: str, raw_input: object) -> str:
     if details:
         summary += "\n\n" + "\n".join(details)
     return summary
-
-
-def _redact_tool_input(value: object, field_name: str = "") -> object:
-    normalized = field_name.lower().replace("-", "_")
-    if any(
-        marker in normalized
-        for marker in ("password", "passwd", "secret", "token", "api_key", "authorization")
-    ):
-        return REDACTED
-    if isinstance(value, dict):
-        return {
-            str(key): _redact_tool_input(item, str(key))
-            for key, item in list(value.items())[:30]
-        }
-    if isinstance(value, list):
-        return [_redact_tool_input(item) for item in value[:30]]
-    if isinstance(value, str):
-        return scrub_sensitive(value)[0]
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    return str(value)
 
 
 # ── Process-signal helpers ───────────────────────────────────────────────

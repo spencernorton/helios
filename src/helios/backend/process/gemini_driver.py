@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import gi
@@ -282,23 +283,19 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
         *,
         _reuse_execution_attempt: bool = False,
     ) -> MessageDelivery:
+        refuse = partial(self._refuse, reserved=_reuse_execution_attempt)
         if not self.is_running or not self._proc or not self._proc.stdin or self._stopped:
-            self.emit("error", "Google process is not running. Sign in with `agy` in a terminal.")
-            return MessageDelivery("rejected")
+            return refuse("Google process is not running. Sign in with `agy` in a terminal.")
         if self._accounting_failed:
-            self.emit("error", "Helios could not verify Google accounting. New Work remains blocked.")
-            return MessageDelivery("rejected")
+            return refuse("Helios could not verify Google accounting. New Work remains blocked.")
         if self.is_busy and self._startup_pending_text is None:
-            self.emit("error", "Google is still processing the current turn.")
-            return MessageDelivery("rejected")
+            return refuse("Google is still processing the current turn.")
         if not self._session_id:
             if self._startup_pending_text is not None:
-                self.emit("error", "Google is still preparing this session.")
-                return MessageDelivery("rejected")
+                return refuse("Google is still preparing this session.")
             reason = self._execution_block_reason()
             if reason:
-                self.emit("error", reason)
-                return MessageDelivery("rejected")
+                return refuse(reason)
             try:
                 # Recheck routing before each turn, including queued turns.
                 google_subscription_env()
@@ -306,48 +303,39 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                 if pre_prepared.carryover_images:
                     google_wire_text(pre_prepared.text, carryover=pre_prepared.carryover_images)
             except OSError:
-                self.emit("error", "Helios could not stage visual context for Google. The message was not sent.")
-                return MessageDelivery("rejected")
+                return refuse("Helios could not stage visual context for Google. The message was not sent.")
             except RequiredPromptContextError as exc:
-                self.emit("error", exc.user_message)
-                return MessageDelivery("rejected")
+                return refuse(exc.user_message)
             except ValueError as exc:
-                self.emit("error", str(exc))
-                return MessageDelivery("rejected")
+                return refuse(str(exc))
             admission_error = self._begin_execution_attempt(
                 reuse_existing=_reuse_execution_attempt
             )
             if admission_error:
-                self.emit("error", admission_error)
-                return MessageDelivery("rejected")
+                return refuse(admission_error)
             self._startup_pending_text = text
             self._is_busy = True
             self._touch_activity()
             return MessageDelivery("pending")
         reason = self._execution_block_reason()
         if reason:
-            self.emit("error", reason)
-            return MessageDelivery("rejected")
+            return refuse(reason)
         try:
             # Recheck routing before each turn, including queued turns.
             google_subscription_env()
             prepared = self._prepare_prompt_context(text)
             wire_text = google_wire_text(prepared.text, carryover=prepared.carryover_images)
         except OSError:
-            self.emit("error", "Helios could not stage visual context for Google. The message was not sent.")
-            return MessageDelivery("rejected")
+            return refuse("Helios could not stage visual context for Google. The message was not sent.")
         except RequiredPromptContextError as exc:
-            self.emit("error", exc.user_message)
-            return MessageDelivery("rejected")
+            return refuse(exc.user_message)
         except ValueError as exc:
-            self.emit("error", str(exc))
-            return MessageDelivery("rejected")
+            return refuse(str(exc))
         reason = self._begin_execution_attempt(
             reuse_existing=_reuse_execution_attempt
         )
         if reason:
-            self.emit("error", reason)
-            return MessageDelivery("rejected")
+            return refuse(reason)
         attempt_id = self.execution_attempt_id
         if not self._record_execution_dispatch(ExecutionDispatchEvidence(
                 wire_prompt_text=wire_text, provider_request_key=attempt_id,
@@ -357,13 +345,8 @@ class GeminiCliDriver(EffortPolicyMixin, AcknowledgedDeliveryMixin, GObject.Obje
                     if prepared.pending_capsule is not None
                     else None
                 ))):
-            released = self._finish_execution_with_evidence(ExecutionTerminalEvidence(
-                evidence_type="local_abort", status="aborted", reason_code="local_abort", queue_disposition="restored"))
-            if released:
-                self.emit("error", "Helios could not persist the Google dispatch. The message was not sent.")
-            else:
-                self._hold_accounting_failure("Helios could not close the unsent Google reservation. This Work remains blocked.")
-            return MessageDelivery("rejected")
+            return self._refuse(
+                "Helios could not persist the Google dispatch. The message was not sent.", reserved=True)
         self._is_busy = True
         self._accepted = False
         self._accepted_turn_id = ""
