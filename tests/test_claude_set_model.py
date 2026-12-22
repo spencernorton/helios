@@ -168,12 +168,14 @@ def test_set_model_same_value_is_a_synchronous_success():
     assert writes == []
 
 
-def test_set_model_second_change_refused_while_pending():
+@pytest.mark.parametrize("second", ["claude-b", "claude-old"])
+def test_set_model_second_change_refused_while_pending(second):
+    """The model that Claude is about to leave counts as another one as well."""
     driver, writes = _live_driver(model="claude-old")
     driver.set_model("claude-a")
     details: list[str] = []
     accepted = driver.set_model(
-        "claude-b", lambda ok, detail="": details.append(detail)
+        second, lambda ok, detail="": details.append(detail)
     )
     assert not accepted
     assert details == ["another model change is pending"]

@@ -459,7 +459,8 @@ def test_round_pause_returns_queued_drafts_before_the_next_send(bound_driver, mo
         _chat_toolbar=SimpleNamespace(
             set_busy=lambda _busy: None, set_session_tokens=lambda *_tokens: None,
         ),
-        _remember_activity=lambda *args: None, _activity=SimpleNamespace(clear=lambda: None),
+        _remember_activity=lambda *args: None,
+        _activity=SimpleNamespace(clear=lambda: None, set_activity=lambda *_args: None),
         _sessions=SimpleNamespace(reload=lambda **kwargs: None),
     )
     first = driver.queue_user_text("first queued draft")

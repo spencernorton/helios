@@ -18,6 +18,7 @@ from gi.repository import GLib, Gtk  # noqa: E402
 if not Gtk.init_check():
     pytest.skip("GTK display unavailable", allow_module_level=True)
 
+from helios import main_window  # noqa: E402
 from helios.backend import (  # noqa: E402
     conversation_perms,
     model_catalog,
@@ -613,7 +614,6 @@ def test_a_waiting_switch_lets_the_driver_send_its_next_message_first(tmp_path, 
     win._remember_activity = lambda *_a: None
     win._chat_toolbar.set_session_tokens = lambda *_a: None
     win._activity.set_activity = lambda *_a: None
-    win._after_queued_send = lambda d: MainWindow._after_queued_send(win, d)
     try:
         drv = win._driver
         drv.is_busy = True
@@ -635,6 +635,601 @@ def test_a_waiting_switch_lets_the_driver_send_its_next_message_first(tmp_path, 
         assert sent_on_new_model == [("gpt-6.1-sol", "for the next model")]
     finally:
         store.close()
+
+
+_KIMI, _KIMI_OTHER = "kimi-code/k3.1-pro", "kimi-code/kimi-for-coding"
+
+
+def _confirms_later(drv, changes: list) -> None:
+    """Claude, Muse and Kimi confirm a model in a later frame, and take one change at a time."""
+    def set_model(model, callback):
+        if changes:
+            callback(False, "another model change is pending")
+            return False
+
+        def confirm(ok: bool) -> None:
+            drv.model = model if ok else drv.model
+            callback(ok, "")
+            _pump_gtk()
+
+        changes.append(confirm)
+        return True
+
+    drv.set_model = set_model
+
+
+def _waiting_window(tmp_path, texts=("two", "three"), **start):
+    """A chat whose model was changed during a turn, with messages typed after that.
+    They go through the window's own admission, not the harness's."""
+    win, store, coord, transcript, composer, _toasts, _sent = _make_switch_window_harness(
+        tmp_path, **(start or dict(initial_model=_KIMI, initial_provider="kimi", initial_sid="kimi-1")))
+    sent: list[tuple[str, str]] = []
+    changes: list = []
+
+    def capture(drv, text, _dispatch) -> None:
+        drv.is_busy = True
+        sent.append((drv.model, text))
+
+    def start_chat() -> bool:
+        if win._driver is None:
+            win._bind_visible_driver(_FakeDriver(win._selected_provider(), win._model, "new-1"))
+        return True
+
+    win._restore_in_flight = False
+    win._refresh_openrouter_credits = lambda **_kw: None
+    win._remember_activity = lambda *_a: None
+    win._chat_toolbar.set_session_tokens = lambda *_a: None
+    win._activity.set_activity = lambda *_a: None
+    win._ensure_driver = start_chat
+    win._capture_checkpoint = capture
+    win._execution_change_pending_for = lambda d: MainWindow._execution_change_pending_for(win, d)
+    win._restore_blocked_execution_send = lambda t: MainWindow._restore_blocked_execution_send(win, t)
+    win._on_composer_send = lambda _c, text: MainWindow._on_composer_send(win, composer, text)
+    win._on_composer_stop = lambda: MainWindow._on_composer_stop(win)
+    win._apply_model_choice = lambda model, **kw: MainWindow._apply_model_choice(win, model, **kw)
+    _confirms_later(win._driver, changes)
+    win._driver.is_busy = True
+
+    def finish_turn(**result) -> None:
+        win._driver.is_busy = False
+        MainWindow._on_turn_result(win, win._driver, {"subtype": "success", **result})
+        _pump_gtk()
+
+    def waiting() -> list[str]:
+        return [t for _q, t in win._pending_model_switch.queued_items] if win._pending_model_switch else []
+
+    return types.SimpleNamespace(
+        win=win, store=store, coord=coord, transcript=transcript, composer=composer, sent=sent, changes=changes,
+        finish_turn=finish_turn, waiting=waiting,
+        type_messages=lambda: [win._on_composer_send(composer, t) for t in texts])
+
+
+@pytest.mark.parametrize("case", ["confirmed", "refused", "stopped", "another change", "restarted", "exited"])
+def test_messages_wait_until_the_provider_confirms_the_model(tmp_path, monkeypatch, case):
+    """The first came back to the composer and the second stayed in the driver's queue for good."""
+    from gi.repository import Gdk
+
+    w = _waiting_window(tmp_path)
+    try:
+        drv = w.win._driver
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        assert w.waiting() == ["two", "three"] and len(w.transcript._queued_rows) == 2
+        assert not w.sent and not drv.queued_messages() and w.composer.text == "draft in progress"
+
+        if case == "stopped":
+            assert MainWindow._on_window_key(w.win, None, Gdk.KEY_Escape, 0, 0) and drv.stopped
+        elif case == "another change":
+            w.win._permission_changes = {drv: object()}
+        elif case == "restarted":  # Claude did not answer in time, so its process is closed
+            drv.end_input()
+            drv.execution_restart_required = True
+        w.win._teardown_driver = w.win._forget_driver = lambda _drv: w.win._bind_visible_driver(None)
+        if case == "exited":  # Muse gives no answer then
+            for name in ("_probe_orphaned_attempts_async", "_reset_observed_agent_activity"):
+                monkeypatch.setattr(MainWindow, name, lambda *_a: None)
+            MainWindow._on_driver_exited(w.win, drv, 0)
+        else:
+            w.changes.pop()(case not in ("refused", "restarted"))
+
+        assert w.win._pending_model_switch is None
+        assert w.win._model == (_KIMI if case == "refused" else _KIMI_OTHER)
+        if case in ("confirmed", "restarted"):
+            assert w.sent == [(_KIMI_OTHER, "two")] and w.composer.text == "draft in progress"
+            assert [t for _q, t in w.win._driver.queued_messages()] == ["three"]
+            assert len(w.transcript._queued_rows) == 1 and (w.win._driver is drv) == (case == "confirmed")
+        else:
+            assert not w.sent and not drv.queued_messages() and not w.transcript._queued_rows
+            assert w.composer.text == "two\n\nthree\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+def test_no_message_waits_behind_one_that_was_refused(tmp_path):
+    """GPT takes a model at once, and an open permission change still refuses the message."""
+    w = _waiting_window(tmp_path)
+    try:
+        drv = w.win._driver
+        drv.set_model = lambda _model, callback: callback(True, "") or True
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.win._permission_changes = {drv: object()}
+        w.finish_turn()
+        assert w.win._pending_model_switch is None and not w.sent
+        assert not drv.queued_messages() and not w.transcript._queued_rows
+        assert w.composer.text == "two\n\nthree\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_messages_wait_for_the_model_of_a_provider_that_is_still_live(tmp_path, confirmed):
+    w = _waiting_window(tmp_path, initial_model="gpt-6.1-sol", initial_provider="openai", initial_sid="gpt-1")
+    try:
+        win, work_id = w.win, w.win._next_chat.work_id
+
+        def add(session_id: str) -> _FakeDriver:
+            drv = _FakeDriver("kimi", _KIMI, session_id)
+            drv._cwd = drv.cwd
+            tag_driver(drv, w.coord.bind_participant(work_id, "kimi", native_id="kimi-1", model=_KIMI))
+            win._driver_manager.handlers[drv] = [1]
+            _confirms_later(drv, w.changes)
+            return drv
+
+        live = add("kimi-1")
+        w.coord.select_lead(work_id, "openai")
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        assert win._driver is live and w.waiting() == ["two", "three"] and not w.sent
+
+        def respawn() -> bool:
+            if win._driver is None:
+                win._bind_visible_driver(add("kimi-1"))
+                win._driver.model = win._model
+            return True
+
+        win._ensure_driver = respawn
+        w.changes.pop()(confirmed)
+        assert (win._driver is live) is confirmed and live.ended_input is not confirmed
+        assert w.sent == [(_KIMI_OTHER, "two")] and [t for _q, t in win._driver.queued_messages()] == ["three"]
+        assert w.composer.text == "draft in progress"
+    finally:
+        w.store.close()
+
+
+def test_another_model_chosen_while_messages_wait_is_a_new_switch(tmp_path):
+    """A provider can begin a turn by itself before it confirms the model."""
+    w = _waiting_window(tmp_path, texts=("two",))
+    try:
+        drv = w.win._driver
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        drv.is_busy = True
+        w.changes.pop()(True)
+        assert w.waiting() == ["two"] and not w.sent
+
+        MainWindow._apply_model_choice(w.win, _KIMI)
+        w.finish_turn()
+        assert w.waiting() == ["two"] and not w.sent
+        w.changes.pop()(True)
+        assert w.sent == [(_KIMI, "two")] and w.win._pending_model_switch is None
+    finally:
+        w.store.close()
+
+
+def test_a_switch_completes_after_a_provider_that_is_still_busy_at_the_result(tmp_path):
+    """OpenRouter reports the end of a turn before it lets go of it."""
+    w = _waiting_window(tmp_path, texts=("two",),
+                        initial_model="openrouter:z-ai/glm-5", initial_provider="openrouter", initial_sid="or-1")
+    try:
+        drv = w.win._driver
+        MainWindow._apply_model_choice(w.win, _KIMI)
+        w.type_messages()
+        MainWindow._on_turn_result(w.win, drv, {"subtype": "success"})
+        drv.is_busy = False
+        _pump_gtk()
+        assert w.win._pending_model_switch is None and w.win._driver is not drv
+        assert w.sent == [(_KIMI, "two")]
+    finally:
+        w.store.close()
+
+
+def test_a_driver_that_empties_its_queue_after_the_turn_sends_nothing_too_early(tmp_path):
+    """GPT does that right after the result, while the first message waits for its checkpoint."""
+    w = _waiting_window(tmp_path, initial_model="gpt-6.1-sol", initial_provider="openai", initial_sid="gpt-1")
+    try:
+        drv = w.win._driver
+        drv.set_model = lambda _model, callback: callback(True, "") or True
+        w.win._capture_checkpoint = lambda d, text, _dispatch: MainWindow._begin_checkpoint_dispatch(w.win, d, text)
+        MainWindow._apply_model_choice(w.win, "gpt-6-luna")
+        w.type_messages()
+        drv.is_busy = False
+        MainWindow._on_turn_result(w.win, drv, {"subtype": "success"})
+        assert not drv.queued_messages()  # the driver would send this one now
+        _pump_gtk()
+        assert MainWindow._checkpoint_dispatch_for(w.win, drv).text == "two"
+        assert [t for _q, t in drv.queued_messages()] == ["three"]
+    finally:
+        w.store.close()
+
+
+def test_another_result_does_not_send_messages_before_the_model_is_confirmed(tmp_path):
+    """Claude reports finished background tasks right after the turn, or at any later time."""
+    w = _waiting_window(tmp_path)
+    try:
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.win._driver.is_busy = False
+        MainWindow._on_turn_result(w.win, w.win._driver, {"subtype": "success"})
+        for _ in range(2):
+            w.finish_turn()
+            assert w.waiting() == ["two", "three"] and not w.sent and len(w.changes) == 1
+        w.changes.pop()(True)
+        assert w.sent == [(_KIMI_OTHER, "two")] and w.composer.text == "draft in progress"
+        assert [t for _q, t in w.win._driver.queued_messages()] == ["three"]
+    finally:
+        w.store.close()
+
+
+def test_a_pause_returns_the_messages_for_another_model(tmp_path, monkeypatch):
+    """OpenRouter pauses so that the user can decide. Nothing goes out by itself."""
+    w = _waiting_window(tmp_path, initial_model="openrouter:z-ai/glm-5", initial_provider="openrouter", initial_sid="or-1")
+    try:
+        drv, other = w.win._driver, "deepseek/deepseek-chat"
+        monkeypatch.setattr(main_window, "OpenRouterDriver", _FakeDriver)
+        drv.set_model = lambda _model, callback: callback(True, "") or True
+        MainWindow._apply_model_choice(w.win, other)
+        w.type_messages()
+        drv.is_busy = False
+        MainWindow._on_turn_result(w.win, drv, {"subtype": "success", "stop_reason": "tool_round_limit"})
+        assert not w.waiting()  # already: a message typed now ends the pause for those that still wait
+        _pump_gtk()
+        assert w.win._pending_model_switch is None and w.win._model == other
+        assert not w.sent and not drv.queued_messages() and not w.transcript._queued_rows
+        assert w.composer.text == "two\n\nthree\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("ends", ["exited", "error"])
+def test_messages_return_in_order_when_the_provider_fails(tmp_path, monkeypatch, ends):
+    """A turn that an exit cut off stays recorded as running, and the switch waited for its end for good."""
+    w = _waiting_window(tmp_path)
+    try:
+        win, drv, work_id = w.win, w.win._driver, w.win._next_chat.work_id
+        for name in ("_probe_orphaned_attempts_async", "_reset_observed_agent_activity", "_sync_stuck_attempt_banner"):
+            monkeypatch.setattr(MainWindow, name, lambda *_a: None)
+        for name in ("_return_native_pending_user", "_return_identity_pending_user"):
+            setattr(win, name, getattr(MainWindow, name).__get__(win))
+        win._forget_driver = lambda _drv: win._bind_visible_driver(None)
+        win._work_is_executing = lambda wid: MainWindow._work_is_executing(win, wid)
+        win._identity_pending_user = {id(drv): (drv, "one")}  # Kimi has not taken it yet
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        drv.is_busy = False
+        if ends == "error":
+            MainWindow._on_driver_error(win, drv, "Sign in first.")
+        else:
+            kimi = w.coord.participant(work_id, "kimi")
+            w.store.start_execution_attempt(work_id, kimi.participant_id, provider="kimi",
+                                            expected_participant_generation=kimi.generation)
+            MainWindow._on_driver_exited(win, drv, 1)
+        assert win._work_is_executing(work_id) == (ends == "exited") and win._pending_model_switch is None
+        assert not w.sent and not w.transcript._queued_rows and win._model == _KIMI_OTHER
+        assert w.composer.text == "one\n\ntwo\n\nthree\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("refused_by", ["Helios", "driver", "busy driver"])
+def test_a_refused_message_returns_ahead_of_those_for_another_model(tmp_path, monkeypatch, refused_by):
+    """No turn begins then, and the switch waited for its result for good."""
+    from helios.backend.process.message_queue import MessageDelivery
+
+    w = _waiting_window(tmp_path)
+    try:
+        win, drv, captured, block = w.win, w.win._driver, [], []
+        monkeypatch.setattr(MainWindow, "_execution_guard_for_driver", lambda *_a: "".join(block))
+        win._capture_checkpoint = lambda d, text, dispatch: captured.append(
+            (MainWindow._begin_checkpoint_dispatch(win, d, text), dispatch))
+        win._identity_pending_user, drv.is_busy = {}, False
+        win._on_composer_send(w.composer, "one")
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        assert w.waiting() == ["two", "three"]
+
+        drv.send_user_text = lambda _text: MessageDelivery("rejected")
+        drv.is_busy = refused_by == "busy driver"  # it began a turn by itself
+        block.extend(["The budget is spent."] if refused_by == "Helios" else [])
+        generation, dispatch = captured.pop()
+        MainWindow._checkpoint_captured(win, drv, generation, "", None, dispatch)
+        assert w.composer.text == "one\n\ntwo\n\nthree\n\ndraft in progress"
+        if drv.is_busy:
+            w.finish_turn()
+        assert win._pending_model_switch is None and win._model == _KIMI_OTHER
+        assert not w.sent and not captured and not w.transcript._queued_rows
+    finally:
+        w.store.close()
+
+
+def test_a_compaction_ends_the_wait_as_well(tmp_path):
+    """GPT reports no result for one, and the switch waited for good."""
+    w = _waiting_window(tmp_path, initial_model="gpt-6.1-sol", initial_provider="openai", initial_sid="gpt-1")
+    try:
+        drv = w.win._driver
+        drv.set_model = lambda _model, callback: callback(True, "") or True
+        w.win._chat_toolbar.note_compaction = lambda *_a: None
+        MainWindow._apply_model_choice(w.win, "gpt-6-luna")
+        w.type_messages()
+        drv.is_busy = False
+        MainWindow._on_context_compacted(w.win, drv, {"trigger": "manual"})
+        _pump_gtk()
+        assert w.win._pending_model_switch is None and [text for _model, text in w.sent] == ["two"]
+        assert [t for _q, t in drv.queued_messages()] == ["three"]
+    finally:
+        w.store.close()
+
+
+def test_the_next_message_ends_a_wait_that_nothing_else_ends(tmp_path):
+    """A turn cut off by a crash blocks the chat until it is released, which reports no result."""
+    w = _waiting_window(tmp_path)
+    try:
+        win, work_id = w.win, w.win._next_chat.work_id
+        win._work_is_executing = lambda wid: MainWindow._work_is_executing(win, wid)
+        kimi = w.coord.participant(work_id, "kimi")
+        cut_off = w.store.start_execution_attempt(work_id, kimi.participant_id, provider="kimi",
+                                                  expected_participant_generation=kimi.generation)
+        win._driver.is_busy = False
+        win._driver.set_model = lambda _model, callback: callback(True, "") or True
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        win._on_composer_send(w.composer, "two")
+        _pump_gtk()
+        assert w.waiting() == ["two"] and not w.sent
+        w.store.finish_execution_attempt(cut_off.attempt_id, status="aborted", terminal_reason="released")
+        win._on_composer_send(w.composer, "three")
+        _pump_gtk()
+        assert win._pending_model_switch is None and [text for _model, text in w.sent] == ["two"]
+        assert [t for _q, t in win._driver.queued_messages()] == ["three"]
+    finally:
+        w.store.close()
+
+
+def test_a_switch_does_not_overtake_a_message_in_its_checkpoint(tmp_path):
+    """Claude can report a finished background task at that moment."""
+    w = _waiting_window(tmp_path, texts=("two",))
+    try:
+        win, drv = w.win, w.win._driver
+        win._capture_checkpoint = lambda d, text, _dispatch: MainWindow._begin_checkpoint_dispatch(win, d, text)
+        drv.is_busy = False
+        win._on_composer_send(w.composer, "one")
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        assert w.waiting() == ["two"] and not w.changes and drv.queue_held
+        assert MainWindow._checkpoint_dispatch_for(win, drv).text == "one"
+
+        drv.is_busy = True  # Claude reads that task's result, and an error returns what it has not taken
+        MainWindow._on_driver_error(win, drv, "an error")
+        assert w.composer.text == "one\n\ntwo\n\ndraft in progress" and not w.waiting()
+    finally:
+        w.store.close()
+
+
+def test_a_typed_model_command_keeps_the_messages_that_wait(tmp_path, monkeypatch):
+    """The composer clears itself once the command has run."""
+    from helios.widgets.composer import Composer
+
+    w = _waiting_window(tmp_path)
+    try:
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        monkeypatch.setattr(MainWindow, "_execute_in_place_model_switch", lambda *_a, **_kw: False)
+        composer = w.win._composer = Composer()
+        composer.connect("send", lambda _c, model: MainWindow._apply_model_choice(w.win, model))
+        composer.set_text("gpt-6.1-sol")
+        composer._submit()
+        _pump_gtk()
+        assert w.win._pending_model_switch is None and composer.current_text() == "two\n\nthree"
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("answer", ["confirmed", "refused", "timed out"])
+@pytest.mark.parametrize("choice", [_KIMI_OTHER, _KIMI, "kimi-code/k3", "gpt-6.1-sol"])
+def test_another_choice_while_the_provider_has_yet_to_answer(tmp_path, choice, answer):
+    """A provider takes one change at a time, and Claude said yes to the model that it was about to leave."""
+    w = _waiting_window(tmp_path)
+    try:
+        win, drv, work_id = w.win, w.win._driver, w.win._next_chat.work_id
+        win._teardown_driver = lambda d: d.end_input() or (win._driver is d and win._bind_visible_driver(None))
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        MainWindow._apply_model_choice(win, choice)
+        _pump_gtk()
+        new, legs = win._driver, w.coord.list_work_legs(work_id)
+        if choice == "gpt-6.1-sol":  # that one need not wait
+            assert win._pending_model_switch is None and new is not drv and w.sent == [(choice, "two")]
+        else:
+            assert w.waiting() == ["two", "three"] and not w.sent and new is drv
+        drv.execution_restart_required = answer == "timed out"  # Claude after ten seconds
+        w.changes.pop()(answer == "confirmed")
+        if choice == "gpt-6.1-sol":
+            assert win._driver is new and w.coord.list_work_legs(work_id) == legs
+        elif choice != _KIMI_OTHER and answer != "timed out":
+            assert w.waiting() == ["two", "three"] and not w.sent
+            w.changes.pop()(True)
+        if (choice, answer) == (_KIMI_OTHER, "refused"):
+            assert w.composer.text == "two\n\nthree\n\ndraft in progress" and win._model == _KIMI and not w.sent
+            return
+        assert win._pending_model_switch is None and win._model == choice and not w.changes
+        assert w.sent == [(choice, "two")] and w.composer.text == "draft in progress"
+        assert [t for _q, t in win._driver.queued_messages()] == ["three"]
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("during_a_turn", [True, False])
+def test_a_choice_reversed_before_the_answer_is_the_model_in_use(tmp_path, during_a_turn):
+    """The provider refused the second change, and its yes to the first one passed unnoticed."""
+    w = _waiting_window(tmp_path)
+    try:
+        win, drv = w.win, w.win._driver
+        drv._helios_requested_model, drv.is_busy = _KIMI, during_a_turn
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.finish_turn()
+        MainWindow._apply_model_choice(win, _KIMI)
+        _pump_gtk()
+        assert len(w.changes) == 1
+        w.changes.pop()(True)
+        w.changes.pop()(True)
+        assert drv.model == drv._helios_requested_model == win._model == _KIMI
+        assert win._pending_model_switch is None and w.composer.text == "draft in progress"
+    finally:
+        w.store.close()
+
+
+def test_two_refused_models_leave_the_one_in_use_selected(tmp_path):
+    w = _waiting_window(tmp_path)
+    try:
+        w.win._driver._helios_requested_model = _KIMI
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        MainWindow._apply_model_choice(w.win, "kimi-code/k3")
+        _pump_gtk()
+        w.changes.pop()(False)
+        w.changes.pop()(False)
+        assert w.win._model == _KIMI and w.composer.text == "two\n\nthree\n\ndraft in progress" and not w.sent
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("choice", [_KIMI, _KIMI_OTHER])
+def test_only_the_model_in_use_ends_the_wait(tmp_path, choice):
+    """A provider can begin a turn by itself during a change. Helios then took the model before
+    the change, or the one that was yet to be confirmed, for the one in use."""
+    w = _waiting_window(tmp_path, texts=("two",))
+    try:
+        win, drv = w.win, w.win._driver
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        if choice == _KIMI_OTHER:
+            w.type_messages()
+        w.finish_turn()
+        drv.is_busy = True
+        if choice == _KIMI:
+            MainWindow._apply_model_choice(win, "gpt-6.1-sol")
+            w.changes.pop()(True)
+            w.type_messages()
+        MainWindow._apply_model_choice(win, choice)
+        assert w.waiting() == ["two"] and not drv.queued_messages()
+        w.finish_turn()
+        w.changes.pop()(True)
+        assert w.sent == [(choice, "two")] and win._model == choice and win._pending_model_switch is None
+    finally:
+        w.store.close()
+
+
+def test_a_stop_before_the_answer_keeps_the_last_choice(tmp_path):
+    """The button showed that model while the provider went on with the one before it."""
+    from gi.repository import Gdk
+
+    w = _waiting_window(tmp_path)
+    try:
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        w.finish_turn()
+        MainWindow._apply_model_choice(w.win, _KIMI)
+        assert MainWindow._on_window_key(w.win, None, Gdk.KEY_Escape, 0, 0)
+        w.changes.pop()(True)
+        w.changes.pop()(True)
+        assert w.win._driver.model == w.win._model == _KIMI and w.win._pending_model_switch is None
+        assert w.composer.text == "two\n\nthree\n\ndraft in progress" and not w.sent
+    finally:
+        w.store.close()
+
+
+def test_a_message_typed_after_a_stop_is_sent(tmp_path):
+    """The stop returned what was typed before it, and a later message came back as well."""
+    from gi.repository import Gdk
+
+    w = _waiting_window(tmp_path, texts=("two",))
+    try:
+        w.win._driver.stop = lambda: None  # its turn takes a moment to end
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        assert MainWindow._on_window_key(w.win, None, Gdk.KEY_Escape, 0, 0)
+        w.win._on_composer_send(w.composer, "three")
+        w.finish_turn()
+        w.changes.pop()(True)
+        assert w.sent == [(_KIMI_OTHER, "three")] and w.composer.text == "two\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+def test_a_model_confirmed_while_another_chat_is_open_is_recorded(tmp_path):
+    w = _waiting_window(tmp_path)
+    try:
+        w.win._driver.is_busy = False
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.win._bind_visible_driver(None)
+        w.changes.pop()(True)
+        assert w.coord.list_work_legs(w.win._next_chat.work_id)[-1].model == _KIMI_OTHER
+    finally:
+        w.store.close()
+
+
+def test_going_back_to_the_first_model_loses_nothing_without_a_process(tmp_path):
+    """A turn that a crash cut off blocks the chat, which has no driver that could queue the messages."""
+    w = _waiting_window(tmp_path)
+    try:
+        w.win._driver, w.win._work_is_executing = None, lambda _wid: True
+        MainWindow._apply_model_choice(w.win, _KIMI_OTHER)
+        w.type_messages()
+        assert w.waiting() == ["two", "three"]
+        MainWindow._apply_model_choice(w.win, _KIMI)
+        _pump_gtk()
+        assert w.win._pending_model_switch is None and w.win._model == _KIMI and not w.transcript._queued_rows
+        assert w.composer.text == "two\n\nthree\n\ndraft in progress"
+    finally:
+        w.store.close()
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize("stop", ["Escape", "Emergency Stop"])
+def test_every_stop_returns_the_messages_to_the_chat_on_screen(tmp_path, monkeypatch, stop, running):
+    """A model used earlier in this chat can still have a process, which may come first. One
+    that a crash cut off has none. GPT keeps a message that is on its way if none is put before it."""
+    from gi.repository import Gdk
+
+    w = _waiting_window(tmp_path)
+    try:
+        win, drv, earlier, given = w.win, w.win._driver, _FakeDriver("anthropic", "opus", "claude-1"), []
+        earlier._helios_work_id = drv._helios_work_id
+        recover = MainWindow._recover_driver_for_cancellation
+        monkeypatch.setattr(MainWindow, "_recover_driver_for_cancellation", lambda win, d, **kw: (
+            given.append(kw["leading_texts"]), recover(win, d, **kw)))
+        MainWindow._apply_model_choice(win, _KIMI_OTHER)
+        w.type_messages()
+        if running:
+            drv.queue_user_text("typed into a dialog")  # this goes out before the switch
+        else:
+            win._driver = None
+        if stop == "Emergency Stop":
+            win._driver_manager.drivers_for_shutdown = lambda: [earlier, drv] if running else []
+            win._driver_manager.stop_driver = lambda *_a, **_kw: None
+            MainWindow._on_emergency_stop_all(win)
+        else:
+            assert MainWindow._on_window_key(win, None, Gdk.KEY_Escape, 0, 0)
+        first = "typed into a dialog\n\n" if running else ""
+        assert w.composer.text == first + "two\n\nthree\n\ndraft in progress" and not w.waiting()
+        assert given == ([(), ()] if stop == "Emergency Stop" and running else [])
+    finally:
+        w.store.close()
 
 
 def test_window_goal_fails_closed_when_continuity_context_cannot_compile(tmp_path):

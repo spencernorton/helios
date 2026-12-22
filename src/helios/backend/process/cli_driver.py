@@ -1388,7 +1388,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
             self._notify_execution_callback(callback, False, "unknown model")
             return False
         model = model.strip()
-        if model == self._model:
+        if model == self._model and not self._model_change_pending:
             self._notify_execution_callback(callback, True)
             return True
         if self._busy:

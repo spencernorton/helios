@@ -60,6 +60,8 @@ class _PendingModelSwitch:
     source_driver: object = None
     queued_items: list[tuple[int, str]] = field(default_factory=list)
     stop_requested: bool = False
+    # The switch is made; its messages wait for the provider to confirm the model.
+    applied: bool = False
 
 
 class WindowModelsMixin:
@@ -976,6 +978,7 @@ class WindowModelsMixin:
         pending = getattr(self, "_pending_model_switch", None)
         if pending is None:
             return False
+        pending.stop_requested = False  # a stop returned what was typed before it
         qid = _mw().MainWindow._next_pending_switch_qid(self)
         pending.queued_items.append((qid, text))
         self._transcript.append_queued(
@@ -983,7 +986,16 @@ class WindowModelsMixin:
             text,
             _mw().MainWindow._make_pending_switch_remover(self),
         )
+        # Not every turn reports its end. A chat must not swallow what is typed later.
+        GLib.idle_add(_mw().MainWindow._recheck_pending_model_switch, self)
         return True
+
+    def _recheck_pending_model_switch(self) -> bool:
+        pending = getattr(self, "_pending_model_switch", None)
+        drv = getattr(pending, "source_driver", None)
+        if pending is not None and not getattr(drv, "is_busy", False):
+            _mw().MainWindow._complete_pending_model_switch_if_ready(self, drv, allow_auto_send=True)
+        return False
 
     def _drain_pending_model_switch_texts(self, *, remove_rows: bool = True) -> list[str]:
         pending = getattr(self, "_pending_model_switch", None)
@@ -998,6 +1010,14 @@ class WindowModelsMixin:
                     transcript.remove_queued(qid)
         return [text for _qid, text in items if text]
 
+    def _return_waiting_for_model(self, texts: list[str] | None = None) -> None:
+        """Put ``texts``, or all that waits for another model, before the draft."""
+        if texts is None:
+            texts = _mw().MainWindow._drain_pending_model_switch_texts(self)
+        if texts:
+            existing = self._composer.current_text().strip()
+            self._composer.set_text("\n\n".join(texts + ([existing] if existing else [])))
+
     def _stash_or_clear_pending_model_switch(self, *, keep_for_work_id: str = "") -> None:
         pending = getattr(self, "_pending_model_switch", None)
         if pending is None:
@@ -1010,7 +1030,7 @@ class WindowModelsMixin:
             drafts = getattr(self, "_drafts", None)
             if drafts is not None:
                 key = f"work:{pending.work_id}"
-                existing = drafts.take(key).strip()
+                existing = drafts.take(key, fallback_key=getattr(self, "_draft_key", "")).strip()
                 combined = texts + ([existing] if existing else [])
                 drafts.stash(key, "\n\n".join(combined))
 
@@ -1050,15 +1070,18 @@ class WindowModelsMixin:
         )
         if busy_now:
             if existing_pending is not None:
+                src_drv = existing_pending.source_driver or drv
+                # A provider may have confirmed another model since, or be about to.
+                in_use = str(getattr(src_drv, "_helios_requested_model", "") or existing_pending.from_model)
                 if (
                     new_provider == existing_pending.from_provider
-                    and new_model == existing_pending.from_model
+                    and new_model == model_catalog.canonical_model_id(in_use)
+                    and src_drv not in (getattr(self, "_model_changes", None) or {})
                 ):
                     texts = _mw().MainWindow._drain_pending_model_switch_texts(
                         self,
                         remove_rows=True,
                     )
-                    src_drv = existing_pending.source_driver or drv
                     self._pending_model_switch = None
                     if src_drv is not None and hasattr(src_drv, "queue_user_text"):
                         for text in texts:
@@ -1068,12 +1091,16 @@ class WindowModelsMixin:
                                 text,
                                 self._make_queued_remover(src_drv),
                             )
+                    else:  # not now: a typed `/model` comes from a composer that has yet to clear itself
+                        GLib.idle_add(_mw().MainWindow._return_waiting_for_model, self, texts)
                     self._toast(
                         f"Staying on {human_model_label(new_provider, new_model)}."
                     )
                     return
-                existing_pending.to_provider = new_provider
-                existing_pending.to_model = new_model
+                if (new_provider, new_model) != (existing_pending.to_provider, existing_pending.to_model):
+                    existing_pending.to_provider = new_provider
+                    existing_pending.to_model = new_model
+                    existing_pending.applied = False
                 self._toast(
                     f"Switch to {human_model_label(new_provider, new_model)} queued — "
                     "applies when this turn finishes."
@@ -1124,6 +1151,30 @@ class WindowModelsMixin:
                 f"Switch to {human_model_label(new_provider, new_model)} queued — "
                 "applies when this turn finishes."
             )
+            return
+
+        if (
+            existing_pending is None
+            and new_provider == old_provider
+            and drv in (getattr(self, "_model_changes", None) or {})
+        ):
+            # A driver takes one change at a time. This one waits for its answer to the last.
+            existing_pending = self._pending_model_switch = _PendingModelSwitch(
+                work_id=work_id,
+                from_provider=old_provider,
+                from_model=old_model,
+                to_provider=new_provider,
+                to_model=new_model,
+                source_driver=drv,
+            )
+        if existing_pending is not None:
+            # No turn runs. What the switch still keeps goes to this choice.
+            if (new_provider, new_model) != (existing_pending.to_provider, existing_pending.to_model):
+                existing_pending.to_provider = new_provider
+                existing_pending.to_model = new_model
+                existing_pending.applied = False
+            # Not now: a typed `/model` comes from a composer that has yet to clear itself.
+            GLib.idle_add(_mw().MainWindow._recheck_pending_model_switch, self)
             return
 
         _mw().MainWindow._execute_in_place_model_switch(
@@ -1272,16 +1323,18 @@ class WindowModelsMixin:
             def _restore_rejected_live_model(detail_msg: str) -> None:
                 if getattr(self, "_destroyed", False):
                     return
-                self._model = old_model
+                # ``old_model`` may be a choice that the provider has refused as well.
+                kept_model = str(getattr(drv, "_helios_requested_model", "") or old_model)
+                self._model = kept_model
                 if isinstance(getattr(self, "_provider_models", None), dict):
-                    self._provider_models[old_provider] = old_model
+                    self._provider_models[old_provider] = kept_model
                 ui_state = getattr(self, "_ui_state", None)
                 if ui_state is not None:
-                    ui_state.set("model", old_model)
+                    ui_state.set("model", kept_model)
                 toolbar = getattr(self, "_chat_toolbar", None)
                 if toolbar is not None:
-                    toolbar.set_model(old_model)
-                    toolbar.set_context_model(old_model)
+                    toolbar.set_model(kept_model)
+                    toolbar.set_context_model(kept_model)
                 self._sync_effort_sensitivity()
                 sfx = f" ({detail_msg})" if detail_msg else ""
                 self._toast(f"Could not switch live session to {label}{sfx}.")
@@ -1299,6 +1352,8 @@ class WindowModelsMixin:
                     path="live",
                 )
                 if not success:
+                    # A late answer must not pull the chat back from the model chosen since.
+                    moved_on = dispatched_async and not self._drv_is_current(drv)
                     restart_req = bool(getattr(drv, "execution_restart_required", False))
                     if restart_req:
                         teardown = getattr(self, "_teardown_driver", None)
@@ -1306,6 +1361,7 @@ class WindowModelsMixin:
                             teardown(drv)
                         if (
                             dispatched_async
+                            and not moved_on
                             and not getattr(self, "_destroyed", False)
                             and _mw().MainWindow._current_work_id(self) == work_id
                         ):
@@ -1320,11 +1376,14 @@ class WindowModelsMixin:
                                 announce=announce,
                             )
                         return
-                    _restore_rejected_live_model(str(detail or ""))
+                    if not moved_on:
+                        _restore_rejected_live_model(str(detail or ""))
                     return
 
                 drv._helios_requested_model = new_model
                 drv._helios_last_usage = None
+                if not _mw().MainWindow._provider_leads_work(self, work_id, new_provider):
+                    return  # another provider has the chat, so this is not its newest leg
                 try:
                     coordinator.activate_model_binding(
                         work_id,
@@ -1381,8 +1440,12 @@ class WindowModelsMixin:
                     self._toast(f"Model set to {label} — applied to the live chat.")
                 self._sync_effort_sensitivity()
 
+            def _on_live_model_settled(success: bool, detail: str) -> None:
+                _on_live_model_outcome(success, detail)
+                _mw().MainWindow._send_after_model_change(self, drv)
+
             try:
-                sync_ret = drv.set_model(new_model, _on_live_model_outcome)
+                sync_ret = drv.set_model(new_model, _on_live_model_settled)
             except Exception as exc:
                 model_changes.pop(drv, None)
                 self._sync_execution_control()
@@ -1498,8 +1561,12 @@ class WindowModelsMixin:
                             self._bind_visible_driver(None)
                         self._sync_execution_control()
 
+                def _on_rebound_model_settled(ok: bool, detail: str) -> None:
+                    _on_rebound_model_outcome(ok, detail)
+                    _mw().MainWindow._send_after_model_change(self, rebound_driver)
+
                 try:
-                    if set_rebound_model(new_model, _on_rebound_model_outcome) is False:
+                    if set_rebound_model(new_model, _on_rebound_model_settled) is False:
                         _on_rebound_model_outcome(False, "")
                 except Exception:
                     _on_rebound_model_outcome(False, "")
@@ -1600,14 +1667,31 @@ class WindowModelsMixin:
             )
         return True
 
+    def _send_after_model_change(self, drv) -> None:
+        """Go on with a switch that waited for ``drv`` to answer a model change."""
+        pending = getattr(self, "_pending_model_switch", None)
+        if pending is not None and pending.source_driver is drv:
+            _mw().MainWindow._complete_pending_model_switch_if_ready(self, drv, allow_auto_send=True)
+
     def _complete_pending_model_switch_if_ready(
         self,
         drv,
         *,
         allow_auto_send: bool,
+        exited: bool = False,
     ) -> bool:
         pending = getattr(self, "_pending_model_switch", None)
         if pending is None or getattr(self, "_destroyed", False):
+            return False
+        if (
+            not exited
+            and pending.to_provider == pending.from_provider
+            and pending.source_driver in (getattr(self, "_model_changes", None) or {})
+        ):
+            # One change at a time: `_send_after_model_change` comes back here.
+            if not allow_auto_send:
+                pending.stop_requested = True
+                _mw().MainWindow._return_waiting_for_model(self)
             return False
         drv_work_id = str(
             getattr(drv, "_helios_work_id", "")
@@ -1620,7 +1704,11 @@ class WindowModelsMixin:
             and drv_work_id != pending.work_id
         ):
             return False
-        if self._work_is_executing(pending.work_id):
+        # A turn that its provider's exit cut off can block the Work for good.
+        if not exited and (
+            self._work_is_executing(pending.work_id)
+            or _mw().MainWindow._checkpoint_dispatch_pending_for(self, pending.source_driver)
+        ):
             return False
         effective_auto_send = bool(allow_auto_send and not pending.stop_requested)
         queued_texts = _mw().MainWindow._drain_pending_model_switch_texts(
@@ -1637,36 +1725,60 @@ class WindowModelsMixin:
                     drafts.stash(key, "\n\n".join(queued_texts + ([existing] if existing else [])))
             return False
 
-        if pending.to_model and model_catalog.canonical_model_id(
+        header_matches = not pending.to_model or model_catalog.canonical_model_id(
             pending.to_model
-        ) != model_catalog.canonical_model_id(str(getattr(self, "_model", "") or "")):
-            # Reselecting the source session while the switch was queued put
-            # the header back on the source provider's model. The queued
-            # texts below are sent under the header, so repair it first.
-            self._apply_model_choice(pending.to_model, quiet=True)
-        switched = _mw().MainWindow._execute_in_place_model_switch(
-            self,
-            work_id=pending.work_id,
-            old_provider=pending.from_provider,
-            old_model=pending.from_model,
-            outgoing_session_id=str(getattr(drv, "session_id", "") or ""),
-            new_provider=pending.to_provider,
-            new_model=pending.to_model,
-            announce=True,
-        )
+        ) == model_catalog.canonical_model_id(str(getattr(self, "_model", "") or ""))
+        if pending.applied:
+            # A provider that refused the model put the header back.
+            switched = header_matches
+        else:
+            if not header_matches:
+                # Reselecting the source session while the switch was queued put
+                # the header back on the source provider's model. The queued
+                # texts below are sent under the header, so repair it first.
+                self._apply_model_choice(pending.to_model, quiet=True)
+            switched = _mw().MainWindow._execute_in_place_model_switch(
+                self,
+                work_id=pending.work_id,
+                old_provider=pending.from_provider,
+                old_model=pending.from_model,
+                outgoing_session_id=str(getattr(drv, "session_id", "") or ""),
+                new_provider=pending.to_provider,
+                new_model=pending.to_model,
+                announce=True,
+            )
+            new_drv = getattr(self, "_driver", None)
+            if (
+                switched
+                and queued_texts
+                and effective_auto_send
+                and new_drv in (getattr(self, "_model_changes", None) or {})
+            ):
+                # Claude, Muse and Kimi confirm a model later and refuse a message until then.
+                pending.from_provider = pending.to_provider
+                pending.from_model = pending.to_model
+                pending.source_driver = new_drv
+                pending.applied = True
+                self._pending_model_switch = pending
+                for text in queued_texts:
+                    _mw().MainWindow._queue_on_pending_model_switch(self, text)
+                return True
         if not queued_texts:
             return switched
         if not switched or not effective_auto_send:
-            existing = self._composer.current_text().strip()
-            combined = queued_texts + ([existing] if existing else [])
-            self._composer.set_text("\n\n".join(combined))
+            _mw().MainWindow._return_waiting_for_model(self, queued_texts)
             return switched
 
         first_text, rest_texts = queued_texts[0], queued_texts[1:]
         self._on_composer_send(self._composer, first_text)
         new_drv = getattr(self, "_driver", None)
         if rest_texts:
-            if new_drv is not None and hasattr(new_drv, "queue_user_text"):
+            # Behind a message that was refused, nothing would ever send them.
+            if hasattr(new_drv, "queue_user_text") and (
+                new_drv.is_busy
+                or getattr(new_drv, "is_initializing", False)
+                or _mw().MainWindow._checkpoint_dispatch_pending_for(self, new_drv)
+            ):
                 for item_text in rest_texts:
                     qid = new_drv.queue_user_text(item_text)
                     self._transcript.append_queued(
@@ -1675,10 +1787,7 @@ class WindowModelsMixin:
                         self._make_queued_remover(new_drv),
                     )
             else:
-                existing = self._composer.current_text().strip()
-                self._composer.set_text(
-                    "\n\n".join(rest_texts + ([existing] if existing else []))
-                )
+                _mw().MainWindow._return_waiting_for_model(self, rest_texts)
         return True
 
     def _model_for_provider(self, provider: str) -> str:

@@ -1494,8 +1494,22 @@ class WindowExecutionMixin:
         if not self._destroyed and self._drv_is_current(drv):
             self._transcript.append_queued(qid, text, self._make_queued_remover(drv))
 
+    def _return_refused_send(self, drv, text: str) -> None:
+        """Give back a message whose turn never began, and all that was typed after it.
+
+        No result follows, so a switch that waits for one is made here.
+        """
+        window = _mw().MainWindow
+        visible = self._drv_is_current(drv)
+        if visible:
+            window._return_waiting_for_model(self)
+        window._preserve_driver_queue(self, drv, leading_texts=(text,))
+        if visible and not drv.is_busy:
+            self._clear_busy_ui()
+            window._complete_pending_model_switch_if_ready(self, drv, allow_auto_send=False)
+
     def _after_queued_send(self, drv) -> bool:
-        """Follow a turn that ended with a message in its driver's queue.
+        """Follow a turn once its driver has sent the next message in its queue.
 
         Stay busy while the provider has yet to accept that message. A switch
         that waits for this chat then waits for its turn as well: an approval

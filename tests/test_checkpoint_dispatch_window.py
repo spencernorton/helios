@@ -14,6 +14,7 @@ gi = pytest.importorskip("gi")
 gi.require_version("Gtk", "4.0")
 
 from helios import main_window as main_window_module  # noqa: E402
+from helios.backend.process.message_queue import MessageDelivery  # noqa: E402
 from helios.backend.work_store import WorkEvent  # noqa: E402
 from helios.main_window import MainWindow  # noqa: E402
 
@@ -294,6 +295,53 @@ def test_second_submit_queues_while_checkpoint_owns_first(monkeypatch, provider)
     assert h.driver.sent == []
     assert h.driver.queued_messages() == [(1, "SECOND")]
     assert h.queued_rows == [(1, "SECOND")]
+
+
+def test_a_message_goes_ahead_of_one_typed_during_its_checkpoint(monkeypatch, tmp_path):
+    """OpenRouter took the second for an older message and refused the first."""
+    from helios.backend.process import openrouter_driver as od
+
+    monkeypatch.setattr(od.or_key, "load_key", lambda: "test-key")
+    monkeypatch.setattr(od.or_routes, "route_for", lambda *_args, **_kwargs: None)
+    drv = od.OpenRouterDriver(cwd=str(tmp_path), model="vendor/model")
+    drv.start()
+    drv.set_execution_attempt_controller(
+        lambda _drv: ("attempt-1", ""), lambda *_args: None, record_dispatch=lambda *_args: None)
+    drv._helios_work_id, drv._helios_identity_confirmed = "work-1", True
+    turns: list[str] = []
+    drv._run_turn = lambda text, **_kwargs: turns.append(text)
+    monkeypatch.setitem(globals(), "_driver_for", lambda *_args, **_kwargs: drv)
+    h = _window(monkeypatch, "openrouter")
+
+    MainWindow._on_composer_send(h.window, None, "FIRST")
+    MainWindow._on_composer_send(h.window, None, "SECOND")
+    drv._flush_user_queue()
+    assert drv._worker is None and len(drv.queued_messages()) == 1
+    _drv, generation, _text, dispatch = h.captures[0]
+    MainWindow._checkpoint_captured(h.window, drv, generation, "session", None, dispatch)
+    drv._worker.join(5)
+
+    assert turns == ["FIRST"] and h.composer.text == "" and not drv.queue_held
+    assert [text for _qid, text in drv.queued_messages()] == ["SECOND"]
+
+
+@pytest.mark.parametrize("cls, model", [
+    (main_window_module.ClaudeCliDriver, "claude-old"), (main_window_module.CodexAppServerDriver, "gpt-6-luna"),
+    (main_window_module.GeminiCliDriver, "gemini-4-neon"), (main_window_module.MuseServeDriver, "muse-wonder-1.0"),
+    (main_window_module.KimiAcpDriver, "kimi-code/k3.1-pro"), (main_window_module.OpenRouterDriver, "vendor/model")])
+def test_every_driver_holds_its_queue_for_an_older_message(monkeypatch, tmp_path, cls, model):
+    """Three of them share a method of their own for this."""
+    drv, sent = cls(cwd=str(tmp_path), model=model), []
+    monkeypatch.setattr(cls, "is_accepting_input", True)
+    monkeypatch.setattr(drv, "_execution_block_reason", lambda: "")
+    monkeypatch.setattr(drv, "send_user_text", lambda text: sent.append(text) or MessageDelivery("accepted"))
+    drv.queue_user_text("SECOND")
+    drv.queue_held = True
+    drv._flush_user_queue()
+    assert sent == []
+    drv.queue_held = False
+    drv._flush_user_queue()
+    assert sent == ["SECOND"]
 
 
 def test_idle_callback_gap_cannot_overtake_an_older_queued_prompt(monkeypatch):

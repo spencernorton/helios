@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib  # noqa: E402
 
 from helios.backend.agent_activity import MuseAgentActivityAdapter  # noqa: E402
+from helios.backend.process.message_queue import MessageDelivery  # noqa: E402
 from helios.backend.process.muse_driver import (  # noqa: E402
     MuseServeDriver,
     _normalize_tool,
@@ -332,6 +333,22 @@ def test_set_model_uses_native_session_set_model_without_respawn(tmp_path):
     # Reasoning is a per-turn field: no RPC at all.
     assert driver.set_effort("high", lambda ok, _d: outcomes.append(ok))
     assert driver._effort == "high" and outcomes[-1] is True
+
+
+def test_a_resumed_session_sends_nothing_ahead_of_a_message_in_its_checkpoint(tmp_path, monkeypatch):
+    """It sent its queue once Muse had taken the model, and then refused the older message."""
+    driver, sent = _driver(tmp_path), []
+    driver._is_busy, driver._streaming, driver._accepting_input = False, None, True
+    driver._startup_model = "muse-wonder-full-1.0"
+    monkeypatch.setattr(driver, "_execution_block_reason", lambda: "")
+    monkeypatch.setattr(driver, "send_user_text", lambda text: sent.append(text) or MessageDelivery("pending"))
+    driver.queue_user_text("second")
+    driver.queue_held = True
+    driver._advance_startup()
+    request = driver._proc.stdin.frames()[-1]
+    driver._dispatch_message({"jsonrpc": "2.0", "id": request["id"], "result": {"status": "accepted"}})
+    assert request["method"] == "session/setModel" and driver.model == "muse-wonder-full-1.0"
+    assert sent == [] and len(driver.queued_messages()) == 1
 
 
 def test_context_meter_gets_used_and_window_not_cumulative_tokens(tmp_path):

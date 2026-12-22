@@ -1162,9 +1162,9 @@ class MainWindow(
     def _on_window_key(self, _ctl, keyval: int, _keycode: int, _state) -> bool:
         from gi.repository import Gdk
 
-        if (
-            keyval == Gdk.KEY_Escape
-            and self._driver is not None
+        if keyval == Gdk.KEY_Escape and (
+            getattr(self, "_pending_model_switch", None) is not None
+            or self._driver is not None
             and (
                 self._driver.is_busy
                 or MainWindow._checkpoint_dispatch_pending_for(self, self._driver)
@@ -2685,7 +2685,6 @@ class MainWindow(
     ) -> None:
         """Stage a native chat, optionally as a participant in existing Work."""
         MainWindow._cancel_capacity_retry_send(self, restore_draft=True)
-        MainWindow._stash_or_clear_pending_model_switch(self, keep_for_work_id=work_id)
         if project is not None and project.read_only:
             # Can't start a live chat against another machine's directory.
             self._toast("Remote pool session is view-only.")
@@ -2720,6 +2719,7 @@ class MainWindow(
         )
         if not continuing_work:
             self._drafts.stash(self._draft_key, self._composer.current_text())
+        MainWindow._stash_or_clear_pending_model_switch(self, keep_for_work_id=work_id)
         # A fresh chat has no transcript fill to restore, and a late fill
         # result for the previously viewed session must not land on it.
         self._ctx_fill_sid = ""
@@ -4092,13 +4092,7 @@ class MainWindow(
                 return
             budget_block = MainWindow._execution_guard_for_driver(self, drv)
             if budget_block:
-                MainWindow._preserve_driver_queue(
-                    self,
-                    drv,
-                    leading_texts=(text,),
-                )
-                if self._drv_is_current(drv):
-                    self._clear_busy_ui()
+                MainWindow._return_refused_send(self, drv, text)
                 self._toast(budget_block)
                 return
             # We're now driving this session — the driver owns the view; stop
@@ -4126,9 +4120,11 @@ class MainWindow(
                 admissions = set()
                 self._provider_dispatch_in_progress = admissions
             admissions.add(id(drv))
+            drv.queue_held = True
             try:
                 delivery = drv.send_user_text(text)
             finally:
+                drv.queue_held = False
                 admissions.discard(id(drv))
             explicit = delivery if isinstance(delivery, MessageDelivery) else None
 
@@ -4179,13 +4175,7 @@ class MainWindow(
                         "durable execution recovery before retrying",
                         getattr(drv, "provider", "provider"),
                     )
-                MainWindow._preserve_driver_queue(
-                    self,
-                    drv,
-                    leading_texts=(pending_text,) if replayable else (),
-                )
-                if not drv.is_busy and self._drv_is_current(drv):
-                    self._clear_busy_ui()
+                MainWindow._return_refused_send(self, drv, pending_text if replayable else "")
                 return
 
             if not native_pending:
@@ -4787,10 +4777,7 @@ class MainWindow(
         MainWindow._cancel_capacity_retry_send(self, restore_draft=True)
         if getattr(self, "_pending_model_switch", None) is not None:
             self._pending_model_switch.stop_requested = True
-        pending_switch_texts = MainWindow._drain_pending_model_switch_texts(
-            self,
-            remove_rows=True,
-        )
+            MainWindow._return_waiting_for_model(self)  # typed after all that follows here
         if self._driver is not None:
             drv = self._driver
             checkpoint = MainWindow._take_checkpoint_dispatch(self, drv)
@@ -4799,19 +4786,10 @@ class MainWindow(
                 if checkpoint is None
                 else None
             )
-            leading = (
-                *((checkpoint.text,) if checkpoint is not None else ()),
-                *pending_switch_texts,
-            )
             if staged is None:
                 self._drain_queue_to_composer(
                     drv,
-                    leading_texts=leading,
-                )
-            elif pending_switch_texts:
-                existing = self._composer.current_text().strip()
-                self._composer.set_text(
-                    "\n\n".join(pending_switch_texts + ([existing] if existing else []))
+                    leading_texts=(checkpoint.text,) if checkpoint is not None else (),
                 )
             self._return_native_locally_buffered_user(drv)
             drv.stop()
@@ -4821,16 +4799,15 @@ class MainWindow(
                 drv,
                 allow_auto_send=False,
             )
-        elif pending_switch_texts:
-            existing = self._composer.current_text().strip()
-            self._composer.set_text(
-                "\n\n".join(pending_switch_texts + ([existing] if existing else []))
-            )
 
     def _on_emergency_stop_all(self, *_) -> None:
         """Operator kill switch for every provider session in this app."""
 
         MainWindow._cancel_capacity_retry_send(self, restore_draft=True)
+        pending_sw = getattr(self, "_pending_model_switch", None)
+        if pending_sw is not None:
+            pending_sw.stop_requested = True
+            MainWindow._return_waiting_for_model(self)  # typed after all that follows here
 
         manager = self._driver_manager
         drivers = manager.drivers_for_shutdown()
@@ -4838,28 +4815,12 @@ class MainWindow(
             self._toast("No live sessions to stop.")
             return
         has_codex = any(isinstance(drv, CodexAppServerDriver) for drv in drivers)
-        pending_sw = getattr(self, "_pending_model_switch", None)
-        if pending_sw is not None:
-            pending_sw.stop_requested = True
         for drv in drivers:
             checkpoint = MainWindow._take_checkpoint_dispatch(self, drv)
-            sw_texts: list[str] = []
-            if pending_sw is not None and (
-                drv is pending_sw.source_driver
-                or str(getattr(drv, "_helios_work_id", "") or "") == pending_sw.work_id
-            ):
-                sw_texts = MainWindow._drain_pending_model_switch_texts(
-                    self,
-                    remove_rows=True,
-                )
-            leading = (
-                *((checkpoint.text,) if checkpoint is not None else ()),
-                *sw_texts,
-            )
             MainWindow._recover_driver_for_cancellation(
                 self,
                 drv,
-                leading_texts=leading,
+                leading_texts=(checkpoint.text,) if checkpoint is not None else (),
                 terminal=False,
             )
         for drv in drivers:
@@ -5668,6 +5629,10 @@ class MainWindow(
             # This is a local pause, not a user Stop or a Work-wide breaker.
             # Drain unsent input before accepting follow-ups; an idle driver
             # with a retained FIFO would reject every new direct send.
+            pending_switch = getattr(self, "_pending_model_switch", None)
+            if pending_switch is not None and pending_switch.source_driver is drv:
+                pending_switch.stop_requested = True
+                MainWindow._return_waiting_for_model(self)  # typed after all that follows here
             MainWindow._preserve_driver_queue(self, drv)
         if getattr(drv, "misalignment_block", None) is not None and drv.queued_messages():
             # OpenAI blocked this thread and the driver kept its queue instead
@@ -5732,14 +5697,8 @@ class MainWindow(
         # rescan only: no CIFS walk at the end of every turn.
         MainWindow._refresh_visible_handoff_manifest(self, drv)
         self._sessions.reload(preserve_selection=True, rescan_pool=False)
-        if drv.queued_messages():  # the driver sends the next one right after this
-            GLib.idle_add(self._after_queued_send, drv)
-        else:
-            MainWindow._complete_pending_model_switch_if_ready(
-                self,
-                drv,
-                allow_auto_send=True,
-            )
+        # The driver lets go, or sends what it still has queued, right after this.
+        GLib.idle_add(MainWindow._after_queued_send, self, drv)
         self._composer.grab_input_focus()
 
     def _on_budget_exhausted(self, drv, details: dict) -> None:
@@ -6274,6 +6233,7 @@ class MainWindow(
         elif not getattr(drv, "is_busy", False):
             MainWindow._clear_busy_ui(self)
             self._composer.grab_input_focus()
+            GLib.idle_add(MainWindow._after_queued_send, self, drv)  # it sends no result
 
     def _review_current_chat(self, arguments: str = "") -> bool:
         """Dispatch a native, read-only GPT Review control action."""
@@ -7053,6 +7013,20 @@ class MainWindow(
         # still owns FIRST. Consume that token before clearing the busy UI;
         # otherwise a late worker/deadline callback could send after the error
         # made the window look idle.
+        admission_in_progress = (
+            id(drv)
+            in getattr(
+                self,
+                "_provider_dispatch_in_progress",
+                set(),
+            )
+            or bool(getattr(drv, "_queue_dispatch_in_progress", False))
+        )
+        if self._drv_is_current(drv) and not self._destroyed and (
+            MainWindow._checkpoint_dispatch_pending_for(self, drv)
+            or not (drv.is_busy or admission_in_progress)
+        ):
+            MainWindow._return_waiting_for_model(self)  # typed after all that follows here
         checkpoint = MainWindow._take_checkpoint_dispatch(self, drv)
         recovered_prompt = checkpoint is not None
         if checkpoint is not None:
@@ -7075,15 +7049,6 @@ class MainWindow(
                 MainWindow._restore_rejected_native_recovery_anchor(self, drv)
                 or recovered_prompt
             )
-        admission_in_progress = (
-            id(drv)
-            in getattr(
-                self,
-                "_provider_dispatch_in_progress",
-                set(),
-            )
-            or bool(getattr(drv, "_queue_dispatch_in_progress", False))
-        )
         if not drv.is_busy and not admission_in_progress:
             return_identity = getattr(
                 self,
@@ -7291,6 +7256,8 @@ class MainWindow(
             MainWindow._probe_orphaned_attempts_async(self, exited_work_id)
         if getattr(self, "_pending_capacity_send", None) is not None:
             GLib.idle_add(MainWindow._maybe_retry_capacity_send, self)
+        if was_visible:
+            MainWindow._return_waiting_for_model(self)
         if recovered or anchored_preserved:
             n = len(recovered) + anchored_preserved
             if was_visible:
@@ -7334,6 +7301,7 @@ class MainWindow(
             self,
             drv,
             allow_auto_send=False,
+            exited=True,
         )
 
     def _teardown_driver(self, driver: ClaudeCliDriver | None = None) -> None:
