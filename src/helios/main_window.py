@@ -733,9 +733,8 @@ class MainWindow(
         self._middle_paned.set_wide_handle(True)
 
         # Right workspace drawer: Changes (git review), Terminal, Background.
-        # Focused strictly on everyday developer/agent utility tools; retired
-        # low-value panels (Plan, Missions, Capabilities, Shared, Project memory)
-        # are no longer mounted at startup and remain reachable on demand.
+        # Focused strictly on everyday developer/agent utility tools; the
+        # execution plan, missions and project memory open on demand.
         self._right_stack = Adw.ViewStack()
         self._right_stack.set_vexpand(True)
         self._right_stack.add_titled_with_icon(
