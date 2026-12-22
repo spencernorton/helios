@@ -603,6 +603,40 @@ def test_mid_turn_pending_model_switch_preserves_inflight_delivery_auto_dispatch
         store.close()
 
 
+@pytest.mark.parametrize("sent", [True, False])
+def test_a_waiting_switch_lets_the_driver_send_its_next_message_first(tmp_path, sent):
+    """Kimi sends own words from a dialog as the next message. With the switch ahead of
+    them, the plan it then submits would wait in a driver that nobody sees."""
+    win, store, _coord, _transcript, composer, _toasts, sent_on_new_model = _make_switch_window_harness(
+        tmp_path, initial_model="kimi-code/k3.1-pro", initial_provider="kimi", initial_sid="kimi-1")
+    win._refresh_openrouter_credits = lambda **_kw: None
+    win._remember_activity = lambda *_a: None
+    win._chat_toolbar.set_session_tokens = lambda *_a: None
+    win._activity.set_activity = lambda *_a: None
+    win._after_queued_send = lambda d: MainWindow._after_queued_send(win, d)
+    try:
+        drv = win._driver
+        drv.is_busy = True
+        MainWindow._apply_model_choice(win, "gpt-6.1-sol")
+        win._on_composer_send(composer, "for the next model")
+        drv.queue_user_text("Also add a test")
+
+        drv.is_busy = False
+        MainWindow._on_turn_result(win, drv, {"subtype": "aborted"})
+        drv.is_busy = sent
+        if sent:
+            drv.take_queued()
+            _pump_gtk()
+            assert win._driver is drv and win._pending_model_switch is not None and composer.busy
+            drv.is_busy = False
+            MainWindow._on_turn_result(win, drv, {"subtype": "success"})
+        _pump_gtk()
+        assert win._driver is not drv and win._pending_model_switch is None
+        assert sent_on_new_model == [("gpt-6.1-sol", "for the next model")]
+    finally:
+        store.close()
+
+
 def test_window_goal_fails_closed_when_continuity_context_cannot_compile(tmp_path):
     store = WorkStore(tmp_path / "work" / "work.db")
     try:

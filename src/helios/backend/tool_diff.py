@@ -24,7 +24,7 @@ def edit_path(inp: dict) -> str:
     return ""
 
 
-def edit_diff(name: str, inp: dict) -> str | None:
+def edit_diff(name: str, inp: dict, limit: int = MAX_DIFF_CHARS) -> str | None:
     """Unified diff for an Edit / MultiEdit / Write / NotebookEdit input, or
     None when the input does not carry before/after text — Codex mirrors a
     file_change as Edit/Write with only `file_path`
@@ -60,7 +60,7 @@ def edit_diff(name: str, inp: dict) -> str | None:
             pairs.append((old, new))
     else:
         return None
-    label = path or "(file)"
+    label = path.lstrip("/") or "(file)"
     out: list[str] = []
     for i, (old, new) in enumerate(pairs):
         chunk = list(
@@ -78,7 +78,7 @@ def edit_diff(name: str, inp: dict) -> str | None:
     if not text.strip():
         return None
     return (
-        text[:MAX_DIFF_CHARS] + "\n… (diff truncated)"
-        if len(text) > MAX_DIFF_CHARS
+        text[:limit] + f"\n… {len(text) - limit:,} more characters not shown"
+        if len(text) > limit
         else text
     )

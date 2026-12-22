@@ -72,7 +72,7 @@ from helios.backend.project_perms import (
 from helios.backend.process.openrouter_transcript import OpenRouterTranscriptWriter
 from helios.backend.codex_context import END_TO_END_EXECUTION_POLICY, EXTRA_SYSTEM_PROMPT
 from helios.backend.process.streaming import Block, StreamingAssistant
-from helios.backend.sensitive_text import scrub_sensitive
+from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
 from helios.backend.transcript import ToolResult
 from helios.backend.openrouter.continuity import ContextArchive
 from helios.backend.estate_config import ServerConfig
@@ -2396,7 +2396,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         elif detail is None and arguments:
             detail = {
                 "kind": "code", "title": "Arguments",
-                "text": json.dumps(tools._redact_tool_input(arguments), ensure_ascii=False,
+                "text": json.dumps(redact_arguments(arguments), ensure_ascii=False,
                                    indent=2, default=str),
             }
         payload = {

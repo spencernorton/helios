@@ -18,6 +18,7 @@ from helios.backend import media  # noqa: E402
 from helios.backend.rich_chat import build_sandboxed_html_document  # noqa: E402
 from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
 from helios.widgets._signals import weak_callback  # noqa: E402
+from helios.widgets._text import settle_height  # noqa: E402
 
 
 # Common language aliases users write in fences vs the canonical GtkSource ID.
@@ -29,7 +30,9 @@ _ALIAS = {
     "javascript": "js",
     "ts": "typescript",
     "tsx": "jsx",
-    "py": "python",
+    # GtkSourceView's "python" is Python 2, and says so in the header.
+    "py": "python3",
+    "python": "python3",
     "rb": "ruby",
     "rs": "rust",
     "go": "go",
@@ -158,6 +161,7 @@ class CodeBlock(Gtk.Box):
         view.set_left_margin(10)
         view.set_right_margin(10)
         view.add_css_class("helios-codeview")
+        view.connect("map", settle_height)
         self._view = view
         self._buf = buf
 

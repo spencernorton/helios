@@ -357,6 +357,20 @@ def test_send_before_verified_native_init_buffers_and_dispatches_on_init(driver_
     assert frame["message"]["content"] == "must remain local"
 
 
+@pytest.mark.parametrize("cause", ["refused", "stopped"])
+def test_a_held_prompt_that_cannot_be_sent_frees_its_reservation(driver_factory, cause):
+    driver = driver_factory(ready=False)
+    assert driver.send_user_text("held").pending
+    if cause == "refused":
+        driver.set_execution_guard(lambda _d: "This Work is closed.")
+    else:
+        driver.connect("session-started", lambda d, *_: d.stop())
+    driver._dispatch_message(_init_frame(driver._cwd))
+    _drain_main_context()
+    assert driver.execution_attempt_id == "" and driver._test_process.stdin.writes == []
+    assert [row[2].reason_code for row in driver._test_lifecycle if row[0] == "terminal"] == ["local_abort"]
+
+
 def test_startup_abort_releases_buffered_prompt(driver_factory):
     driver = driver_factory(ready=False)
     outcome = driver.send_user_text("buffered")

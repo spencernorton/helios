@@ -6,7 +6,9 @@ from typing import Any
 
 from gi.repository import GLib
 
-from helios.backend.process.message_queue import ExecutionTerminalEvidence, UserMessageQueueMixin
+from helios.backend.process.message_queue import (
+    ExecutionTerminalEvidence, MessageDelivery, UserMessageQueueMixin,
+)
 from helios.backend.sensitive_text import scrub_sensitive
 
 
@@ -88,12 +90,33 @@ class AcknowledgedDeliveryMixin(UserMessageQueueMixin):
             self._queue_dispatch_in_progress = False
         if outcome.accepted or outcome.uncertain:
             self._uncertain_queue_delivery = delivery
+        elif not self._is_busy:
+            # The window keeps the queue while a dispatch is under way, so the
+            # refusal itself could not return it.
+            self.emit("error", "The queued message was not sent. It is back in the composer.")
+
+    def _refuse(self, message: str, *, reserved: bool) -> MessageDelivery:
+        """Say why a message was not sent.
+
+        A prompt that waited for startup already has a reservation. Free it
+        first: the window acts on the error at once, and a reservation left
+        behind would make the chat refuse every later message.
+        """
+        if reserved and not self._release_unsent_attempt():
+            self._hold_accounting_failure(
+                "Helios could not close the unsent reservation. This Work remains blocked.")
+        else:
+            self.emit("error", message)
+        return MessageDelivery("rejected")
 
     def _finish_predispatch_attempt(self) -> bool:
         if self._startup_pending_text is None:
             return True
         self._startup_pending_text = None
         self._is_busy = False
+        return self._release_unsent_attempt()
+
+    def _release_unsent_attempt(self) -> bool:
         return self._finish_execution_with_evidence(
             ExecutionTerminalEvidence(
                 evidence_type="local_abort", status="aborted",

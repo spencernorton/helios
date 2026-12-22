@@ -1489,6 +1489,26 @@ class WindowExecutionMixin:
         self._composer.grab_input_focus()
         return False
 
+    def _on_reply_queued(self, drv, qid: int, text: str) -> None:
+        """Show words typed into a dialog as the next message until they go out."""
+        if not self._destroyed and self._drv_is_current(drv):
+            self._transcript.append_queued(qid, text, self._make_queued_remover(drv))
+
+    def _after_queued_send(self, drv) -> bool:
+        """Follow a turn that ended with a message in its driver's queue.
+
+        Stay busy while the provider has yet to accept that message. A switch
+        that waits for this chat then waits for its turn as well: an approval
+        that the turn asks for shows only while its driver is the visible one.
+        """
+        if not drv.is_busy:
+            _mw().MainWindow._complete_pending_model_switch_if_ready(self, drv, allow_auto_send=True)
+        elif not self._destroyed and self._drv_is_current(drv):
+            self._composer.set_busy(True)
+            self._chat_toolbar.set_busy(True)
+            self._activity.set_activity(_mw().STATE_THINKING)
+        return False
+
     def _on_driver_permission_mode_changed(self, drv, mode: str) -> None:
         """The CLI changed mode itself; mirror it and make it durable.
 
@@ -1500,6 +1520,12 @@ class WindowExecutionMixin:
         if self._destroyed or not self._drv_is_current(drv):
             return
         if mode not in PERMISSION_MODES:
+            return
+        if not (self._driver_matches_selected_provider(drv) and self._driver_matches_target_binding(drv)):
+            # A switch to another provider waits for this turn to end. The
+            # toolbar shows that provider's settings, which must stay as they are.
+            _mw().MainWindow._save_conversation_permission(
+                self, self._driver_provider(drv), str(getattr(drv, "session_id", "") or ""), mode)
             return
         toolbar = getattr(self, "_chat_toolbar", None)
         if toolbar is not None:

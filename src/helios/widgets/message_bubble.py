@@ -9,7 +9,14 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from helios.backend import model_catalog
 from helios.backend.composite_transcript import compact_model_chip
+from helios.backend.execution_plan import (
+    STEP_COMPLETED,
+    STEP_IN_PROGRESS,
+    ExecutionPlanStep,
+    reconcile_steps,
+)
 from helios.backend.process.streaming import stable_markdown_prefix
+from helios.backend.projects import CLAUDE_HOME
 from helios.backend.tool_diff import EDIT_TOOLS, edit_diff, edit_path
 from helios.backend.transcript import (
     QUESTION_ANSWERED_MESSAGE,
@@ -20,6 +27,7 @@ from helios.backend.transcript import (
     activity_items,
 )
 from helios.widgets._signals import weak_callback
+from helios.widgets._text import reading_view
 from helios.widgets.image_strip import ImageStrip
 
 MAX_TOOL_PREVIEW = 600  # characters
@@ -40,6 +48,9 @@ _QUESTION_RESULT_LABELS = {
     QUESTION_ANSWERED_MESSAGE: "↳ answered",
     QUESTION_DISMISSED_MESSAGE: "↳ dismissed",
 }
+
+# The plan view's marks. Every other step state is still open.
+_STEP_MARKS = {STEP_COMPLETED: "✓", STEP_IN_PROGRESS: "→"}
 
 _TURN_ASSISTANT_NAMES = {
     model_catalog.PROVIDER_OPENAI: "GPT",
@@ -419,6 +430,7 @@ _COLLAPSIBLE_LANES = {
     "thinking": ("Thinking", "helios-thinking"),
     "reasoning_summary": ("Reasoning summary", "helios-reasoning"),
 }
+_THOUGHT_BREAK = "\n\n"
 
 
 def _work_update(text: str, *, cwd: str = "") -> Gtk.Widget:
@@ -506,9 +518,10 @@ def _content_widgets(
     """Map ordered spans to widgets, grouping finalized commentary once.
 
     The group occupies the first commentary span's position and its children
-    retain commentary order.  All other surfaces retain their source order.
-    That is the closest lossless projection possible while collapsing several
-    non-contiguous updates into one transcript row.  The likewise-grouped tool
+    retain commentary order.  Thinking is grouped the same way: some providers
+    think again after every tool call.  All other surfaces retain their source
+    order.  That is the closest lossless projection possible while collapsing
+    several non-contiguous items into one transcript row.  The likewise-grouped tool
     activity occupies the boundary where its first invocation appeared.  Old
     turns without that boundary retain the legacy activity-at-end fallback.
     """
@@ -519,6 +532,7 @@ def _content_widgets(
     updates_inserted = False
     summaries = [s.text for s in spans if s.kind == "reasoning_summary" and s.text.strip()]
     reasoning_inserted = False
+    thoughts = [s.text for s in spans if s.kind == "thinking" and s.text.strip()]
     activity_at = len(spans)
     if activity is not None and activity_content_index is not None:
         activity_at = min(max(activity_content_index, 0), len(spans))
@@ -539,7 +553,10 @@ def _content_widgets(
                 widgets.append(overview)
                 reasoning_inserted = True
             continue
-        widget = _span_widget(span.kind, span.text, cwd=cwd)
+        text = span.text
+        if span.kind == "thinking":
+            text, thoughts = _THOUGHT_BREAK.join(thoughts), []
+        widget = _span_widget(span.kind, text, cwd=cwd)
         if widget is not None:
             widgets.append(widget)
     if activity is not None and not activity_inserted:
@@ -651,37 +668,45 @@ class StreamingBubble(Gtk.Box):
                 self._activity_fingerprint = ()
             self._source = streaming
         blocks = streaming.blocks
-        summaries = [b.text for b in blocks if b.type == "reasoning_summary" and b.text.strip()]
+        lanes = {
+            kind: [b.text for b in blocks if b.type == kind and b.text.strip()]
+            for kind in _COLLAPSIBLE_LANES
+        }
         last = len(blocks) - 1
         for i, b in enumerate(blocks):
             if i >= len(self._segments):
                 self._segments.append(_Segment(b.type))
             seg = self._segments[i]
-            if b.type == "reasoning_summary" and len(summaries) > 1:
-                continue  # All public summaries share the first item's surface.
-            content = b.tool_use_input_json if b.type == "tool_use" else b.text
-            if seg.final and seg.kind == b.type and len(content) == seg.clen:
-                continue  # finalized + unchanged: the common case
             if seg.kind != b.type:
                 # The aggregator's placeholder ("text") got replaced by the
                 # real block type at content_block_start — restart the segment.
                 self._drop_widget(seg)
                 seg.kind = b.type
                 seg.final = False
+            if len(lanes.get(b.type, ())) > 1:
+                continue  # Every item of a lane shares the first one's surface.
+            content = b.tool_use_input_json if b.type == "tool_use" else b.text
+            if seg.final and len(content) == seg.clen:
+                continue  # finalized + unchanged: the common case
             if i < last:
                 self._finalize_segment(seg, i, b, content)
             else:
                 self._stream_segment(seg, i, b, content)
-        if len(summaries) > 1:
-            indices = [i for i, b in enumerate(blocks) if b.type == "reasoning_summary"]
-            owner = self._segments[indices[0]]
-            for i in indices[1:]:
+        for kind, texts in lanes.items():
+            if len(texts) < 2:
+                continue
+            first, *rest = (i for i, b in enumerate(blocks) if b.type == kind and b.text.strip())
+            owner = self._segments[first]
+            for i in rest:
                 self._drop_widget(self._segments[i])
+            if kind == "thinking":
+                self._stream_collapsible(owner, first, kind, _THOUGHT_BREAK.join(texts))
+                continue
             if not isinstance(owner.widget, _ReasoningOverview):
                 self._drop_widget(owner)
                 owner.widget = _ReasoningOverview()
-                self._insert_at(indices[0], owner.widget)
-            owner.widget.sync(summaries)
+                self._insert_at(first, owner.widget)
+            owner.widget.sync(texts)
 
     def shutdown(self) -> None:
         """Cancel lazy detail builders and rich previews before detach."""
@@ -817,7 +842,14 @@ class StreamingBubble(Gtk.Box):
         else:
             child = seg.widget.get_child()
             if isinstance(child, Gtk.TextView):
-                child.get_buffer().set_text(content)
+                buffer = child.get_buffer()
+                shown = buffer.get_text(*buffer.get_bounds(), False)
+                if content.startswith(shown):
+                    # Adding only what is new keeps a selection, and spares GTK
+                    # from laying out a long thought again on every update.
+                    buffer.insert(buffer.get_end_iter(), content[len(shown):])
+                else:
+                    buffer.set_text(content)
 
     # ── widget helpers ──
 
@@ -935,39 +967,25 @@ def _collapsible(title: str, body: str, css: str = "") -> Gtk.Widget:
     expander.set_expanded(False)
     if css:
         expander.add_css_class(css)
-
-    view = Gtk.TextView()
-    view.set_editable(False)
-    view.set_cursor_visible(False)
-    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    view.set_monospace(False)
-    view.set_left_margin(8)
-    view.set_right_margin(8)
-    view.set_top_margin(6)
-    view.set_bottom_margin(6)
-    view.get_buffer().set_text(body)
-    expander.set_child(view)
+    expander.set_child(reading_view(body, monospace=False))
     return expander
 
 
 def _tool_input_widget(tu: ToolUse) -> Gtk.Widget:
-    """What was asked of the tool: a diff for a file edit, else its JSON."""
+    """What was asked of the tool: a diff, a command, a checklist or its arguments."""
     diff = edit_diff(tu.name, tu.input)
     if diff is not None:
         from helios.widgets.code_block import CodeBlock
 
         return CodeBlock(diff, "diff")
-    view = Gtk.TextView()
-    view.set_editable(False)
-    view.set_cursor_visible(False)
-    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    view.set_monospace(True)
-    view.set_left_margin(8)
-    view.set_right_margin(8)
-    view.set_top_margin(6)
-    view.set_bottom_margin(6)
-    view.get_buffer().set_text(_format_tool_input(tu.input))
-    return view
+    return reading_view(_format_tool_input(tu.name, tu.input))
+
+
+def _tool_title(name: str) -> str:
+    """``mcp__server__tool`` reads better as "server · tool"."""
+    prefix, _, rest = name.partition("__")
+    server, _, tool = rest.partition("__")
+    return f"{server} · {tool}" if prefix == "mcp" and tool else name
 
 
 def _tool_state(results: list[ToolResult]) -> str:
@@ -1000,7 +1018,7 @@ def _tool_card_header(tu: ToolUse, state: str, elapsed: str) -> Gtk.Widget:
     summary = _summarize_tool_input(tu.input)
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     title = Gtk.Label(
-        label=f"⚙ {tu.name}{'  ·  ' + summary if summary else ''}", xalign=0
+        label=f"⚙ {_tool_title(tu.name)}{'  ·  ' + summary if summary else ''}", xalign=0
     )
     title.add_css_class("helios-tool-card-title")
     title.set_hexpand(True)
@@ -1080,6 +1098,12 @@ def _card_widget(head: object, results: list[ToolResult], elapsed: dict) -> Gtk.
     return _tool_result_widget(head)  # type: ignore[arg-type]
 
 
+def _is_own_draft(path: str) -> bool:
+    """An agent drafts its plan in its own folder. That is no change to the work."""
+    kimi = os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")
+    return path.startswith((f"{CLAUDE_HOME}/plans/", f"{kimi}/sessions/"))
+
+
 def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
     """"Files changed: a.py, b.py" — the one line that answers what a turn
     touched without expanding anything. None when it touched no files."""
@@ -1088,7 +1112,7 @@ def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
         if tu.name not in EDIT_TOOLS:
             continue
         path = edit_path(tu.input)
-        if path and path not in paths:
+        if path and path not in paths and not _is_own_draft(path):
             paths.append(path)
     if not paths:
         return None
@@ -1439,6 +1463,7 @@ def _tool_result_widget(tr: ToolResult, name: str = "") -> Gtk.Widget:
     # not a failure. Render those as neutral info rows, never as a tool error.
     question_label = _QUESTION_RESULT_LABELS.get(content_stripped)
     is_benign_question = question_label is not None
+    name = _tool_title(name)
     show_as_error = tr.is_error and not is_benign_question
 
     if is_benign_question:
@@ -1464,16 +1489,7 @@ def _tool_result_widget(tr: ToolResult, name: str = "") -> Gtk.Widget:
     truncated = len(full) > MAX_TOOL_PREVIEW * 4
     content = full[: MAX_TOOL_PREVIEW * 4] + "\n\n… (truncated)" if truncated else full
 
-    view = Gtk.TextView()
-    view.set_editable(False)
-    view.set_cursor_visible(False)
-    view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    view.set_monospace(True)
-    view.set_left_margin(8)
-    view.set_right_margin(8)
-    view.set_top_margin(6)
-    view.set_bottom_margin(6)
-    view.get_buffer().set_text(content)
+    view = reading_view(content)
     if not truncated:
         expander.set_child(view)
         return expander
@@ -1507,16 +1523,47 @@ def _summarize_tool_input(inp: dict) -> str:
             if len(v) > 80:
                 v = v[:77] + "..."
             return v
+    steps = _checklist(inp)
+    if steps:
+        return f"{sum(step.status == STEP_COMPLETED for step in steps)} of {len(steps)} done"
     return ""
 
 
-def _format_tool_input(inp: dict) -> str:
+def _checklist(inp: dict) -> tuple[ExecutionPlanStep, ...]:
+    """The steps of a todo-list call, under any provider's field names."""
+    rows = inp.get("todos") or inp.get("plan")
+    steps = reconcile_steps("", rows) if isinstance(rows, list) else ()
+    return steps if steps and len(steps) == len(rows) else ()
+
+
+def _argument_text(value: object) -> str:
     import json
 
+    if isinstance(value, str):
+        return value
     try:
-        text = json.dumps(inp, indent=2, ensure_ascii=False)
+        return json.dumps(value, indent=2, ensure_ascii=False)
     except (TypeError, ValueError):
-        text = repr(inp)
+        return repr(value)
+
+
+def _format_tool_input(name: str, inp: dict) -> str:
+    """A call as a person would write it: the command or checklist, then
+    every other argument on its own line."""
+    if not isinstance(inp, dict):
+        text = _argument_text(inp)
+    else:
+        rest = dict(inp)
+        lead = ""
+        if _is_shell_tool(name) and isinstance(inp.get("command"), str):
+            lead = rest.pop("command")
+        elif steps := _checklist(inp):
+            rest.pop("todos" if inp.get("todos") else "plan")
+            lead = "\n".join(f"{_STEP_MARKS.get(step.status, '○')} {step.text}" for step in steps)
+        elif "_raw" in inp:  # arguments that are still arriving
+            lead = _argument_text(rest.pop("_raw"))
+        lines = "\n".join(f"{key}: {_argument_text(value)}" for key, value in rest.items())
+        text = "\n\n".join(filter(None, (lead, lines)))
     if len(text) > MAX_TOOL_INPUT * 10:
         text = text[: MAX_TOOL_INPUT * 10] + "\n... (truncated)"
     return text

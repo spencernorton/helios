@@ -589,6 +589,11 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
             if views:
                 buf = views[0].get_buffer()
                 observed["text"] = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+                y, height = views[0].get_line_yrange(buf.get_end_iter())
+                _x, observed["text_top"] = views[0].buffer_to_window_coords(
+                    Gtk.TextWindowType.WIDGET, 0, y
+                )
+                observed["text_bottom"] = observed["text_top"] + height
             dlg.close()
             win.close()
             application.quit()
@@ -602,5 +607,6 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
     assert observed.get("text_view_count") == 1
     assert observed.get("scroller_count") == 1
     assert observed.get("text_view_width", 0) >= 400
-    assert observed.get("text_view_height", 0) >= 40
+    # The whole line shows, whatever the height of the font.
+    assert 0 <= observed["text_top"] < observed["text_bottom"] <= observed["text_view_height"]
     assert observed.get("text") == "python3 -m unittest -v"

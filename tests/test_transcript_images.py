@@ -41,6 +41,13 @@ def test_images_in_reads_mcp_and_nested_shapes():
     assert [r.data for r in found] == [PNG, PNG]
 
 
+@pytest.mark.parametrize("key", ["image_url", "imageUrl"])
+def test_images_in_reads_data_urls_and_never_a_remote_address(key):
+    inline = {"type": "image_url", key: {"url": f"data:image/webp;base64,{PNG}"}}
+    remote = {"type": "image_url", key: {"url": "https://example.org/a.png"}}
+    assert images_in([inline, remote, {"type": "image_url"}]) == [ImageRef("image/webp", data=PNG)]
+
+
 def test_media_cache_writes_once_and_round_trips_through_a_mirror(tmp_path, monkeypatch):
     monkeypatch.setenv("HELIOS_STATE_DIR", str(tmp_path))
     first = media.media_path(ImageRef("image/png", data=PNG))

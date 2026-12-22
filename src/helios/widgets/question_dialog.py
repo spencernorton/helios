@@ -16,6 +16,7 @@ top-level ``{"answers": ...}`` response object.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import time
 from typing import Callable, TypeAlias
 
@@ -24,6 +25,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
+
+from helios.widgets._text import after_frames, reading_view  # noqa: E402
 
 
 # Allowed responses for the AlertDialog. We map them to our own
@@ -49,10 +52,9 @@ class _QuestionSpec:
 @dataclass
 class _QuestionControls:
     option_buttons: list[Gtk.CheckButton]
+    error_label: Gtk.Label
     other_button: Gtk.CheckButton | None = None
-    other_entry: Gtk.Entry | None = None
-    free_entry: Gtk.Entry | None = None
-    error_label: Gtk.Label | None = None
+    entry: Adw.EntryRow | None = None
 
 
 def split_question_batch(
@@ -100,11 +102,10 @@ def present_question(
         return None
 
     question = questions[0]
-    if (
-        input_payload.get("presentation") == "tool-approval"
-        and not question.multi_select
-        and not question.allow_other
-        and 2 <= len(question.options) <= 4
+    presentation = input_payload.get("presentation")
+    if not question.multi_select and (
+        presentation == "tool-approval" and not question.allow_other and 2 <= len(question.options) <= 4
+        or presentation == "plan-review" and question.options
     ):
         return _present_approval(parent, input_payload, question, on_answer, on_dismiss)
 
@@ -118,8 +119,10 @@ def present_question(
     )
     dlg.set_close_response(_RESPONSE_CANCEL)
 
-    body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-    body_box.set_margin_top(6)
+    body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    # Room for the list's own outline, which the scroller would cut off.
+    for side in ("top", "bottom", "start", "end"):
+        getattr(body_box, f"set_margin_{side}")(3)
     progress = input_payload.get("questionProgress")
     if progress:
         label = Gtk.Label(label=progress, xalign=0)
@@ -168,24 +171,21 @@ def present_question(
     scroller = Gtk.ScrolledWindow()
     scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     scroller.set_propagate_natural_height(True)
-    scroller.set_max_content_height(320)
+    scroller.set_max_content_height(420)
     scroller.set_child(body_box)
     dlg.set_extra_child(scroller)
 
     def answers_complete(*_args, reveal: bool = False) -> bool:
         complete = bool(_read_question_answer(question, controls))
-        if controls.error_label is not None:
-            controls.error_label.set_visible(reveal and not complete)
+        controls.error_label.set_visible(reveal and not complete)
         dlg.set_response_enabled(_RESPONSE_SUBMIT, complete)
         return complete
 
-    for button in controls.option_buttons:
-        button.connect("toggled", answers_complete)
-    if controls.other_button is not None:
-        controls.other_button.connect("toggled", answers_complete)
-    for entry in (controls.other_entry, controls.free_entry):
-        if entry is not None:
-            entry.connect("changed", answers_complete)
+    for button in (*controls.option_buttons, controls.other_button):
+        if button is not None:
+            button.connect("toggled", answers_complete)
+    if controls.entry is not None:
+        controls.entry.connect("changed", answers_complete)
     answers_complete()
 
     def update_countdown() -> bool:
@@ -230,17 +230,58 @@ def present_question(
         cancel_countdown()
         on_answer(_format_answers(questions, [_read_question_answer(question, controls)]))
 
+    def release() -> None:
+        dlg.set_extra_child(None)
+        controls.entry = controls.other_button = None
+
     dlg.connect("response", on_response)
+    dlg.connect("closed", _release_when_hidden, release)
     dlg.present(parent)
     return dlg
 
 
-def _approval_label(text: str) -> Gtk.Label:
-    label = Gtk.Label(label=text, xalign=0, selectable=True)
+def _release_when_hidden(dialog: Adw.Dialog, release: Callable[[], None]) -> None:
+    """Drop the content once a closed dialog has faded out.
+
+    Its buttons call back into the dialog that owns them, which otherwise
+    keeps every answered dialog in memory.
+    """
+    dialog.connect("unmap", lambda _dialog: GLib.idle_add(release))
+
+
+def _approval_label(text: str, css: str) -> Gtk.Label:
+    # Not selectable: a selectable label takes the focus and shows itself selected.
+    label = Gtk.Label(label=text, xalign=0)
     label.set_wrap(True)
     label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     label.set_max_width_chars(80)
+    label.add_css_class(css)
     return label
+
+
+def _fit_approval(dlg: Adw.Dialog, scroller: Gtk.ScrolledWindow, detail: dict, *, plan: bool) -> None:
+    """Show a short action whole, with no space to spare. Anything longer scrolls.
+
+    The first height is a guess, so the dialog does not jump while it opens.
+    It is corrected as soon as the text has its real size.
+    """
+    lines = sum(1 + len(line) // 80 for line in str(detail.get("text") or "").splitlines())
+    chrome, line_height, most = (260, 28, 680) if plan else (260, 19, 560)
+    dlg.set_content_height(min(most, chrome + lines * line_height))
+
+    def grow(adjustment: Gtk.Adjustment) -> None:
+        hidden = math.ceil(adjustment.get_upper() - adjustment.get_page_size())
+        if hidden > 0 and adjustment.get_page_size() > 1:
+            dlg.set_content_height(min(most, dlg.get_content_height() + hidden))
+
+    def trim() -> None:
+        needed = scroller.get_child().measure(Gtk.Orientation.VERTICAL, scroller.get_width())[1]
+        spare = scroller.get_height() - max(needed, scroller.get_min_content_height())
+        if spare > 0:
+            dlg.set_content_height(dlg.get_content_height() - spare)
+
+    scroller.get_vadjustment().connect("changed", grow)
+    scroller.connect("map", lambda view: after_frames(view, 4, trim))  # settle_height() takes two
 
 
 def _present_approval(
@@ -255,23 +296,26 @@ def _present_approval(
     Approval choices are actions, not a questionnaire. Each button returns
     the original provider answer; neither Enter nor dismissal grants consent.
     Session scope stays outside the scroller beside the consent buttons.
+
+    A plan review names one answer as ``feedback``: its button sits beside the
+    text it sends, and typed words never approve anything.
     """
+    detail = payload.get("detail")
+    detail = detail if isinstance(detail, dict) else {}
+    plan = payload.get("presentation") == "plan-review"
     # AlertDialog sizes itself for short prose regardless of content-width.
     # A regular Dialog gives the command useful width and adapts to its parent.
-    dlg = Adw.Dialog(title=question.header, content_width=760, content_height=560)
+    dlg = Adw.Dialog(title=question.header, content_width=760)
     toolbar = Adw.ToolbarView()
     toolbar.add_top_bar(Adw.HeaderBar())
 
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    if question.question:
-        content.append(_approval_label(question.question))
+    heading, _, prose = question.question.partition("\n\n")
     caption = str(payload.get("caption") or "").strip()
-    if caption:
-        label = _approval_label(caption)
-        label.add_css_class("caption")
-        content.append(label)
-    detail = payload.get("detail")
-    if isinstance(detail, dict) and str(detail.get("text") or ""):
+    for text, css in ((heading, "heading"), (prose, "body"), (caption, "caption")):
+        if text:
+            content.append(_approval_label(text, css))
+    if str(detail.get("text") or ""):
         content.append(_build_detail(detail, scrollable=False))
 
     scroller = Gtk.ScrolledWindow()
@@ -279,6 +323,11 @@ def _present_approval(
     scroller.set_vexpand(True)
     scroller.set_min_content_height(80)
     scroller.set_child(content)
+    # The text gets the focus and no button is the default: the dialog can open
+    # while someone types, and their next space or Enter must not answer it.
+    scroller.set_focusable(True)
+    dlg.set_focus(scroller)
+    _fit_approval(dlg, scroller, detail, plan=plan)
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     box.set_margin_start(20)
     box.set_margin_end(20)
@@ -287,9 +336,7 @@ def _present_approval(
     box.append(scroller)
     scope = str(payload.get("grantScope") or "").strip()
     if scope:
-        label = _approval_label(scope)
-        label.add_css_class("caption")
-        box.append(label)
+        box.append(_approval_label(scope, "caption"))
     handled = False
 
     def finish(answer: str | None, *, from_closed: bool = False) -> None:
@@ -304,37 +351,81 @@ def _present_approval(
         else:
             on_dismiss()
 
+    feedback = str(payload.get("feedback") or "")
+    entry = None
+    if feedback:
+        entry = Adw.EntryRow(title="What should change?")
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows.add_css_class("boxed-list")
+        rows.append(entry)
+        box.append(rows)
+
     def on_clicked(_button, answer: str) -> None:
-        finish(None if answer == "Deny" else answer)
+        if entry is None or answer != feedback:
+            finish(None if answer == "Deny" and not plan else answer)
+            return
+        words = entry.get_text().strip()
+        while words in dict(question.options):
+            words = f"{feedback}: {words}"  # typed words never press a button
+        finish(words or feedback)
+
+    def release() -> None:
+        nonlocal entry
+        dlg.set_child(None)
+        entry = None
 
     def on_closed(_dialog) -> None:
         finish(None, from_closed=True)
+        _release_when_hidden(dlg, release)
 
     # FlowBox wraps complete, direct action buttons when the parent narrows.
     actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
                           homogeneous=True, column_spacing=8, row_spacing=8)
+    actions.add_css_class("helios-approval-actions")
     actions.set_min_children_per_line(1)
-    actions.set_max_children_per_line(4)
+    # Two pairs read better than three buttons and a stray one, and a line set
+    # for more buttons than there are leaves a gap.
+    count = len(question.options) - (feedback in dict(question.options))
+    actions.set_max_children_per_line(2 if plan and count == 4 else min(count, 4 if not plan else 3))
     short_labels = payload.get("approvalButtonLabels") or {}
-    deny = None
+    buttons: dict[str, Gtk.Button] = {}
     dlg._helios_click_cb = on_clicked
-    for answer, _description in question.options:
+    for answer, description in question.options:
         label = short_labels.get(answer, answer) if isinstance(short_labels, dict) else answer
-        button = Gtk.Button(label=str(label), hexpand=True)
-        button.add_css_class("pill")
-        if answer == "Allow once":
-            button.add_css_class("suggested-action")
-        if answer == "Deny":
-            deny = button
+        button = buttons[answer] = Gtk.Button(label=str(label))
         button.connect("clicked", dlg._helios_click_cb, answer)
+        if entry is not None and answer == feedback:
+            button.set_valign(Gtk.Align.CENTER)
+            button.set_tooltip_text(description or None)
+            entry.add_suffix(button)
+            continue
+        button.set_hexpand(True)
+        button.add_css_class("pill")
+        if answer == payload.get("suggested", "Allow once"):
+            button.add_css_class("suggested-action")
+        if plan:  # approaches are named by the model, at any length
+            button.get_child().set_wrap(True)
+            button.get_child().set_justify(Gtk.Justification.CENTER)
+            button.set_tooltip_text(description or None)
         actions.append(button)
+    if entry is not None:
+        def on_typed(_entry) -> None:
+            # Approving now would drop the typed words.
+            typed = bool(entry.get_text().strip())
+            for answer, button in buttons.items():
+                button.set_sensitive(answer == feedback or not typed)
+
+        def on_entered(_entry) -> None:
+            if entry.get_text().strip():
+                on_clicked(None, feedback)
+
+        entry.connect("changed", on_typed)
+        entry.connect("entry-activated", on_entered)
     box.append(actions)
     toolbar.set_content(box)
     dlg.set_child(toolbar)
     dlg._helios_closed_cb = on_closed
     dlg.connect("closed", dlg._helios_closed_cb)
-    dlg.set_default_widget(deny)
-    dlg.set_focus(deny)
     dlg.present(parent)
     return dlg
 
@@ -412,57 +503,49 @@ def _build_question(
     spec: _QuestionSpec,
     parent_box: Gtk.Box,
 ) -> _QuestionControls:
-    section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-    required = Gtk.Label(label="Required", xalign=0)
-    required.add_css_class("caption-heading")
-    required.add_css_class("accent")
-    section.append(required)
+    """One native list: a row per choice, then the user's own answer."""
+    rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    rows.add_css_class("boxed-list")
+    buttons: list[Gtk.CheckButton] = []
 
-    if not spec.options:
-        entry = Gtk.Entry()
-        entry.set_hexpand(True)
-        entry.set_placeholder_text("Type your answer…")
-        entry.set_activates_default(True)
-        if spec.is_secret:
-            entry.set_visibility(False)
-        section.append(entry)
-        error = _required_error_label()
-        section.append(error)
-        parent_box.append(section)
-        return _QuestionControls(
-            option_buttons=[],
-            free_entry=entry,
-            error_label=error,
-        )
+    def choice(label: str, description: str) -> Gtk.CheckButton:
+        button = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+        _set_choice_accessibility(button, label, description)
+        if buttons and not spec.multi_select:
+            button.set_group(buttons[0])
+        return button
 
-    if spec.multi_select:
-        buttons = _build_multi_select(list(spec.options), section)
-    else:
-        buttons = _build_single_select(
-            list(spec.options),
-            section,
-            preselect_first=spec.preselect_first,
-        )
+    for label, description in spec.options:
+        button = choice(label, description)
+        # Plain text, because a choice may contain "&" or "<". The row applies
+        # that to its labels only once it exists, so the text comes after.
+        row = Adw.ActionRow(use_markup=False, activatable_widget=button)
+        row.set_title(label)
+        row.set_subtitle(description)
+        row.add_prefix(button)
+        rows.append(row)
+        buttons.append(button)
+    if buttons and spec.preselect_first and not spec.multi_select:
+        buttons[0].set_active(True)
 
-    other_button: Gtk.CheckButton | None = None
-    other_entry: Gtk.Entry | None = None
+    entry = other = None
     if spec.allow_other:
-        other_button, other_entry = _build_other_row(
-            buttons,
-            section,
-            spec.multi_select,
-            is_secret=spec.is_secret,
-        )
+        entry = (Adw.PasswordEntryRow if spec.is_secret else Adw.EntryRow)(
+            title="Other" if buttons else "Your answer", activates_default=True)
+        rows.append(entry)
+        if buttons:
+            other = choice("Other", "Enter your own answer.")
+            entry.add_prefix(other)
+            entry.connect("changed", lambda *_args: other.set_active(True))
 
-    error = _required_error_label()
-    section.append(error)
-    parent_box.append(section)
+    error = Gtk.Label(label="Choose or enter an answer.", xalign=0)
+    error.add_css_class("caption")
+    error.add_css_class("error")
+    error.set_visible(False)
+    parent_box.append(rows)
+    parent_box.append(error)
     return _QuestionControls(
-        option_buttons=buttons,
-        other_button=other_button,
-        other_entry=other_entry,
-        error_label=error,
-    )
+        option_buttons=buttons, error_label=error, other_button=other, entry=entry)
 
 
 def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
@@ -491,6 +574,8 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
         except Exception:  # renderer optional, plain text is the floor
             body = None
     elif kind == "diff":
+        if title and text.startswith("--- "):
+            text = text.split("\n", 2)[-1]  # the heading already names the file
         try:
             from helios.widgets.code_block import CodeBlock
 
@@ -498,18 +583,8 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
         except Exception:
             body = None
     if body is None:
-        view = Gtk.TextView()
-        view.set_editable(False)
-        view.set_cursor_visible(False)
-        view.set_monospace(True)
-        view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        view.set_top_margin(8)
-        view.set_bottom_margin(8)
-        view.set_left_margin(10)
-        view.set_right_margin(10)
-        view.set_hexpand(True)
-        view.get_buffer().set_text(text)
-        body = view
+        body = reading_view(text)
+        body.set_hexpand(True)
     if not scrollable:
         # In GTK4, a Gtk.TextView inside a Box/Viewport without vexpand
         # collapses to its 2px frame border before line validation completes.
@@ -518,12 +593,20 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
         # smoothly scrollable without introducing a nested ScrolledWindow.
         box.set_vexpand(True)
         body.set_vexpand(True)
-        body.add_css_class("frame")
+        if kind == "markdown":
+            for side in ("top", "bottom", "start", "end"):
+                getattr(body, f"set_margin_{side}")(12)
+            card = Gtk.Box()
+            card.add_css_class("card")
+            card.append(body)
+            box.append(card)
+        else:
+            body.add_css_class("frame")
+            box.append(body)
         body.update_property(
             [Gtk.AccessibleProperty.LABEL],
             [f"{title or kind} being approved"],
         )
-        box.append(body)
         return box
     scroller = Gtk.ScrolledWindow()
     scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -538,14 +621,6 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
     )
     box.append(scroller)
     return box
-
-
-def _required_error_label() -> Gtk.Label:
-    label = Gtk.Label(label="Choose or enter an answer.", xalign=0)
-    label.add_css_class("caption")
-    label.add_css_class("error")
-    label.set_visible(False)
-    return label
 
 
 def _positive_int(value: object) -> int:
@@ -571,10 +646,6 @@ def _read_question_answer(
     spec: _QuestionSpec,
     controls: _QuestionControls,
 ) -> list[str]:
-    if controls.free_entry is not None:
-        text = controls.free_entry.get_text().strip()
-        return [text] if text else []
-
     selected = [
         label
         for (label, _description), button in zip(
@@ -583,14 +654,12 @@ def _read_question_answer(
         )
         if button.get_active()
     ]
-    if (
-        controls.other_button is not None
-        and controls.other_entry is not None
-        and controls.other_button.get_active()
+    if controls.entry is not None and (
+        controls.other_button is None or controls.other_button.get_active()
     ):
-        other_text = controls.other_entry.get_text().strip()
-        if other_text:
-            selected.append(other_text)
+        text = controls.entry.get_text().strip()
+        if text:
+            selected.append(text)
     return selected
 
 
@@ -616,133 +685,6 @@ def _format_answers(
         f"{question.header}: {', '.join(answer)}"
         for question, answer in zip(questions, answers)
     )
-
-
-def _build_single_select(
-    options: list[tuple[str, str]],
-    parent_box: Gtk.Box,
-    *,
-    preselect_first: bool = True,
-) -> list[Gtk.CheckButton]:
-    """Render radio buttons and preselect the first option."""
-    buttons: list[Gtk.CheckButton] = []
-    head: Gtk.CheckButton | None = None
-    for index, (label, description) in enumerate(options):
-        row = _option_row(label, description)
-        button = Gtk.CheckButton()
-        _set_choice_accessibility(button, label, description)
-        button.set_valign(Gtk.Align.START)
-        button.set_margin_top(4)
-        if head is None:
-            head = button
-        else:
-            button.set_group(head)
-        if index == 0 and preselect_first:
-            button.set_active(True)
-        row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row_box.append(button)
-        row_box.append(row)
-        gesture = Gtk.GestureClick()
-        gesture.set_button(1)
-        gesture.connect("released", lambda *_args, target=button: target.set_active(True))
-        row.add_controller(gesture)
-        parent_box.append(row_box)
-        buttons.append(button)
-    return buttons
-
-
-def _build_multi_select(
-    options: list[tuple[str, str]],
-    parent_box: Gtk.Box,
-) -> list[Gtk.CheckButton]:
-    """Render independent checkboxes."""
-    buttons: list[Gtk.CheckButton] = []
-    for label, description in options:
-        row = _option_row(label, description)
-        button = Gtk.CheckButton()
-        _set_choice_accessibility(button, label, description)
-        button.set_valign(Gtk.Align.START)
-        button.set_margin_top(4)
-        row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row_box.append(button)
-        row_box.append(row)
-        gesture = Gtk.GestureClick()
-        gesture.set_button(1)
-        gesture.connect(
-            "released",
-            lambda *_args, target=button: target.set_active(not target.get_active()),
-        )
-        row.add_controller(gesture)
-        parent_box.append(row_box)
-        buttons.append(button)
-    return buttons
-
-
-def _build_other_row(
-    check_buttons: list[Gtk.CheckButton],
-    parent_box: Gtk.Box,
-    multi: bool,
-    *,
-    is_secret: bool = False,
-) -> tuple[Gtk.CheckButton, Gtk.Entry]:
-    """Append a selectable free-text ``Other`` row."""
-    button = Gtk.CheckButton()
-    _set_choice_accessibility(button, "Other", "Enter your own answer.")
-    button.set_valign(Gtk.Align.START)
-    button.set_margin_top(4)
-    if not multi and check_buttons:
-        button.set_group(check_buttons[0])
-
-    entry = Gtk.Entry()
-    entry.set_hexpand(True)
-    entry.set_placeholder_text("Type your own answer…")
-    entry.set_activates_default(True)
-    entry.update_property(
-        [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-        ["Other answer", "Type an answer not listed in the choices."],
-    )
-    if is_secret:
-        entry.set_visibility(False)
-
-    def _select_other(*_args) -> None:
-        button.set_active(True)
-
-    entry.connect("changed", _select_other)
-
-    label_box = _option_row("Other", "")
-    row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    row_box.append(button)
-    row_box.append(label_box)
-    gesture = Gtk.GestureClick()
-    gesture.set_button(1)
-    if multi:
-        gesture.connect(
-            "released",
-            lambda *_args: button.set_active(not button.get_active()),
-        )
-    else:
-        gesture.connect("released", lambda *_args: button.set_active(True))
-    label_box.add_controller(gesture)
-
-    parent_box.append(row_box)
-    parent_box.append(entry)
-    return button, entry
-
-
-def _option_row(label: str, description: str) -> Gtk.Widget:
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    box.set_hexpand(True)
-    title = Gtk.Label(label=label, xalign=0)
-    title.add_css_class("body")
-    title.set_wrap(True)
-    box.append(title)
-    if description:
-        subtitle = Gtk.Label(label=description, xalign=0)
-        subtitle.add_css_class("caption")
-        subtitle.add_css_class("dim-label")
-        subtitle.set_wrap(True)
-        box.append(subtitle)
-    return box
 
 
 def _set_choice_accessibility(

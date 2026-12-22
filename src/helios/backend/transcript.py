@@ -69,6 +69,8 @@ class ImageRef:
 
 def image_ref(block: Any) -> ImageRef | None:
     """An Anthropic-style ``image`` block (base64 or file source), else None."""
+    if isinstance(block, dict) and block.get("type") == "image_url":
+        return _data_url_image(block.get("image_url") or block.get("imageUrl"))
     if not isinstance(block, dict) or block.get("type") != "image":
         return None
     source = block.get("source")
@@ -83,11 +85,20 @@ def image_ref(block: Any) -> ImageRef | None:
     return None
 
 
+def _data_url_image(link: Any) -> ImageRef | None:
+    """An inline ``image_url`` picture. A remote address is never fetched."""
+    url = link.get("url") if isinstance(link, dict) else link
+    media, _, data = str(url or "").partition(";base64,")
+    if media.startswith("data:image/") and data:
+        return ImageRef(media.removeprefix("data:"), data=data)
+    return None
+
+
 def images_in(value: Any) -> list[ImageRef]:
     """Every image in a tool payload, in any of the shapes providers use:
     Anthropic ``{"type":"image","source":{…}}``, MCP
-    ``{"type":"image","data":…,"mimeType":…}``, nested in lists or a
-    ``content`` field."""
+    ``{"type":"image","data":…,"mimeType":…}``, ``image_url`` data URLs,
+    nested in lists or a ``content`` field."""
     found: list[ImageRef] = []
     if isinstance(value, list):
         for item in value:

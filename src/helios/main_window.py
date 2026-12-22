@@ -3596,6 +3596,9 @@ class MainWindow(
                 ])
             if isinstance(driver, KimiAcpDriver):
                 handlers.append(driver.connect("thread-forked", self._on_codex_thread_forked))
+                handlers.append(driver.connect(
+                    "permission-mode-changed", self._on_driver_permission_mode_changed))
+                handlers.append(driver.connect("reply-queued", self._on_reply_queued))
             if isinstance(
                 driver,
                 (ClaudeCliDriver, CodexAppServerDriver, OpenRouterDriver, GeminiCliDriver, MuseServeDriver, KimiAcpDriver),
@@ -5729,11 +5732,14 @@ class MainWindow(
         # rescan only: no CIFS walk at the end of every turn.
         MainWindow._refresh_visible_handoff_manifest(self, drv)
         self._sessions.reload(preserve_selection=True, rescan_pool=False)
-        MainWindow._complete_pending_model_switch_if_ready(
-            self,
-            drv,
-            allow_auto_send=True,
-        )
+        if drv.queued_messages():  # the driver sends the next one right after this
+            GLib.idle_add(self._after_queued_send, drv)
+        else:
+            MainWindow._complete_pending_model_switch_if_ready(
+                self,
+                drv,
+                allow_auto_send=True,
+            )
         self._composer.grab_input_focus()
 
     def _on_budget_exhausted(self, drv, details: dict) -> None:

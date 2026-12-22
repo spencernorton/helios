@@ -2435,6 +2435,12 @@ paned > separator:hover {
     opacity: 0.72;
 }
 
+/* Answers with long names. Less room at the sides keeps three of them on one line. */
+.helios-approval-actions button.pill {
+    padding-left: 16px;
+    padding-right: 16px;
+}
+
 .helios-markdown-table .helios-table-header {
     background-color: alpha(@view_fg_color, 0.045);
 }
