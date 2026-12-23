@@ -322,7 +322,7 @@ class TestSessionGrant:
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
 
         def _answer(_self, _payload, token):
-            _self.answer_question(token, _self._ALLOW_ONCE)
+            _self.answer_question(token, "Allow once")
 
         driver.connect("question-asked", _answer)
         assert driver._request_approval("Edit", {"file_path": "a"}) is True
@@ -332,7 +332,7 @@ class TestSessionGrant:
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
 
         def _answer(_self, _payload, token):
-            _self.answer_question(token, _self._ALLOW_SESSION)
+            _self.answer_question(token, "Allow for this session")
 
         driver.connect("question-asked", _answer)
         assert driver._request_approval("Edit", {"file_path": "a"}) is True
@@ -369,16 +369,17 @@ class TestSessionGrant:
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
 
         def _capture(_self, payload, token):
-            captured["options"] = payload["questions"][0]["options"]
+            captured.update(options=payload["questions"][0]["options"], scope=payload["grantScope"])
             _self.answer_question(token, "Deny")
 
         driver.connect("question-asked", _capture)
         driver._request_approval("Bash", {"command": "ls"})
-        assert captured["options"] == ["Allow once", driver._ALLOW_COMMAND_SESSION, "Deny"]
-        assert driver._ALLOW_SESSION not in captured["options"]
+        assert captured["options"] == ["Allow once", "Allow for this session", "Deny"]
+        assert "only this exact command text" in captured["scope"]
 
         driver._request_approval("Write", {"file_path": "a"})
-        assert driver._ALLOW_SESSION in captured["options"]
+        assert captured["options"] == ["Allow once", "Allow for this session", "Deny"]
+        assert "this tool for paths inside the working directory" in captured["scope"]
 
     def test_exact_command_grant_reuses_only_identical_command_and_cwd(self, driver, monkeypatch):
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
@@ -386,7 +387,7 @@ class TestSessionGrant:
 
         def answer(_self, payload, token):
             asked.append(payload)
-            _self.answer_question(token, _self._ALLOW_COMMAND_SESSION)
+            _self.answer_question(token, "Allow for this session")
 
         driver.connect("question-asked", answer)
         call = or_chat.ToolCallRequest(id="c", name="Bash", arguments_json='{"command":"printf hello"}')
@@ -394,17 +395,30 @@ class TestSessionGrant:
         assert driver._execute_tool_call(call) == ("hello\n[exit code 0]", False)
         assert len(asked) == 1
         assert "without a filesystem sandbox" in asked[0]["grantScope"]
+        assert driver._refusal == ""
         assert driver._has_session_grant("Bash", "", {"command": "printf hello"})
         assert not driver._has_session_grant("Bash", "", {"command": "printf hello; pwd"})
         assert not driver._has_session_grant("Bash", "", {"command": "printf world"})
         driver._cwd += "/other"
         assert not driver._has_session_grant("Bash", "", {"command": "printf hello"})
 
-    def test_command_grant_cannot_be_answered_with_tool_wide_label(self, driver, monkeypatch):
+    @pytest.mark.parametrize(("answer", "told"), [
+        ("Deny", "The user declined this tool request."),
+        (None, "The user declined this tool request."),
+        ("Use make clean", "The user declined this tool request and said: Use make clean"),
+    ])
+    def test_a_denial_tells_the_model_what_the_user_wrote(self, driver, monkeypatch, answer, told):
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
-        driver.connect("question-asked", lambda self, _payload, token: self.answer_question(token, self._ALLOW_SESSION))
-        assert not driver._request_approval("Bash", {"command": "printf hello"})
-        assert driver._session_grants == set()
+        asked = []
+
+        def respond(self, payload, token):
+            asked.append(payload["feedback"])
+            self.answer_question(token, answer)
+
+        driver.connect("question-asked", respond)
+        call = or_chat.ToolCallRequest(id="c", name="Bash", arguments_json='{"command":"rm -r build"}')
+        assert driver._execute_tool_call(call) == (told, True)
+        assert asked == ["Deny"] and not driver._session_grants
 
     def test_permission_changes_revoke_grants_and_pending_consent(self, driver, monkeypatch):
         monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
@@ -415,7 +429,7 @@ class TestSessionGrant:
         def answer(self, _payload, token):
             assert self.set_permission_mode("plan")
             assert self.set_permission_mode("auto")
-            self.answer_question(token, self._ALLOW_COMMAND_SESSION)
+            self.answer_question(token, "Allow for this session")
 
         driver.connect("question-asked", answer)
         assert not driver._request_approval("Bash", {"command": "printf hello"})
@@ -446,7 +460,7 @@ class TestSessionGrant:
 
         def answer(self, payload, token):
             asked.append(payload)
-            self.answer_question(token, self._ALLOW_MCP_SESSION)
+            self.answer_question(token, "Allow for this session")
 
         driver.connect("question-asked", answer)
         call = or_chat.ToolCallRequest(id="c", name="EstateCallTool", arguments_json='{"name":"mcp__one","arguments":{"query":"a"}}')
@@ -576,14 +590,39 @@ class TestApprovalDisclosesTheDestination:
     ):
         driver._route = _route(input_price=0.0)
         seen = self._capture(driver, monkeypatch, "Bash", {"command": "ls"})
-        question = seen["questions"][0]["question"]
-        assert "vendor/model via P" in question
-        assert "leaves this machine" in question
+        assert "The output leaves this machine. It is sent to vendor/model via P." in seen["caption"]
+
+    def test_a_long_path_does_not_push_the_destination_out(self, driver, monkeypatch):
+        driver._route = _route(input_price=0.0)
+        monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
+        seen = {}
+
+        def answer(drv, payload, token):
+            seen.update(payload)
+            drv.answer_question(token, "Deny")
+
+        driver.connect("question-asked", answer)
+        outside = "/srv/" + "maple/" * 300 + "notes.txt"
+        driver._request_approval("Read", {"path": outside}, outside)
+        assert "It is sent to vendor/model via P." in seen["caption"]
+        assert f"It resolves to {outside}." in seen["caption"]
+
+    def test_the_prompt_leaves_out_what_the_tools_ignore(self, driver, monkeypatch, tmp_path):
+        """A made-up argument must not say that a command runs elsewhere or that a file only grows."""
+        seen = self._capture(driver, monkeypatch, "Bash", {
+            "command": "pwd", "cwd": "/srv/elsewhere", "run_in_background": True})
+        assert "elsewhere" not in str(seen) and "background" not in seen["caption"]
+        assert f"Working directory: {driver._cwd}" in seen["caption"]
+        existing = tmp_path / "notes.txt"
+        existing.write_text("old")
+        seen = self._capture(driver, monkeypatch, "Write", {
+            "file_path": str(existing), "content": "new", "mode": "append"})
+        assert "Replaces the existing file." in seen["caption"]
 
     def test_an_unpinned_session_still_names_the_model(self, driver, monkeypatch):
         driver._route = None
         seen = self._capture(driver, monkeypatch, "Bash", {"command": "ls"})
-        assert "vendor/model" in seen["questions"][0]["question"]
+        assert "vendor/model" in seen["caption"]
 
     @pytest.mark.parametrize("command", ["printf hello", "printf 'héllo'\n" * 2000 + "printf final"])
     def test_commands_are_complete_code_details_without_duplicate_prose(

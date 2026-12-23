@@ -7,9 +7,12 @@ interaction behavior directly testable in Helios's slim CI environment.
 from __future__ import annotations
 
 import copy
+import os
 from typing import Any
 
 from helios.backend import browser_tools
+from helios.backend.process.approvals import ALLOW_ONCE, ALLOW_SESSION, DENY, approval_payload
+from helios.backend.process.codex_events import change_kind, strip_shell_wrapper
 from helios.backend.codex_context import CODEX_DEVELOPER_INSTRUCTIONS
 from helios.backend.project_perms import (
     AUTONOMY_MODE,
@@ -17,7 +20,6 @@ from helios.backend.project_perms import (
     codex_permission_profile,
     effective_execution_mode,
 )
-from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.rate_limits import humanize_window_mins, measured_percent
 from helios.backend.workflow_modes import (
     PLAN_WORKFLOW_MODE,
@@ -34,11 +36,19 @@ PERMISSIONS_METHOD = "item/permissions/requestApproval"
 MCP_ELICITATION_METHOD = "mcpServer/elicitation/request"
 DYNAMIC_TOOL_METHOD = "item/tool/call"
 
-_APPROVAL_LABELS = {
-    "Approve once": "accept",
-    "Approve for session": "acceptForSession",
-    "Decline": "decline",
-    "Cancel turn": "cancel",
+_ALLOW_TURN = "Allow for this turn"
+_DECISIONS = {
+    ALLOW_ONCE: "accept",
+    ALLOW_SESSION: "acceptForSession",
+    DENY: "decline",
+}
+# A folder that Codex names by what it is.
+_SPECIAL_FOLDERS = {
+    "root": "the whole file system",
+    "minimal": "basic system files",
+    "project_roots": "the project folder",
+    "tmpdir": "the temporary folder",
+    "slash_tmp": "/tmp",
 }
 
 
@@ -306,78 +316,96 @@ def build_thread_fork_params(
     return params
 
 
-def approval_question(method: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Convert a command/file approval into the shared question UI shape."""
+def approval_question(
+    method: str,
+    params: dict[str, Any],
+    *,
+    cwd: str = "",
+    changes: list[dict] | None = None,
+    asker: str = "",
+) -> dict[str, Any]:
+    """Describe a command, file or permission approval in the shared dialog.
 
-    command = _display_text(params.get("command"), 1200)
-    cwd = _display_text(params.get("cwd"), 500)
-    reason = _display_text(params.get("reason"), 1200)
-    network = params.get("networkApprovalContext")
+    A file approval names only its item. ``changes`` are the files and diffs that
+    came with that item. ``asker`` names the sub-agent that asks, if one does.
+    """
+    cwd = str(params.get("cwd") or cwd)
+    answers = list(_DECISIONS)
+    tool, arguments, action, detail = "Bash", {}, "", None
+    notes = [f"Asked by subagent: {asker}." if asker else ""]
+    covers = "this exact command in this folder"
     if method == PERMISSIONS_METHOD:
-        title = "Expanded permissions"
-        reason = reason or "Codex is requesting additional runtime permissions."
-        summary = reason
-        if cwd:
-            summary += f"\n\nWorking directory: {cwd}"
-            cwd = ""
-        requested = _permission_profile_details(params.get("permissions"))
-        if requested:
-            summary += "\n\nRequested access:\n" + "\n".join(requested)
-        reason = ""
+        answers[0] = _ALLOW_TURN
+        tool, action, covers = "", "use more permissions", "this access"
+        notes.append(f"Working directory: {cwd}" if cwd else "")
+        detail = {"kind": "code", "title": "Requested access", "text": "\n".join(
+            _permission_profile_details(params.get("permissions"))) or "Not specified"}
     elif method == "item/fileChange/requestApproval":
-        title = "File changes"
-        target = _display_text(params.get("grantRoot"), 500)
-        summary = f"Allow Codex to change files{f' under {target}' if target else ''}?"
-    elif network:
-        title = "Network access"
-        summary = reason or "Allow this command to access the network?"
+        tool, covers = "", "later changes to the same files"
+        action, detail = _file_changes(changes or [])
+        if params.get("grantRoot"):
+            notes.append(f"Asks to write anywhere in: {params['grantRoot']}")
     else:
-        title = "Run command"
-        summary = command or "Allow Codex to run this command?"
+        command = strip_shell_wrapper(str(params.get("command") or ""))
+        arguments = {"command": command} if command else {}
+        network = params.get("networkApprovalContext")
+        if isinstance(network, dict) and network.get("host"):
+            # Codex names neither a command nor a folder when it asks about a host.
+            action = f"connect to {network['host']}" + (" for this command" if command else "")
+            covers = f"connections to {network['host']}"
+        elif params.get("kind") == "writeStdin":
+            action = "send input to a running command"
+        extra = _permission_profile_details(params.get("additionalPermissions"))
+        if extra:
+            notes.append("With more permissions than usual:\n" + "\n".join(extra))
+    payload = approval_payload(
+        "GPT",
+        tool,
+        arguments,
+        answers,
+        cwd=cwd,
+        action=action,
+        reason=str(params.get("reason") or ""),
+        notes=notes,
+        detail=detail,
+        scope=f"“{ALLOW_SESSION}” covers {covers} until this chat's Codex session ends.",
+        # Typed words go to the chat itself, and a sub-agent would not see them.
+        takes_words=method in APPROVAL_METHODS and not asker,
+    )
+    payload["suggested"] = answers[0]
+    return payload
 
-    details = []
-    if network and command:
-        details.append(f"Command: {command}")
-    if cwd:
-        details.append(f"Working directory: {cwd}")
-    if reason and reason != summary:
-        details.append(reason)
-    if details:
-        summary += "\n\n" + "\n".join(details)
-    options = [
-        {
-            "label": "Approve once",
-            "description": "Allow only this action.",
-        },
-        {
-            "label": "Approve for session",
-            "description": "Allow matching actions for this Codex session.",
-        },
-        {
-            "label": "Decline",
-            "description": "Deny this action and let the turn continue.",
-        },
-    ]
-    if method != PERMISSIONS_METHOD:
-        options.append(
-            {
-                "label": "Cancel turn",
-                "description": "Deny the action and interrupt the active turn.",
-            }
-        )
-    return {
-        "allowOther": False,
-        "requireExplicitChoice": True,
-        "questions": [
-            {
-                "header": title,
-                "question": summary,
-                "multiSelect": False,
-                "allowOther": False,
-                "options": options,
-            }
-        ],
-    }
+
+def _file_changes(changes: list) -> tuple[str, dict]:
+    """What a patch does to its files, in short and in full."""
+    files = []
+    for change in changes:
+        if not isinstance(change, dict) or not change.get("path"):
+            continue
+        kind, path, text = change_kind(change), str(change["path"]), str(change.get("diff") or "")
+        moved = change["kind"].get("move_path") if isinstance(change.get("kind"), dict) else ""
+        if kind != "update":  # Codex sends the text of a new or deleted file as it is
+            text = "\n".join(("-" if kind == "delete" else "+") + line for line in text.splitlines())
+        files.append(({"add": "write", "delete": "delete"}.get(kind, "edit"),
+                      f"{path} → {moved}" if moved else path, text or "(empty)"))
+    if not files:
+        return "change files", {
+            "kind": "code", "title": "Changes", "text": "Codex did not say which files it would change."}
+    if len(files) == 1:
+        [(verb, path, text)] = files
+        return f"{verb} {os.path.basename(path)}", {"kind": "diff", "title": path, "text": text}
+    return f"change {len(files)} files", {"kind": "diff", "title": "", "text": "\n\n".join(
+        f"{verb.capitalize()} {path}\n{text}" for verb, path, text in files)}
+
+
+def typed_instead(method: str, answer: object) -> str:
+    """What the user wrote in place of allowing a command or file change.
+
+    An approval has no field for it. Codex's own app ends the turn and lets the
+    user write the next message, so these words become that message.
+    """
+    words = answer.strip() if method in APPROVAL_METHODS and isinstance(answer, str) else ""
+    return "" if words in _DECISIONS else words
 
 
 def interaction_response(
@@ -388,77 +416,55 @@ def interaction_response(
     """Return the schema-exact response for a supported interaction."""
 
     if method in APPROVAL_METHODS:
-        label = answer if isinstance(answer, str) else ""
-        return {"decision": _APPROVAL_LABELS.get(label, "decline")}
+        if typed_instead(method, answer):
+            return {"decision": "cancel"}  # declines and ends the turn, so the words come next
+        return {"decision": _DECISIONS.get(str(answer or DENY), "decline")}
     if method == USER_INPUT_METHOD:
         answers = answer if isinstance(answer, dict) else {}
         return {"answers": answers}
     if method == PERMISSIONS_METHOD:
         requested = (params or {}).get("permissions")
         granted = copy.deepcopy(requested) if isinstance(requested, dict) else {}
-        if answer not in {"Approve once", "Approve for session"}:
+        if answer not in {_ALLOW_TURN, ALLOW_SESSION}:
             granted = {}
         return {
             "permissions": granted,
-            "scope": "session" if answer == "Approve for session" else "turn",
+            "scope": "session" if answer == ALLOW_SESSION else "turn",
         }
     raise ValueError(f"unsupported Codex interaction: {method}")
 
 
-def _display_text(value: object, limit: int) -> str:
-    text, _changed = scrub_sensitive(str(value or "").strip())
-    return text[:limit]
-
-
 def _permission_profile_details(value: object) -> list[str]:
+    """Each requested access on its own line. None is left out: consent covers them all."""
     if not isinstance(value, dict):
         return []
     details: list[str] = []
     network = value.get("network")
     if isinstance(network, dict) and network.get("enabled") is not None:
-        details.append(
-            "Network: " + ("enabled" if bool(network.get("enabled")) else "disabled")
-        )
+        details.append(f"Network: {'on' if network['enabled'] else 'off'}")
     file_system = value.get("fileSystem")
     if not isinstance(file_system, dict):
         return details
-    for key, label in (("read", "Read"), ("write", "Write")):
-        paths = file_system.get(key)
-        if not isinstance(paths, list):
-            continue
-        for path in paths[:20]:
-            details.append(f"{label}: {_display_text(path, 500)}")
+    for access in ("read", "write"):
+        paths = file_system.get(access)
+        details += [f"{access.title()}: {path}" for path in paths if path] if isinstance(paths, list) else []
     entries = file_system.get("entries")
-    if isinstance(entries, list):
-        for entry in entries[:20]:
-            if not isinstance(entry, dict):
-                continue
-            access = str(entry.get("access") or "access").title()
-            path = entry.get("path")
-            rendered = _permission_path(path)
-            if rendered:
-                details.append(f"{access}: {rendered}")
+    details += [f"{str(entry.get('access') or 'access').title()}: {_permission_path(entry.get('path'))}"
+                for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
     return details
 
 
 def _permission_path(value: object) -> str:
     if not isinstance(value, dict):
-        return _display_text(value, 500)
-    path_type = value.get("type")
-    if path_type == "path":
-        return _display_text(value.get("path"), 500)
-    if path_type == "glob_pattern":
-        return f"glob {_display_text(value.get('pattern'), 500)}"
-    if path_type == "special":
-        special = value.get("value")
-        if isinstance(special, dict):
-            kind = _display_text(special.get("kind"), 100)
-            explicit_path = _display_text(special.get("path"), 500)
-            subpath = _display_text(special.get("subpath"), 300)
-            if explicit_path:
-                return f"{kind}: {explicit_path}"
-            return f"{kind}{f'/{subpath}' if subpath else ''}"
-    return _display_text(value, 500)
+        return str(value or "")
+    if value.get("type") == "glob_pattern":
+        return f"files that match {value.get('pattern')}"
+    special = value.get("value")
+    if value.get("type") != "special" or not isinstance(special, dict):
+        return str(value.get("path") or value)
+    kind, inside = str(special.get("kind") or ""), special.get("subpath")
+    folder = _SPECIAL_FOLDERS.get(kind) or f"{kind}: {special.get('path')}"
+    return f"{inside} in {folder}" if inside else folder
 
 
 def rate_limit_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:

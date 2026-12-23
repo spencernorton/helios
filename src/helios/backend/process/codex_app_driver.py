@@ -48,6 +48,7 @@ from helios.backend.process.codex_app_contract import (
     build_thread_params,
     build_turn_start_params,
     interaction_response,
+    typed_instead,
     rate_limit_rows,
 )
 from helios.backend.process.codex_app_hub import CodexAppServerHub, get_shared_hub
@@ -239,6 +240,8 @@ class CodexAppServerDriver(CodexCliDriver):
         "provider-notice": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "hook-notice": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "thread-forked": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
+        # Words typed into an approval, sent when its turn has stopped.
+        "reply-queued": (GObject.SignalFlags.RUN_FIRST, None, (int, str)),
         "context-compacted": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "turn-status-updated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
         "plan-updated": (GObject.SignalFlags.RUN_FIRST, None, (object,)),
@@ -357,6 +360,7 @@ class CodexAppServerDriver(CodexCliDriver):
         self._compaction_pre_tokens_by_item: dict[str, int] = {}
         self._recorded_compactions: set[str] = set()
         self._pending_interactions: dict[str, tuple[ServerRequest, str]] = {}
+        self._file_changes: dict[str, list] = {}  # by item, for the approval that names only the item
         self._interaction_token_by_id: dict[int | str, str] = {}
         self._interaction_seq = 0
         self._resolved_before_delivery: set[int | str] = set()
@@ -2926,6 +2930,8 @@ class CodexAppServerDriver(CodexCliDriver):
                 params.get("requestId") if isinstance(params, dict) else None
             )
             return False
+        if isinstance(params, dict):
+            self._note_file_changes(method, params)
         if method == _METHOD_MCP_STATUS and isinstance(params, dict):
             self._update_mcp_status(params)
         elif method in {_METHOD_THREAD_GOAL_UPDATED, _METHOD_THREAD_GOAL_CLEARED}:
@@ -3461,11 +3467,17 @@ class CodexAppServerDriver(CodexCliDriver):
         )
         self._pending_interactions[token] = (request, method)
         self._interaction_token_by_id[request.id] = token
-        payload = (
-            approval_question(method, params)
-            if method in APPROVAL_METHODS | {PERMISSIONS_METHOD}
-            else copy.deepcopy(params)
-        )
+        if method in APPROVAL_METHODS | {PERMISSIONS_METHOD}:
+            thread_id = str(params.get("threadId") or "")
+            agent = self._agents.get(thread_id) or {}
+            payload = approval_question(
+                method, params, cwd=self._cwd,
+                changes=self._file_changes.get(str(params.get("itemId") or "")),
+                asker=("" if thread_id in {"", self.session_id}
+                       else str(agent.get("name") or thread_id[:8])),
+            )
+        else:
+            payload = copy.deepcopy(params)
         payload["_heliosInteraction"] = {
             "provider": "openai",
             "method": method,
@@ -3473,6 +3485,17 @@ class CodexAppServerDriver(CodexCliDriver):
         }
         self.emit("question-asked", payload, token)
         return False
+
+    def _note_file_changes(self, method: str, params: dict[str, Any]) -> None:
+        """Keep the files of an open patch. Its approval names only the item."""
+        item = params.get("item") if isinstance(params.get("item"), dict) else {}
+        if method == app_events.METHOD_FILE_CHANGE_PATCH_UPDATED:
+            self._file_changes[str(params.get("itemId"))] = params.get("changes") or []
+        elif item.get("type") == "fileChange":
+            if method == app_events.METHOD_ITEM_STARTED:
+                self._file_changes[str(item.get("id"))] = item.get("changes") or []
+            elif method == app_events.METHOD_ITEM_COMPLETED:
+                self._file_changes.pop(str(item.get("id")), None)
 
     def answer_question(self, tool_use_id: str, answer: object | None) -> None:
         if not self._native_mode:
@@ -3485,13 +3508,21 @@ class CodexAppServerDriver(CodexCliDriver):
             return
         request, method = pending
         self._interaction_token_by_id.pop(request.id, None)
+        words, answered = typed_instead(method, answer), False
         try:
-            if request.respond(interaction_response(method, answer, request.params)):
+            answered = request.respond(interaction_response(method, answer, request.params))
+            if answered:
                 self._answered_interaction_ids.add(request.id)
                 if len(self._answered_interaction_ids) > 512:
                     self._answered_interaction_ids.clear()
         except Exception as exc:
             self.emit("error", f"Could not answer Codex interaction: {exc}")
+        if words:
+            # The refusal ends the turn and the words come next. A request that was
+            # settled before leaves the turn running, so they wait in line.
+            self.emit("reply-queued", self.queue_user_text(words, first=bool(answered)), words)
+            if not self._busy:
+                self._flush_user_queue()
 
     def _resolve_interaction_by_request_id(self, request_id: object) -> None:
         if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):

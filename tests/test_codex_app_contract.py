@@ -1,4 +1,7 @@
+import shlex
+
 import pytest
+
 from helios.backend.process import codex_app_contract as contract
 from helios.backend.process.codex_app_contract import (
     approval_question,
@@ -11,6 +14,7 @@ from helios.backend.process.codex_app_contract import (
     humanize_window_mins,
     interaction_response,
     rate_limit_rows,
+    typed_instead,
 )
 from helios.backend.codex_context import CODEX_DEVELOPER_INSTRUCTIONS
 from helios.backend.project_perms import PROTECTED_HOME_CWD
@@ -302,20 +306,77 @@ def test_native_plan_is_a_workflow_and_forces_read_only_without_replacing_policy
     }
 
 
-def test_approval_prompt_and_responses_fail_closed_on_dismiss():
-    payload = approval_question(
-        "item/commandExecution/requestApproval",
-        {"command": "make test", "cwd": "/repo", "reason": "verify"},
-    )
-    assert payload["allowOther"] is False
-    assert payload["requireExplicitChoice"] is True
-    assert "make test" in payload["questions"][0]["question"]
-    assert interaction_response(
-        "item/commandExecution/requestApproval", "Approve for session"
-    ) == {"decision": "acceptForSession"}
-    assert interaction_response("item/fileChange/requestApproval", None) == {
-        "decision": "decline"
-    }
+COMMAND = "item/commandExecution/requestApproval"
+FILES = "item/fileChange/requestApproval"
+
+
+def test_a_command_approval_shows_the_script_and_folder():
+    payload = approval_question(COMMAND, {
+        "command": shlex.join(["/bin/bash", "-lc", "touch 'a b' && make test"]),
+        "cwd": "/repo", "reason": "May I run the tests?"})
+    question = payload["questions"][0]
+    assert question["question"] == "Allow GPT to run this command?\n\nMay I run the tests?"
+    assert question["options"] == ["Allow once", "Allow for this session", "Deny"]
+    assert payload["detail"] == {"kind": "code", "title": "Command", "text": "touch 'a b' && make test"}
+    assert payload["caption"] == "Working directory: /repo"
+    assert payload["grantScope"] == (
+        "“Allow for this session” covers this exact command in this folder until this chat's Codex session ends.")
+
+
+def test_a_command_approval_names_the_host_and_every_extra_permission():
+    payload = approval_question(COMMAND, {
+        "command": "curl https://example.test", "cwd": "/repo",
+        "networkApprovalContext": {"host": "example.test", "protocol": "https"},
+        "additionalPermissions": {"fileSystem": {"entries": [
+            {"access": "write", "path": {"type": "path", "path": f"/outside/{index}"}} for index in range(30)]}}})
+    assert payload["questions"][0]["question"] == "Allow GPT to connect to example.test for this command?"
+    assert "connections to example.test" in payload["grantScope"]
+    assert "Write: /outside/0\n" in payload["caption"] and "Write: /outside/29\n" in payload["caption"]
+
+
+def test_a_network_approval_without_a_command_invents_neither_command_nor_folder():
+    payload = approval_question(COMMAND, {
+        "itemId": "network#https#example.test#443", "command": None, "cwd": None,
+        "networkApprovalContext": {"host": "example.test", "protocol": "https"}}, cwd="/repo")
+    assert payload["questions"][0]["question"] == "Allow GPT to connect to example.test?"
+    assert payload["caption"] == "" and payload["detail"] is None
+
+
+def test_a_file_approval_shows_every_file_and_its_change():
+    new = {"path": "/repo/notes.txt", "kind": {"type": "add"}, "diff": "hello\n"}
+    payload = approval_question(FILES, {"itemId": "patch"}, changes=[new])
+    assert payload["questions"][0]["question"] == "Allow GPT to write notes.txt?"
+    assert payload["detail"] == {"kind": "diff", "title": "/repo/notes.txt", "text": "+hello"}
+
+    payload = approval_question(FILES, {"itemId": "patch", "grantRoot": "/repo"}, changes=[
+        new,
+        {"path": "/repo/old.sql", "kind": {"type": "delete"}, "diff": "-- a table\n"},
+        {"path": "/repo/a.py", "kind": {"type": "update", "move_path": "/repo/b.py"}, "diff": "@@ -1 +1 @@\n-x\n+y"},
+    ])
+    assert payload["questions"][0]["question"] == "Allow GPT to change 3 files?"
+    assert payload["caption"] == "Asks to write anywhere in: /repo"
+    assert payload["detail"]["text"] == (
+        "Write /repo/notes.txt\n+hello\n\nDelete /repo/old.sql\n--- a table\n\n"
+        "Edit /repo/a.py → /repo/b.py\n@@ -1 +1 @@\n-x\n+y")
+    assert "did not say" in approval_question(FILES, {"itemId": "patch"})["detail"]["text"]
+
+
+def test_a_subagent_is_named_and_gets_no_words_meant_for_the_chat():
+    payload = approval_question(COMMAND, {"command": "ls"}, cwd="/repo", asker="reviewer")
+    assert payload["caption"] == "Asked by subagent: reviewer.\nWorking directory: /repo"
+    assert not payload["feedback"]
+    assert approval_question(COMMAND, {"command": "ls"})["feedback"] == "Deny"
+
+
+@pytest.mark.parametrize(("answer", "decision", "words"), [
+    ("Allow once", "accept", ""), ("Allow for this session", "acceptForSession", ""),
+    ("Deny", "decline", ""), (None, "decline", ""), ({"answers": []}, "decline", ""),
+    ("Use make instead", "cancel", "Use make instead"), ("Deny: Allow once", "cancel", "Deny: Allow once"),
+])
+def test_only_an_exact_label_allows(answer, decision, words):
+    for method in (COMMAND, FILES):
+        assert interaction_response(method, answer) == {"decision": decision}
+        assert typed_instead(method, answer) == words
 
 
 def test_user_input_response_wraps_exact_answer_map():
@@ -329,9 +390,14 @@ def test_permission_grant_response_preserves_requested_profile_and_scope():
     requested = {"network": {"enabled": True}}
     assert interaction_response(
         "item/permissions/requestApproval",
-        "Approve for session",
+        "Allow for this session",
         {"permissions": requested},
     ) == {"permissions": requested, "scope": "session"}
+    assert interaction_response(
+        "item/permissions/requestApproval",
+        "Allow once",
+        {"permissions": requested},
+    ) == {"permissions": {}, "scope": "turn"}
     assert interaction_response(
         "item/permissions/requestApproval",
         None,
@@ -339,11 +405,11 @@ def test_permission_grant_response_preserves_requested_profile_and_scope():
     ) == {"permissions": {}, "scope": "turn"}
 
 
-def test_permission_prompt_discloses_requested_grants_without_cancel_label():
+def test_permission_prompt_discloses_requested_grants():
     payload = approval_question(
         "item/permissions/requestApproval",
         {
-            "cwd": "/repo",
+            "cwd": "/srv/maple",
             "reason": "Download build metadata",
             "permissions": {
                 "network": {"enabled": True},
@@ -360,6 +426,10 @@ def test_permission_prompt_discloses_requested_grants_without_cancel_label():
                                 "value": {"kind": "unknown", "path": "/mounted/data"},
                             },
                         },
+                        {"access": "write", "path": {"type": "special", "value": {"kind": "root"}}},
+                        {"access": "write", "path": {
+                            "type": "special", "value": {"kind": "project_roots", "subpath": "build"}}},
+                        {"access": "read", "path": {"type": "glob_pattern", "pattern": "**/*.log"}},
                     ]
                 },
             },
@@ -367,12 +437,13 @@ def test_permission_prompt_discloses_requested_grants_without_cancel_label():
     )
 
     question = payload["questions"][0]
-    assert "Network: enabled" in question["question"]
-    assert "Write: /outside/output" in question["question"]
-    assert "Read: unknown: /mounted/data" in question["question"]
-    assert "Download build metadata" in question["question"]
-    labels = [option["label"] for option in question["options"]]
-    assert labels == ["Approve once", "Approve for session", "Decline"]
+    assert question["question"] == "Allow GPT to use more permissions?\n\nDownload build metadata"
+    assert payload["caption"] == "Working directory: /srv/maple"
+    assert payload["detail"]["text"] == (
+        "Network: on\nWrite: /outside/output\nRead: unknown: /mounted/data\n"
+        "Write: the whole file system\nWrite: build in the project folder\nRead: files that match **/*.log")
+    assert question["options"] == ["Allow for this turn", "Allow for this session", "Deny"]
+    assert payload["suggested"] == "Allow for this turn"
 
 
 def test_rate_limit_snapshot_flattens_without_losing_percent():

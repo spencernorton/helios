@@ -28,7 +28,8 @@ from helios.backend.process.codex_events import (
     ACT_STREAMING,
     ACT_TURN,
     Action,
-    _strip_shell_wrapper,
+    change_kind,
+    strip_shell_wrapper,
 )
 from helios.backend.process.streaming import Block, StreamingAssistant
 from helios.backend.hook_events import summarize_codex_hook
@@ -1217,13 +1218,13 @@ def _tool_for_item(item: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     item_type = item.get("type") or ""
     if item_type == "commandExecution":
         return "Bash", {
-            "command": _strip_shell_wrapper(_string(item.get("command"))),
+            "command": strip_shell_wrapper(_string(item.get("command"))),
             "cwd": _string(item.get("cwd")),
         }
     if item_type == "fileChange":
         changes = [c for c in item.get("changes") or [] if isinstance(c, dict)]
         first = changes[0] if changes else {}
-        name = "Write" if first.get("kind") == "add" else "Edit"
+        name = "Write" if change_kind(first) == "add" else "Edit"
         tool_input: dict[str, Any] = {"file_path": _string(first.get("path"))}
         if len(changes) > 1:
             tool_input["additional_files"] = [

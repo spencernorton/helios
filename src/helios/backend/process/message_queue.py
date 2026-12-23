@@ -656,11 +656,14 @@ class UserMessageQueueMixin:
         ``first`` re-inserts at the head: for a message that already owned the
         next slot when it was dispatched (a declined steer), whose position
         must survive submissions that queued while its dispatch was in flight.
+        A message that the provider may already have stays ahead of it, because
+        the provider's receipt takes that one off the head.
         """
         self._user_queue_seq += 1
         qid = self._user_queue_seq
         if first:
-            self._user_queue.insert(0, (qid, text))
+            behind = bool(self._user_queue) and self._user_queue[0] in self._owned_deliveries()
+            self._user_queue.insert(int(behind), (qid, text))
         else:
             self._user_queue.append((qid, text))
         return qid
@@ -669,9 +672,9 @@ class UserMessageQueueMixin:
         """Snapshot of pending (id, text) entries, send order."""
         return list(self._user_queue)
 
-    def remove_queued(self, qid: int) -> bool:
-        """Drop one pending entry (the ✕ on its transcript row)."""
-        owned = {
+    def _owned_deliveries(self) -> set[tuple[int, str]]:
+        """Entries that the provider may already have."""
+        return {
             marker
             for marker in (
                 getattr(self, "_uncertain_queue_delivery", None),
@@ -679,6 +682,10 @@ class UserMessageQueueMixin:
             )
             if marker is not None
         }
+
+    def remove_queued(self, qid: int) -> bool:
+        """Drop one pending entry (the ✕ on its transcript row)."""
+        owned = self._owned_deliveries()
         for i, (q, _t) in enumerate(self._user_queue):
             if q == qid:
                 if self._user_queue[i] in owned:

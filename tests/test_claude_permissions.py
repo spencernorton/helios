@@ -639,11 +639,9 @@ def test_interactive_claude_mode_surfaces_and_answers_tool_approval():
 
     driver._handle_control_request(_request())
     payload, token = questions[0]
-    # Other is the deny-with-a-reason channel (2026-09-02 audit, standard S5).
-    assert payload["allowOther"] is True
-    assert payload["requireExplicitChoice"] is True
-    assert "Bash" in payload["questions"][0]["question"]
-    assert "make test" in payload["questions"][0]["question"]
+    assert payload["feedback"] == "Deny"  # a denial can carry a reason (2026-09-02 audit, standard S5)
+    assert payload["questions"][0]["question"] == "Allow Claude to run this command?"
+    assert payload["detail"]["text"] == "make test"
     driver.answer_question(token, "Allow once")
 
     assert writes[0]["response"]["response"] == {
@@ -713,35 +711,7 @@ def test_claude_never_ask_denies_without_dialog():
     assert writes[0]["response"]["response"]["behavior"] == "deny"
 
 
-def test_claude_approval_discloses_action_but_scrubs_credentials():
-    driver, _writes = _driver("default")
-    questions = []
-    driver.connect(
-        "question-asked",
-        lambda _driver, payload, _token: questions.append(payload),
-    )
-    credential = "secrettokenvalue" + "12345"
-    authorization = "Bear" + "er"
-    request = _request()
-    request["request"]["input"] = {
-        "command": (
-            f"curl -H 'Authorization: {authorization} {credential}' "
-            "https://example.test"
-        ),
-        "cwd": "/repo",
-    }
-
-    driver._handle_control_request(request)
-
-    question = questions[0]["questions"][0]["question"]
-    assert "curl" in question
-    assert "https://example.test" in question
-    assert "/repo" in question
-    assert credential not in question
-    assert "REDACTED BY HELIOS" in question
-
-
-def test_unknown_claude_tool_discloses_bounded_redacted_input():
+def test_claude_approval_shows_the_command_and_folder_as_they_are():
     driver, _writes = _driver("default")
     questions = []
     driver.connect(
@@ -749,18 +719,16 @@ def test_unknown_claude_tool_discloses_bounded_redacted_input():
         lambda _driver, payload, _token: questions.append(payload),
     )
     request = _request()
-    request["request"]["tool_name"] = "mcp__custom__operate"
     request["request"]["input"] = {
-        "operation": "publish release",
-        "token": "examplecredential" + "123456789",
+        "command": "curl -H 'Authorization: Bearer example' https://example.test",
+        "cwd": "/repo",  # not an argument of this tool, so it changes nothing
     }
 
     driver._handle_control_request(request)
 
-    question = questions[0]["questions"][0]["question"]
-    assert "publish release" in question
-    assert "examplecredential123456789" not in question
-    assert "REDACTED BY HELIOS" in question
+    assert questions[0]["detail"]["text"] == request["request"]["input"]["command"]
+    # An earlier `cd` may have moved Claude, so this does not claim to be where it runs.
+    assert questions[0]["caption"] == "Project folder: /tmp"
 
 
 def test_claude_initializes_outbound_control_protocol_exactly_once():

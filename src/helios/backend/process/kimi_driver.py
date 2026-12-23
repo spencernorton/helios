@@ -20,6 +20,13 @@ from gi.repository import GObject
 from helios.backend import browser_tools, kimi_env, model_catalog
 from helios.backend.attachments import kimi_blocks
 from helios.backend.kimi_binary import KimiBinaryNotFound, find_kimi_binary
+from helios.backend.process.approvals import (
+    ALLOW_ONCE,
+    ALLOW_SESSION,
+    DENY,
+    approval_payload,
+    label_choices,
+)
 from helios.backend.process.codex_transcript import CodexTranscriptWriter
 from helios.backend.process.child_registry import (
     CHILD_GROUP_ENV,
@@ -38,7 +45,6 @@ from helios.backend.process.child_registry import (
 )
 from helios.backend.process.env_scrub import NORVI_TRACKER_ENV, scrubbed_child_env
 from helios.backend.process.acknowledged_delivery import JsonRpcDeliveryMixin
-from helios.backend.process.cli_driver import _approval_detail
 from helios.backend.process.message_queue import (
     ExecutionAcceptanceEvidence, ExecutionDispatchEvidence,
     ExecutionTerminalEvidence, MessageDelivery, PreparedPrompt, RequiredPromptContextError,
@@ -50,7 +56,7 @@ from helios.backend.project_perms import (
     execution_mode_restriction_reason,
     is_home_cwd,
 )
-from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
+from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.transcript import ToolResult, images_in
 from helios.log import get_logger
 
@@ -95,9 +101,7 @@ _MEDIA_WRAPPER = re.compile(
     r'</?(?:image|video)\b[^>]*>\s*\Z|Original attachment saved at: .*\nMIME: "image/', re.S)
 
 _APPROVAL_LABELS = {
-    "allow_once": "Allow once", "allow_always": "Allow for this session",
-    "reject_once": "Deny", "reject_always": "Deny",
-}
+    "allow_once": ALLOW_ONCE, "allow_always": ALLOW_SESSION, "reject_once": DENY, "reject_always": DENY}
 # What a session approval covers in Kimi Code 2.3.2: this argument of the call, or
 # the whole tool when there is none. Kimi compares them as globs. It skips a leading
 # "./", ignores case in paths, and is loose about quotes and backslashes.
@@ -282,21 +286,10 @@ def _read_permission(params: dict) -> tuple[dict, list[dict], str]:
 
 
 def _approval_choices(options: list[dict]) -> dict[str, str]:
-    """Button label -> native option ID. There is always a Deny.
-
-    Only an option's kind can earn it a fixed label. A name that repeats one
-    would make a button do something other than what it says.
-    """
-    fixed = set(_APPROVAL_LABELS.values())
-    choices: dict[str, str] = {}
-    for row in options:
-        label = _APPROVAL_LABELS.get(str(row.get("kind") or ""))
-        if label is None or label in choices:
-            label = row["name"]
-            if label in fixed or label in choices:
-                continue
-        choices[label] = row["optionId"]
-    choices.setdefault("Deny", "")
+    """Button label -> native option ID. There is always a Deny."""
+    choices = label_choices((_APPROVAL_LABELS.get(str(row.get("kind") or ""), ""), row["name"], row["optionId"])
+                            for row in options)
+    choices.setdefault(DENY, "")
     return choices
 
 
@@ -313,7 +306,7 @@ def _permission_answer(params: dict, answer: Any) -> tuple[str, str]:
     text = answer.strip() if isinstance(answer, str) else ""
     if kind == "tool":
         choices = _approval_choices(options)
-        return choices.get(text, choices["Deny"]), ""
+        return choices.get(text, choices[DENY]), "" if text in choices else text
     chosen = next((row["optionId"] for row in options if row["name"] == text), "")
     if chosen or not text:
         return chosen, ""
@@ -1172,6 +1165,7 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
     def _approval_payload(self, tool: dict, options: list[dict]) -> dict:
         """The exact command, diff or arguments, with one button per choice."""
         name, arguments = _normalize_tool(str(tool.get("title") or "this tool"), self._tool_arguments(tool))
+        own_call = bool(arguments)  # of the running turn, not of a sub-agent
         rows = tool.get("content") if isinstance(tool.get("content"), list) else []
         diff = next((row for row in rows if isinstance(row, dict) and row.get("type") == "diff"), None)
         if diff is not None:
@@ -1179,44 +1173,19 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
             arguments = {**arguments, "file_path": str(diff.get("path") or ""),
                          "old_string": str(diff.get("oldText") or ""),
                          "new_string": str(diff.get("newText") or "")}
-        path = str(arguments.get("file_path") or "")
-        overwrites = arguments.get("mode") != "append"
-        notes = [note for note, applies in (
-            (f"Working directory: {arguments.get('cwd') or self._cwd}", name == "Bash" and arguments),
-            ("Runs in the background.", arguments.get("run_in_background")),
-            ("Changes every match in the file.", name == "Edit" and arguments.get("replace_all")),
-            ("Replaces the existing file." if overwrites else "Adds to the end of the existing file.",
-             name == "Write" and path and os.path.isfile(os.path.join(self._cwd, path))),
-        ) if applies]
-        if name == "Bash" and isinstance(arguments.get("command"), str):
-            detail = {"kind": "code", "title": "Command", "text": arguments["command"]}
-        elif arguments:
-            detail = _approval_detail(name, arguments) or {
-                "kind": "code", "title": "Arguments", "text": json.dumps(
-                    redact_arguments(arguments), ensure_ascii=False, indent=2, default=str)}
-        else:
+        notes, detail = (), None
+        if not arguments:
             # Kimi cuts this line at 50 characters, so consent must not imply more.
             summary = _content_text(rows).removeprefix(_APPROVAL_PREFIX)
             detail = {"kind": "code", "title": "Summary", "text": summary or name}
-            notes.append("A sub-agent asked, and Kimi shares only this summary. It may be cut short.")
-        server, _, remote_tool = name.removeprefix("mcp__").partition("__")
-        action = "run this command" if name == "Bash" else (
-            f"{name.lower()} {os.path.basename(path)}" if path and name in {"Read", "Write", "Edit"}
-            else f"use {remote_tool} from {server}" if name.startswith("mcp__") and remote_tool
-            else f"use {name}")
+            notes = ("A sub-agent asked, and Kimi shares only this summary. It may be cut short.",)
         choices = _approval_choices(options)
-        return {
-            "presentation": "tool-approval",
-            "allowOther": False,
-            "requireExplicitChoice": True,
-            "caption": "\n".join(notes),
-            "detail": detail,
-            "grantScope": (f"“{_APPROVAL_LABELS['allow_always']}” stops Kimi asking about "
-                           f"{_session_scope(name, arguments)}."
-                           if _APPROVAL_LABELS["allow_always"] in choices else ""),
-            "questions": [{"header": "Tool approval", "question": f"Allow Kimi to {action}?",
-                           "options": list(choices)}],
-        }
+        return approval_payload(
+            "Kimi", name, arguments, choices, cwd=str(arguments.get("cwd") or self._cwd), notes=notes, detail=detail,
+            scope=(f"“{ALLOW_SESSION}” stops Kimi asking about {_session_scope(name, arguments)}."
+                   if ALLOW_SESSION in choices else ""),
+            takes_words=own_call,
+        )
 
     def _plan_payload(self, tool: dict, options: list[dict]) -> dict:
         """The proposed plan as a document, with its approaches as buttons."""
@@ -1235,8 +1204,6 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
         ways = [name for option_id, name in names.items() if option_id not in {"plan_revise", "plan_reject_and_exit"}]
         return {
             "presentation": "plan-review",
-            "allowOther": True,
-            "requireExplicitChoice": True,
             "detail": {"kind": "markdown", "text": plan} if plan.strip() else None,
             "feedback": names.get("plan_revise", ""),
             "suggested": ways[0] if len(ways) == 1 else "",

@@ -12,6 +12,8 @@ in the newest exchange, which is never dropped).
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytest.importorskip("gi")
@@ -1320,7 +1322,7 @@ class TestGating:
         assert is_error
         assert "outside the working directory" in content
 
-    def test_approval_prompt_discloses_the_outside_target(self, driver, tmp_path):
+    def test_approval_prompt_discloses_the_outside_target(self, driver, tmp_path, monkeypatch):
         outside = tmp_path.parent / "outside-secret.txt"
         driver._permission_mode = "acceptEdits"
         captured: list[dict] = []
@@ -1328,15 +1330,11 @@ class TestGating:
             "question-asked", lambda _d, payload, token: captured.append((payload, token))
         )
 
-        summary = tools.approval_summary(
-            "Write",
-            {"file_path": str(outside)},
-            outside_path=tools.outside_target(
-                "Write", {"file_path": str(outside)}, str(tmp_path)
-            ),
-        )
-        assert "OUTSIDE the working directory" in summary
-        assert str(outside) in summary
+        driver.connect("question-asked", lambda drv, _payload, token: drv.answer_question(token, "Deny"))
+        monkeypatch.setattr(od.GLib, "idle_add", lambda cb, *a: cb(*a))
+        driver._execute_tool_call(_call(name="Write", arguments=json.dumps(
+            {"file_path": "../outside-secret.txt", "content": "x"})))
+        assert f"outside the working directory. It resolves to {outside}." in captured[0][0]["caption"]
 
 
 class TestCompactionBoundary:

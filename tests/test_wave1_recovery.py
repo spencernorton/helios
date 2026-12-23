@@ -559,7 +559,6 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
             win,
             {
                 "presentation": "tool-approval",
-                "allowOther": False,
                 "detail": {
                     "kind": "code",
                     "title": "Command",

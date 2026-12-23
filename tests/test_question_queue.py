@@ -163,16 +163,14 @@ def test_native_dialog_advances_after_gtk_response(win, monkeypatch):
 
     def submit(dialog, label):
         widgets = [dialog]
-        while widgets:
-            widget = widgets.pop()
-            if isinstance(widget, Gtk.Button) and widget.get_label() == label:
-                widget.emit("clicked")
-                return
+        for widget in widgets:
             child = widget.get_first_child()
             while child is not None:
                 widgets.append(child)
                 child = child.get_next_sibling()
-        pytest.fail(f"Missing dialog response button: {label}")
+        next(widget for widget in widgets if isinstance(widget, Gtk.CheckButton)).set_active(True)
+        next(widget for widget in widgets if isinstance(widget, Gtk.Button)
+             and widget.get_label() == label).emit("clicked")
 
     monkeypatch.setattr(question_dialog, "present_question", present)
     try:
