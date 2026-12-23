@@ -1,3 +1,4 @@
+import os
 import shlex
 
 import pytest
@@ -93,7 +94,7 @@ def test_turn_start_and_steer_use_v2_text_input():
         "approvalsReviewer": "user",
         "sandboxPolicy": {
             "type": "workspaceWrite",
-            "writableRoots": ["/repo"],
+            "writableRoots": [os.path.abspath("/repo")],
             "networkAccess": False,
         },
         "model": "gpt-5.6",
@@ -167,7 +168,7 @@ def test_native_fork_is_persisted_fresh_and_never_danger_full_access() -> None:
 
     assert params == {
         "threadId": "source-thread",
-        "cwd": "/repo",
+        "cwd": os.path.abspath("/repo"),
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
         "sandbox": "workspace-write",
@@ -225,7 +226,7 @@ def test_native_fork_is_persisted_fresh_and_never_danger_full_access() -> None:
             "user",
             {
                 "type": "workspaceWrite",
-                "writableRoots": ["/repo"],
+                "writableRoots": [os.path.abspath("/repo")],
                 "networkAccess": True,
             },
         ),
@@ -235,7 +236,7 @@ def test_native_fork_is_persisted_fresh_and_never_danger_full_access() -> None:
             "user",
             {
                 "type": "workspaceWrite",
-                "writableRoots": ["/repo"],
+                "writableRoots": [os.path.abspath("/repo")],
                 "networkAccess": False,
             },
         ),

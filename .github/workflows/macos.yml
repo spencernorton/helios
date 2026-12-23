@@ -37,7 +37,7 @@ jobs:
           "$RUNNER_TEMP/python/bin/pip" install -q pytest
           mkdir -p "$RUNNER_TEMP/nogtk"
           printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
-          PYTHONPATH="$RUNNER_TEMP/nogtk" "$RUNNER_TEMP/python/bin/python" -m pytest -q -p no:cacheprovider
+          PYTHONPATH="$RUNNER_TEMP/nogtk" "$RUNNER_TEMP/python/bin/python" -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/t"
   build:
     runs-on: macos-15
     timeout-minutes: 30

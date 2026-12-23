@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from helios.backend import browser_target
 
@@ -367,7 +367,7 @@ def file_icon_name(path: Path, *, is_dir: bool = False) -> str:
     if suffix in IMAGE_SUFFIXES:
         return "image-x-generic-symbolic"
     if suffix in {"html", "htm", "xhtml"}:
-        return "text-html-symbolic"
+        return "helios-html-symbolic"
     if suffix == "pdf":
         return "x-office-document-symbolic"
     if suffix in {"mp4", "mkv", "webm", "mov", "avi", "ogv"}:
@@ -381,7 +381,7 @@ def file_icon_name(path: Path, *, is_dir: bool = False) -> str:
         "java", "kt", "swift", "rb", "sh", "bash", "zsh", "css", "scss",
         "json", "yaml", "yml", "toml", "xml", "sql", "vala", "dart",
     }:
-        return "text-x-script-symbolic"
+        return "helios-script-symbolic"
     if suffix in {"md", "txt", "rst", "log", "csv"}:
         return "text-x-generic-symbolic"
     return "text-x-generic-symbolic"
@@ -473,7 +473,7 @@ def inspect_file_item(item: FileItem, cwd: str = "") -> FileInfo:
             description=item.description.strip(),
         )
 
-    fallback_name = Path(unquote(urlsplit(raw).path) if raw.lower().startswith("file://") else raw).name
+    fallback_name = Path(browser_target.local_path(urlsplit(raw).path) if raw.lower().startswith("file://") else raw).name
     return FileInfo(
         raw=raw,
         label=item.label.strip() or fallback_name or raw or "Unknown path",
@@ -500,7 +500,7 @@ def _compact_display_path(path: Path, cwd: str) -> str:
     try:
         home = Path(os.path.realpath(os.path.expanduser("~")))
         rel = path.relative_to(home)
-        return f"~/{rel}" if str(rel) != "." else "~"
+        return str("~" / rel)
     except ValueError:
         return str(path)
 
@@ -1032,13 +1032,12 @@ def _classify_browser_target(raw_url: str, cwd: str) -> tuple[str, str]:
         low = raw_url.lower()
         if low.startswith(("http://", "https://")):
             return "web", raw_url
-        if low.startswith("file://") or raw_url.startswith(("/", "~", "./", "../")):
+        if low.startswith("file://") or raw_url.startswith(("/", "~", "./", "../")) or os.path.isabs(raw_url):
             return "local", raw_url
         return "invalid", raw_url
     parts = urlsplit(resolved)
     if parts.scheme == "file":
-        local_path = Path(unquote(parts.path))
-        return "local", _compact_display_path(local_path, cwd)
+        return "local", _compact_display_path(Path(browser_target.local_path(parts.path)), cwd)
     if parts.scheme in {"http", "https"}:
         host = (parts.hostname or "").lower()
         if browser_target.consent_scope(resolved, cwd) == "":
@@ -1051,7 +1050,7 @@ def _default_browser_title(raw_url: str, display_url: str) -> str:
     parts = urlsplit(raw_url)
     if parts.scheme in {"http", "https"} and parts.hostname:
         return parts.hostname
-    name = Path(unquote(parts.path) if parts.scheme == "file" else raw_url).name
+    name = Path(browser_target.local_path(parts.path) if parts.scheme == "file" else raw_url).name
     return name or display_url or "Open in Browser"
 
 

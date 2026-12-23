@@ -13,10 +13,11 @@ MAC = sys.platform == "darwin"
 ROOT = Path(SPECPATH).parent
 VERSION = re.search(r'^__version__ = "(.+)"$', (ROOT / "src/helios/__init__.py").read_text(), re.M)[1]
 
+sys.path.insert(0, str(ROOT / "src"))  # collect_* look for Helios there
 binaries, datas, imports = [], collect_data_files("helios"), collect_submodules("helios")
 datas += [(str(ROOT / "scripts/helios-estate-mcp"), "."), (str(ROOT / "LICENSE"), ".")]
 # PyInstaller knows GTK, libadwaita and GtkSourceView, but not these.
-for name, version in [("Vte", "3.91"), ("GdkMacos", "4.0")] if MAC else [("GdkWin32", "4.0")]:
+for name, version in [("Vte", "3.91"), ("GdkMacos", "4.0")] if MAC else [("GdkWin32", "4.0"), ("win32", "1.0")]:
     for found, wanted in zip(GiModuleInfo(name, version).collect_typelib_data(), (binaries, datas, imports)):
         wanted += found
 
@@ -49,8 +50,9 @@ analysis = Analysis(
     # As files, like every other package of Helios: some modules start others by path.
     module_collection_mode={"helios": "py"},
 )
-# Both systems draw their own mouse pointers.
+# Both systems draw their own mouse pointers, and Windows brings its own C library.
 analysis.datas = [entry for entry in analysis.datas if "/cursors/" not in entry[0].replace("\\", "/")]
+analysis.binaries = [entry for entry in analysis.binaries if not re.match("api-ms-win-|ucrtbase", entry[0], re.I)]
 # The licence of every library that comes along: Homebrew keeps it at the top of the
 # library's folder, MSYS2 keeps all of them in one place.
 sources = {Path(source).resolve() for _, source, _ in analysis.binaries}

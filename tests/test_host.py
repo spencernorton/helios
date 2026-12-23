@@ -56,3 +56,19 @@ def test_the_environment_tells_ours_from_not_ours():
     finally:
         proc.kill()
         proc.wait()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="npm installs a .cmd file only on Windows")
+def test_stopping_a_cmd_file_stops_the_program_it_started(tmp_path):
+    agent = tmp_path / "agent.cmd"
+    code = "import os, time; print(os.getpid(), flush=True); time.sleep(20)"
+    agent.write_text(f'@"{sys.executable}" -c "{code}"\n')
+    proc = subprocess.Popen([str(agent)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    program = int(proc.stdout.readline())
+    assert program != proc.pid
+    proc.terminate()
+    proc.wait(5)
+    deadline = time.monotonic() + 5
+    while host.exists(program) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not host.exists(program)

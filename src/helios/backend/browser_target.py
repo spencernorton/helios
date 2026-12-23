@@ -23,7 +23,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from urllib.request import url2pathname
 
-from helios.desktop import WINDOWS
+from helios.desktop import WINDOWS, on_network
 
 SCHEME = "helios-file"
 # "C:" starts a Windows path, so a scheme has two letters or more there.
@@ -51,10 +51,13 @@ class TargetError(ValueError):
 
 def _plain(text: str) -> str:
     """A Windows path with the slashes that addresses use. Windows takes both."""
-    return text.replace("\\", "/") if WINDOWS and not _SCHEME.match(text) else text
+    if WINDOWS and (text[:5].lower() == "file:" or not _SCHEME.match(text)):
+        # Agents write file://C:/x as often as file:///C:/x.
+        return re.sub(r"^file://(?=[a-z]:)", "file:///", text.replace("\\", "/"), flags=re.IGNORECASE)
+    return text
 
 
-def _local(url_path: str) -> str:
+def local_path(url_path: str) -> str:
     """The file that the path of a ``file://`` address names."""
     return url2pathname(url_path).replace("\\", "/") if WINDOWS else unquote(url_path)
 
@@ -123,7 +126,7 @@ def _resolve(target: str, cwd: str) -> str:
         parts = urlsplit(text)
         if parts.netloc.lower() not in ("", "localhost"):
             raise TargetError("A file URL must name a file on this computer.")
-        return _file_uri(_local(parts.path), "", parts.query, parts.fragment)
+        return _file_uri(local_path(parts.path), "", parts.query, parts.fragment)
     if _LOOPBACK_HOST.match(text) and " " not in text:
         return _resolve(f"http://{text}", cwd)
     if _SCHEME.match(text) and not re.match(r"^[^/:]+:\d", text):
@@ -154,6 +157,8 @@ def _resolve(target: str, cwd: str) -> str:
 def _file_uri(text: str, cwd: str, query: str = "", fragment: str = "") -> str:
     if not text or _AMBIGUOUS.search(text):
         raise TargetError("A preview needs a valid file path.")
+    if on_network(text):
+        raise TargetError("Files on another computer cannot be previewed.")
     try:
         path = Path(text).expanduser()
     except RuntimeError as exc:
@@ -197,7 +202,7 @@ def resolve_local_file_or_dir(target: str, cwd: str = "") -> tuple[str, bool] | 
         parts = urlsplit(text)
         if parts.netloc.lower() not in ("", "localhost"):
             return None
-        candidates.append(_local(parts.path))
+        candidates.append(local_path(parts.path))
     elif _SCHEME.match(text):
         return None
     else:
@@ -209,7 +214,7 @@ def resolve_local_file_or_dir(target: str, cwd: str = "") -> tuple[str, bool] | 
             candidates.append(decoded)
 
     for raw in candidates:
-        if not raw or _AMBIGUOUS.search(raw):
+        if not raw or _AMBIGUOUS.search(raw) or on_network(raw):
             continue
         try:
             path = Path(raw).expanduser()
@@ -242,7 +247,7 @@ def localize(url: str, cwd: str) -> str:
     parts = urlsplit(url)
     if parts.scheme.lower() != "file":
         return url
-    path = os.path.realpath(_local(parts.path))
+    path = os.path.realpath(local_path(parts.path))
     roots = [r for r in free_roots(cwd) if within(path, r)]
     if not roots:
         return url
@@ -286,7 +291,7 @@ def consent_scope(url: str, cwd: str = "") -> str:
             return "" if root and root in free_roots(cwd) else (root or url)
         if scheme == "file":
             # Never free: a file:// page can frame any file on the machine.
-            return os.path.realpath(_local(parts.path))
+            return os.path.realpath(local_path(parts.path))
         if scheme in {"http", "https"}:
             host = (parts.hostname or "").lower()
             return "" if _is_loopback(host) else host or url
@@ -297,7 +302,7 @@ def consent_scope(url: str, cwd: str = "") -> str:
 
 def is_web_scope(scope: str) -> bool:
     """A host, which the person may allow permanently; paths and URLs are one-off."""
-    return bool(scope) and "/" not in scope and ":" not in scope
+    return bool(scope) and not any(mark in scope for mark in "/\\:")
 
 
 def free_roots(cwd: str) -> list[str]:

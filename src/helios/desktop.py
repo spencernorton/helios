@@ -70,6 +70,16 @@ def in_turn(*commands: str) -> str:
     return ("\n" if WINDOWS else "; ").join(commands)
 
 
+def on_network(path: str) -> bool:
+    """Whether even looking at this path could leave the computer.
+
+    Windows signs in to the other computer as soon as a program asks about
+    ``//server/share/file``. A path that an agent or a page wrote must not do
+    that by itself, so Helios does not look at one.
+    """
+    return WINDOWS and path.replace("\\", "/").startswith("//")
+
+
 def opened_path(fd: int) -> str:
     """Where the file behind an open descriptor really is."""
     if MAC:

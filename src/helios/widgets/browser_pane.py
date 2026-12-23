@@ -169,7 +169,10 @@ def _serve_project_file(request) -> None:
     try:
         if root is None or view is None or urlsplit(view.get_uri() or "").hostname != key:
             raise PermissionError("not this tab's project")
-        fd = os.open(os.path.join(root, unquote(request.get_path()).lstrip("/")),
+        name = unquote(request.get_path()).lstrip("/")
+        if WINDOWS and ("\\" in name or ":" in name):
+            raise PermissionError("not a name in the project")  # another drive or computer
+        fd = os.open(os.path.join(root, name),
                      os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
                      | getattr(os, "O_BINARY", 0))
         real = opened_path(fd)
@@ -1234,7 +1237,7 @@ class BrowserPane(Gtk.Box):
             heading = f"Let {agent} {verb} {scope}?"
             body = ("It can load this site and see its text and screenshots, including "
                     "anything you are signed in to in the Helios browser.")
-        elif scope.startswith("/"):
+        elif os.path.isabs(scope):
             heading = f"Let {agent} {verb} {'files in another folder' if os.path.isdir(scope) else 'a file outside its folder'}?"
             body = scope
         else:

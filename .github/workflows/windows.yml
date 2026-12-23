@@ -44,11 +44,17 @@ jobs:
           'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
       - name: pytest (GTK hidden)
         # As in the installed app: text is UTF-8, and paths have the separator of
-        # Windows. MSYS2's Python uses "/" wherever Git Bash has set MSYSTEM.
+        # Windows. MSYS2's Python uses "/" wherever Git Bash started it.
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          PYTHONPATH: ${{ runner.temp }}\nogtk
         run: |
-          mkdir -p "$RUNNER_TEMP/nogtk"
-          printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
-          env -u MSYSTEM PYTHONUTF8=1 PYTHONPATH="$RUNNER_TEMP/nogtk" python -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/t"
+          New-Item -ItemType Directory $env:PYTHONPATH
+          'raise ModuleNotFoundError("gtk hidden in CI")' > $env:PYTHONPATH\gi.py
+          python -c "import os; assert os.sep != '/'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider --basetemp=$env:RUNNER_TEMP\t
   build:
     runs-on: windows-2025
     timeout-minutes: 30
@@ -67,8 +73,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
       - name: Package the app
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
+      - name: Make the installer
         run: |
-          env -u MSYSTEM python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py | tr -d '\r')
           makensis -V2 "-DVERSION=$version" packaging/windows.nsi
           mkdir -p windows-dist
@@ -108,7 +116,13 @@ jobs:
           if ($done.ExitCode) { throw "The installer ended with $($done.ExitCode)" }
           Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Helios
       - name: Open it, use it and photograph it
-        run: env -u MSYSTEM python tests/smoke_native.py "$LOCALAPPDATA/Programs/Helios/Helios.exe" pictures
+        shell: pwsh
+        run: |
+          Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+          # GitHub's Windows 11 machine starts with the first-use questions of Windows over everything.
+          Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction Ignore |
+            Stop-Process -Force
+          python tests/smoke_native.py $env:LOCALAPPDATA\Programs\Helios\Helios.exe pictures
       - name: Uninstall it
         if: always()
         shell: pwsh

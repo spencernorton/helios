@@ -223,9 +223,10 @@ def test_config_rejects_insecure_permissions_symlinks_and_bad_settings(tmp_path:
         api_key=key,
         overrides={"allow_loopback_http": False},
     )
-    os.chmod(cfg_path, 0o644)
-    with pytest.raises(db.DelegationConfigError, match="chmod 600"):
-        db.load_config(cfg_path)
+    if os.name == "posix":
+        os.chmod(cfg_path, 0o644)
+        with pytest.raises(db.DelegationConfigError, match="chmod 600"):
+            db.load_config(cfg_path)
 
     # Symlink config file
     os.chmod(cfg_path, 0o600)
@@ -282,9 +283,10 @@ def test_config_rejects_insecure_permissions_symlinks_and_bad_settings(tmp_path:
     )
     cfg = db.load_config(good_cfg_path)
     assert cfg is not None
-    os.chmod(cfg.api_key_file, 0o644)
-    with pytest.raises(db.DelegationConfigError, match="chmod 600"):
-        cfg.read_api_key()
+    if os.name == "posix":
+        os.chmod(cfg.api_key_file, 0o644)
+        with pytest.raises(db.DelegationConfigError, match="chmod 600"):
+            cfg.read_api_key()
 
 
 def test_state_dir_and_env_scrub_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

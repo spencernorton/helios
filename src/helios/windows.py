@@ -30,9 +30,16 @@ def handle(window) -> int:
 
 
 def dress(window) -> None:
-    """Keep GTK from drawing over a web page in its window."""
+    """Keep GTK from drawing over a web page in its window, and the window on the screen."""
     hwnd = handle(window)
     _user32.SetWindowLongPtrW(hwnd, -16, _user32.GetWindowLongPtrW(hwnd, -16) | _CLIP_CHILDREN)
+    from gi.repository import GdkWin32
+
+    monitor = window.get_display().get_monitor_at_surface(window.get_surface())
+    free = GdkWin32.Win32Monitor.get_workarea(monitor)
+    width, height = window.get_default_size()
+    # GTK finds a place for all of it, but forgets its shadow: 25 pixels on each side.
+    window.set_default_size(min(width, free.width - 50), min(height, free.height - 50))
 
 
 def share_console() -> None:

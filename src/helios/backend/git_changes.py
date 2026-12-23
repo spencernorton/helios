@@ -205,10 +205,12 @@ def _new_file_on_windows(place: Path, parts: tuple[str, ...]) -> tuple[bytes, bo
     # Known gap: Windows cannot hold a folder open while it looks inside, so a
     # link put in place between this check and the read would be followed.
     for part in parts:
-        place /= part
         if place.is_symlink() or place.is_junction():
-            return os.fsencode(f"Symbolic link → {os.readlink(place)}"), False
-    if not place.is_file():
+            raise OSError("its folder is a symbolic link")
+        place /= part
+    if place.is_symlink() or place.is_junction():
+        return os.fsencode(f"Symbolic link → {os.readlink(place)}"), False
+    if not stat.S_ISREG(place.stat().st_mode):
         raise ChangesError("Preview is available only for regular files and symbolic links.")
     with place.open("rb") as stream:
         data = stream.read(MAX_OUTPUT + 1)

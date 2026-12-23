@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -220,8 +221,9 @@ def test_other_codex_permission_profiles_remain_sandboxed():
 
 def test_canonical_cwd_normalizes_trailing_slash_and_dotdot():
     assert canonical_cwd("") == ""
-    assert canonical_cwd("/a/b/") == "/a/b"
-    assert canonical_cwd("/a/b/../b") == "/a/b"
+    folder = os.path.abspath("/a/b")
+    assert canonical_cwd("/a/b/") == folder
+    assert canonical_cwd("/a/b/../b") == folder
 
 
 def test_obsolete_permission_badge_projection_api_is_removed():

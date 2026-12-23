@@ -162,6 +162,7 @@ elif sys.platform == "win32":
     # A process group here is a Job Object. It holds everything its first process
     # starts, which cannot leave it, and can end all of it at once.
     import ctypes
+    import threading
 
     import psutil
 
@@ -169,6 +170,7 @@ elif sys.platform == "win32":
     _kernel32.CreateJobObjectW.restype = _kernel32.OpenProcess.restype = ctypes.c_void_p
     _ME = psutil.Process().username()
     _jobs: dict[int, ctypes.c_void_p] = {}  # by the pid of the first process
+    _changing = threading.Lock()
     _MORE_DATA = 234
 
     def _start(pid: int) -> int | None:
@@ -189,10 +191,13 @@ elif sys.platform == "win32":
 
     def adopt(pid: int) -> bool:
         """Make a process that Helios just started the first of its own group."""
-        job = ctypes.c_void_p(_kernel32.CreateJobObjectW(None, None))
-        if not job or not _put(job, pid):
-            return False
-        _jobs[pid], seen = job, {pid}
+        job, seen = ctypes.c_void_p(_kernel32.CreateJobObjectW(None, None)), {pid}
+        with _changing:
+            for finished in [first for first in _jobs if not group_pids(first)]:
+                _kernel32.CloseHandle(_jobs.pop(finished))
+            if not job or not _put(job, pid):
+                return False
+            _jobs[pid] = job
         try:
             # What it started in the moment before.
             while early := {child.pid for child in psutil.Process(pid).children(recursive=True)} - seen:
@@ -211,7 +216,9 @@ elif sys.platform == "win32":
             _kernel32.SetInformationJobObject(job, 9, limits, ctypes.sizeof(limits))
 
     def end_group(group: int) -> None:
-        _kernel32.TerminateJobObject(_jobs[group], 1)
+        with _changing:
+            if job := _jobs.get(group):
+                _kernel32.TerminateJobObject(job, 1)
 
     def group_pids(group: int) -> list[int] | None:
         job, room = _jobs.get(group), 64

@@ -6,8 +6,10 @@ process group is a Job Object there (see ``backend/process/host.py``).
 
 from __future__ import annotations
 
+import builtins
 import ctypes
 import errno
+import io
 import msvcrt
 import os
 import select
@@ -19,13 +21,42 @@ import types
 
 from helios.backend.process import host
 
+# ── Files ───────────────────────────────────────────────────────────────
+
 # Otherwise os.read() on a file from os.open() changes line endings.
 ctypes.cdll.ucrtbase._set_fmode(os.O_BINARY)
-# Windows cannot open a folder or a pipe by its path, so only O_NOFOLLOW is
-# missed: readers of files from a repository check for links themselves.
-for _name in ("O_CLOEXEC", "O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
-    if not hasattr(os, _name):
-        setattr(os, _name, 0)
+os.O_CLOEXEC = os.O_NONBLOCK = 0
+os.O_DIRECTORY = 0  # Windows does not open a folder by its path at all
+os.O_NOFOLLOW = 1 << 30  # not a flag of Windows: read below
+_os_open, _io_open, _replace = os.open, io.open, os.replace
+
+
+def _open_fd(path, flags: int, mode: int = 0o777, *, dir_fd=None) -> int:
+    # Known gap: a link put in place between this check and the open is followed.
+    if flags & os.O_NOFOLLOW and os.path.islink(path):
+        raise OSError(errno.ELOOP, "Is a symbolic link", path)
+    return _os_open(path, flags & ~os.O_NOFOLLOW, mode)
+
+
+def _open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+    """Text keeps its line endings, so an agent's edit does not touch every line of a file."""
+    if newline is None and "b" not in mode and any(way in mode for way in "wax"):
+        newline = "\n"
+    return _io_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
+
+
+def _replace_when_free(source, target, **kwargs) -> None:
+    """Windows refuses while anyone has the file open, which a reader does for a moment."""
+    for pause in (0.01, 0.03, 0.1, 0.3):
+        try:
+            return _replace(source, target, **kwargs)
+        except PermissionError:
+            time.sleep(pause)
+    return _replace(source, target, **kwargs)
+
+
+os.open, os.replace = _open_fd, _replace_when_free
+io.open = builtins.open = _open
 
 
 # ── Processes ───────────────────────────────────────────────────────────
@@ -65,8 +96,19 @@ os.getuid = os.geteuid = lambda: 0  # as os.stat() reports every file's owner
 class _Popen(subprocess.Popen):
     def __init__(self, *args, start_new_session: bool = False, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        if isinstance(self.stdin, io.TextIOWrapper):
+            self.stdin.reconfigure(newline="\n")
         if start_new_session:
             host.adopt(self.pid)
+
+    def terminate(self) -> None:
+        # npm installs a program as a .cmd file, so the program itself is a child.
+        if self.pid in host.group_pids(self.pid):
+            host.end_group(self.pid)
+        else:
+            super().terminate()
+
+    kill = terminate
 
 
 subprocess.Popen = _Popen

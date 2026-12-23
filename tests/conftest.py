@@ -70,6 +70,55 @@ if str(_SRC) not in sys.path:
 
 import pytest  # noqa: E402 — must come after sys.path fixup
 
+if sys.platform == "win32":
+    _setenv = pytest.MonkeyPatch.setenv
+
+    def _setenv_and_profile(self, name, value, prepend=None):
+        _setenv(self, name, value, prepend)
+        if name == "HOME":  # Path.home() reads this one there
+            _setenv(self, "USERPROFILE", value, prepend)
+
+    pytest.MonkeyPatch.setenv = _setenv_and_profile
+
+#: Tests of something that Windows has no equivalent for.
+_NOT_ON_WINDOWS = {
+    "permission bits; files in the user's folder are private there": """
+        test_a_private_context_file_is_never_exposed_mid_save test_a_save_keeps_the_files_existing_permissions
+        test_an_executable_still_keeps_its_bits test_atomic_write_is_owner_only test_edit_preserves_mode_too
+        test_file_permissions_are_owner_only test_insecure_auth_file_permissions_rejected test_log_dir_is_owner_only
+        test_new_file_gets_umask_derived_mode_not_mkstemps_0600
+        test_the_temp_file_is_never_wider_than_the_destination
+        test_write_preserves_0644 test_write_preserves_0755_executable""",
+    "named pipes among its files": """
+        test_fifo_archive_is_rejected_without_waiting_for_a_writer test_fifo_inputs_fail_without_blocking""",
+    "file names with a colon or an asterisk": """
+        test_a_pathspec_magic_filename_cannot_restore_unticked_files test_rename_paths_and_literal_pathspecs""",
+    "scripts that start by their first line": """
+        test_auth_mode_ignores_bare_parent_env test_cli_status_modes_are_classified_without_echoing_cli_output
+        test_helios_launcher_snapshots_and_round_trips_host_env test_keyring_backed_login_is_live_without_auth_json
+        test_relocate_classic_runtime_patches_webkit_glycin_pixbuf_and_fonts
+        test_subprocess_output_and_time_are_bounded test_terminal_signals_completion_before_waiting_for_enter""",
+    "/proc": "test_open_conversation_ids_reads_an_agy_process_descriptors",
+    "programs that leave their group, so nothing looks for them": """
+        test_a_child_is_found_after_the_process_between_has_gone test_the_environment_tells_ours_from_not_ours""",
+    "a way to replace a file that is open": "test_views_reader_reuses_connection_ends_tx_and_reopens_on_replace",
+    # provider_instructions names this gap where it checks for links.
+    "a way to hold a folder open while looking inside": """
+        test_ancestor_replacement_cannot_redirect_a_directory_relative_read
+        test_final_component_replacement_cannot_redirect_an_instruction_read""",
+    "links that a later '..' still passes through": """
+        test_parent_traversal_does_not_erase_a_symlink_before_validation""",
+}
+
+
+def pytest_collection_modifyitems(items):
+    if sys.platform != "win32":
+        return
+    reasons = {name: why for why, names in _NOT_ON_WINDOWS.items() for name in names.split()}
+    for item in items:
+        if why := reasons.get(getattr(item, "originalname", None)):
+            item.add_marker(pytest.mark.skip(reason=f"Windows has no {why}"))
+
 
 @pytest.fixture(autouse=True)
 def isolate_state_dir(tmp_path, monkeypatch):

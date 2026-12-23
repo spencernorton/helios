@@ -71,7 +71,7 @@ def test_the_notes_say_what_the_command_or_diff_does_not_show(tmp_path):
     existing = str(tmp_path / "Notes.md")
     assert notes("Write", {"file_path": existing, "content": "new", "mode": "append"}) == [
         "Adds to the end of the existing file."]
-    assert notes("Write", {"file_path": "/srv/maple/new.md", "content": "new"}) == []
+    assert notes("Write", {"file_path": str(tmp_path / "new.md"), "content": "new"}) == []
     assert notes("Edit", {"file_path": existing, "old_string": "a", "new_string": "b", "replace_all": True}) == [
         "Changes every match in the file."]
 

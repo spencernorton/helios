@@ -104,8 +104,6 @@ def compile_instructions(cwd: str, *, provider: str = "openrouter",
         candidate = folder / name
         try:
             try:
-                if WINDOWS and candidate.is_symlink():
-                    raise OSError("symbolic link")
                 fd = os.open(flags=os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
                              **_inside(folder, directory_fd, name))
             except FileNotFoundError:

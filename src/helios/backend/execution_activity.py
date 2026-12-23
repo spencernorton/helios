@@ -242,7 +242,8 @@ def _read_report(pid: int) -> dict:
         fd = os.open(_report_path(pid), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as f:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            others = info.st_mode & 0o077 if os.name == "posix" else 0
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or others:
                 return {}
             raw = f.read(_MAX_REPORT + 1)
         if len(raw) <= _MAX_REPORT:

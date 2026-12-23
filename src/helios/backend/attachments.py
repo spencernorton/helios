@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from helios.backend.product_brief import REFERENCE_ROLES, ReferenceArtifactRef
+from helios.desktop import on_network
 from helios.log import get_logger
 from helios.paths import state_dir
 
@@ -76,6 +77,7 @@ def mentioned_images(text: str) -> list[tuple[str, str]]:
         if (
             not media
             or not os.path.isabs(path)
+            or on_network(path)
             or os.path.islink(path)
             or not os.path.isfile(path)
         ):

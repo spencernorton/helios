@@ -11,7 +11,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 
-from helios.backend.git_changes import ChangedFile, ChangesError, _safe_path
+from helios.backend.git_changes import ChangedFile, ChangesError, _safe_path, display_text
 
 GIT_WRITE_TIMEOUT = 30.0
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -31,7 +31,7 @@ class Hunk:
 
     @property
     def title(self) -> str:
-        return self.body.split("\n", 1)[0]
+        return display_text(self.body.split("\n", 1)[0])
 
 
 def _env() -> dict[str, str]:
@@ -47,20 +47,21 @@ def git(root: str, *args: str, stdin: str | None = None, timeout: float = GIT_WR
     try:
         proc = subprocess.run(
             ["git", "--no-pager", "--literal-pathspecs", "-c", "color.ui=false", *args],
-            cwd=root, env=_env(), input=stdin, capture_output=True, text=True,
+            cwd=root, env=_env(), input=(stdin or "").encode("utf-8", "surrogateescape"), capture_output=True,
             timeout=timeout, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ChangesError(f"git {args[0]} failed: {exc}") from exc
     if proc.returncode:
-        message = (proc.stderr or proc.stdout).strip()
+        message = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()
         raise ChangesError(message[:600] or f"git {args[0]} failed.")
-    return proc.stdout
+    # Not text mode: a hunk has to keep every byte, or it no longer fits its file.
+    return proc.stdout.decode("utf-8", "surrogateescape")
 
 
 def split_hunks(diff: str, *, staged: bool) -> list[Hunk]:
     """Split ``git diff`` output for ONE file into independently applicable hunks."""
-    lines = diff.splitlines(keepends=True)
+    lines = re.findall(r".*\n|.+", diff)  # as git counts lines, not at every CR
     header: list[str] = []
     hunks: list[Hunk] = []
     current: list[str] = []

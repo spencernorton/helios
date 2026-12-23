@@ -26,6 +26,7 @@ from helios.backend.transcript import (
     Turn,
     activity_items,
 )
+from helios.desktop import on_network
 from helios.widgets._signals import weak_callback
 from helios.widgets._text import reading_view
 from helios.widgets.image_strip import ImageStrip
@@ -1009,7 +1010,7 @@ def _openable_path(inp: dict) -> str:
         return ""
     for key in ("file_path", "path", "notebook_path"):
         value = inp.get(key)
-        if isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value):
+        if isinstance(value, str) and os.path.isabs(value) and not on_network(value) and os.path.isfile(value):
             return value
     return ""
 

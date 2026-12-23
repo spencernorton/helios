@@ -530,7 +530,7 @@ def _read_private_file(path: Path, *, limit: int, label: str) -> bytes:
             raise DelegationConfigError(f"{label} must be a regular file")
         if hasattr(os, "getuid") and info.st_uid != os.getuid():
             raise DelegationConfigError(f"{label} must be owned by the current user")
-        if info.st_mode & 0o077:
+        if os.name == "posix" and info.st_mode & 0o077:
             raise DelegationConfigError(
                 f"{label} must not be group- or world-accessible (chmod 600)"
             )

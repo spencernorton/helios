@@ -376,7 +376,7 @@ def _terminal_window(inner_cmd: str) -> tuple[list[str], int] | None:
 
 def _script(suffix: str, text: str) -> str:
     fd, path = tempfile.mkstemp(suffix=suffix, prefix="helios-")
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n" if suffix == ".cmd" else None) as handle:
         handle.write(text)
     os.chmod(path, 0o700)
     return path

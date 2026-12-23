@@ -53,7 +53,7 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
-from helios.desktop import WINDOWS
+from helios.desktop import WINDOWS, on_network
 from helios.log import get_logger
 
 _log = get_logger("openrouter-tools")
@@ -182,6 +182,8 @@ def outside_target(tool_name: str, arguments: dict, cwd: str) -> str:
         raw = arguments.get(key)
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue  # defaults to the working directory
+        if on_network(str(raw)):
+            return str(raw)[:512]
         try:
             target = _resolve(raw, cwd, what=key)
         except Exception:  # noqa: BLE001 — fail closed; see docstring
@@ -407,7 +409,7 @@ class ToolFailed(Exception):
 
 
 def _resolve(raw: object, cwd: str, *, what: str = "path") -> Path:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
         raise ToolFailed(f"missing or invalid {what}")
     path = Path(raw).expanduser()
     if not path.is_absolute():

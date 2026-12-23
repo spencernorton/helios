@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -47,3 +48,31 @@ def test_a_terminal_command_survives_spaces_and_quotes(tmp_path):
         argv = ["bash", "-c", line]
     said = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True).stdout.split("\n")
     assert [text.strip() for text in said[:2]] == [str(folder), "done"]
+
+
+def test_text_keeps_its_line_endings(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("one\ntwo\n")
+    with open(note, "a") as handle:
+        handle.write("three\n")
+    assert note.read_bytes() == b"one\ntwo\nthree\n"
+    echo = "import sys; print(sys.stdin.buffer.read())"
+    said = subprocess.run([sys.executable, "-c", echo], input="one\ntwo\n", capture_output=True, text=True, check=True)
+    assert said.stdout.strip() == r"b'one\ntwo\n'"
+
+
+def test_a_link_is_not_followed_where_that_was_asked_for(tmp_path):
+    (tmp_path / "secret").write_text("secret")
+    (tmp_path / "link").symlink_to(tmp_path / "secret")
+    with pytest.raises(OSError):
+        os.open(tmp_path / "link", os.O_RDONLY | os.O_NOFOLLOW)
+    os.close(os.open(tmp_path / "secret", os.O_RDONLY | os.O_NOFOLLOW))
+
+
+def test_a_file_can_be_replaced_while_someone_reads_it(tmp_path):
+    (tmp_path / "old").write_text("old")
+    (tmp_path / "new").write_text("new")
+    reader = open(tmp_path / "old")
+    threading.Timer(0.05, reader.close).start()
+    os.replace(tmp_path / "new", tmp_path / "old")
+    assert (tmp_path / "old").read_text() == "new"

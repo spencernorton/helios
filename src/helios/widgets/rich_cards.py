@@ -242,7 +242,7 @@ class BrowserPromptCard(Gtk.Box):
         header.add_css_class("helios-browser-prompt-header")
 
         icon_name = {
-            "local": "text-html-symbolic",
+            "local": "helios-html-symbolic",
             "localhost": "network-server-symbolic",
             "web": "web-browser-symbolic",
         }.get(block.scope_kind, "web-browser-symbolic")
@@ -937,7 +937,7 @@ class HtmlPreviewCard(Gtk.Box):
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         header.add_css_class("helios-rich-header")
 
-        icon = Gtk.Image.new_from_icon_name("text-html-symbolic")
+        icon = Gtk.Image.new_from_icon_name("helios-html-symbolic")
         icon.set_pixel_size(15)
         icon.add_css_class("dim-label")
         header.append(icon)
