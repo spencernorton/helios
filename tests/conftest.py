@@ -80,6 +80,10 @@ if sys.platform == "win32":
 
     pytest.MonkeyPatch.setenv = _setenv_and_profile
 
+    # GTK programs share a message bus there, which this process would find or start.
+    # With another home folder for every test, GLib waits for its answer for ever.
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
+
     import helios.windows  # noqa: E402, F401  as the app does, before any window exists
 
 #: Tests of something that Windows has no equivalent for.
