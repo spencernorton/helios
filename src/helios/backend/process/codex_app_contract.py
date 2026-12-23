@@ -34,6 +34,8 @@ APPROVAL_METHODS = {
 USER_INPUT_METHOD = "item/tool/requestUserInput"
 PERMISSIONS_METHOD = "item/permissions/requestApproval"
 MCP_ELICITATION_METHOD = "mcpServer/elicitation/request"
+#: What opens the shared approval dialog.
+ASKS_APPROVAL = APPROVAL_METHODS | {PERMISSIONS_METHOD, MCP_ELICITATION_METHOD}
 DYNAMIC_TOOL_METHOD = "item/tool/call"
 
 _ALLOW_TURN = "Allow for this turn"
@@ -73,9 +75,7 @@ def _thread_config(cwd: str = "", browser_scope: object | None = None) -> dict[s
     # browser pane's tools ride on the thread rather than ~/.codex/config.toml.
     browser = browser_tools.server_entry(cwd, "GPT", scope=browser_scope)
     if browser is not None:
-        # Pre-approved: Codex asks for MCP tool approval by elicitation, which
-        # Helios declines, so "prompt" would fail every call. The pane itself
-        # asks before an agent reads a non-local site.
+        # Pre-approved: the pane itself asks before an agent reads a non-local site.
         # The person may take a while to answer the pane's own consent dialog.
         config["mcp_servers"] = {browser_tools.MCP_SERVER_NAME: {
             **browser, "default_tools_approval_mode": "approve", "tool_timeout_sec": 180}}
@@ -316,6 +316,12 @@ def build_thread_fork_params(
     return params
 
 
+def asks_for_tool(params: dict[str, Any]) -> bool:
+    """Whether an MCP elicitation is Codex asking to use a tool, not a server's own form."""
+    meta = params.get("_meta")
+    return isinstance(meta, dict) and meta.get("codex_approval_kind") == "mcp_tool_call"
+
+
 def approval_question(
     method: str,
     params: dict[str, Any],
@@ -324,7 +330,7 @@ def approval_question(
     changes: list[dict] | None = None,
     asker: str = "",
 ) -> dict[str, Any]:
-    """Describe a command, file or permission approval in the shared dialog.
+    """Describe a command, file, tool or permission approval in the shared dialog.
 
     A file approval names only its item. ``changes`` are the files and diffs that
     came with that item. ``asker`` names the sub-agent that asks, if one does.
@@ -332,6 +338,7 @@ def approval_question(
     cwd = str(params.get("cwd") or cwd)
     answers = list(_DECISIONS)
     tool, arguments, action, detail = "Bash", {}, "", None
+    reason = str(params.get("reason") or "")
     notes = [f"Asked by subagent: {asker}." if asker else ""]
     covers = "this exact command in this folder"
     if method == PERMISSIONS_METHOD:
@@ -345,6 +352,13 @@ def approval_question(
         action, detail = _file_changes(changes or [])
         if params.get("grantRoot"):
             notes.append(f"Asks to write anywhere in: {params['grantRoot']}")
+    elif method == MCP_ELICITATION_METHOD:
+        meta = params["_meta"]
+        tool, action = "mcp__", f"use {meta.get('tool_name')} from {params.get('serverName')}"
+        arguments = meta["tool_params"] if isinstance(meta.get("tool_params"), dict) else {}
+        reason, covers = str(meta.get("tool_description") or ""), "every use of this tool"
+        if "session" not in (meta.get("persist") or ()):  # one word or a list of them
+            answers.remove(ALLOW_SESSION)
     else:
         command = strip_shell_wrapper(str(params.get("command") or ""))
         arguments = {"command": command} if command else {}
@@ -365,12 +379,13 @@ def approval_question(
         answers,
         cwd=cwd,
         action=action,
-        reason=str(params.get("reason") or ""),
+        reason=reason,
         notes=notes,
         detail=detail,
-        scope=f"“{ALLOW_SESSION}” covers {covers} until this chat's Codex session ends.",
+        scope=(f"“{ALLOW_SESSION}” covers {covers} until this chat's Codex session ends."
+               if ALLOW_SESSION in answers else ""),
         # Typed words go to the chat itself, and a sub-agent would not see them.
-        takes_words=method in APPROVAL_METHODS and not asker,
+        takes_words=method != PERMISSIONS_METHOD and not asker,
     )
     payload["suggested"] = answers[0]
     return payload
@@ -399,12 +414,13 @@ def _file_changes(changes: list) -> tuple[str, dict]:
 
 
 def typed_instead(method: str, answer: object) -> str:
-    """What the user wrote in place of allowing a command or file change.
+    """What the user wrote in place of allowing a command, file change or tool.
 
     An approval has no field for it. Codex's own app ends the turn and lets the
     user write the next message, so these words become that message.
     """
-    words = answer.strip() if method in APPROVAL_METHODS and isinstance(answer, str) else ""
+    asked = method in APPROVAL_METHODS or method == MCP_ELICITATION_METHOD
+    words = answer.strip() if asked and isinstance(answer, str) else ""
     return "" if words in _DECISIONS else words
 
 
@@ -419,6 +435,11 @@ def interaction_response(
         if typed_instead(method, answer):
             return {"decision": "cancel"}  # declines and ends the turn, so the words come next
         return {"decision": _DECISIONS.get(str(answer or DENY), "decline")}
+    if method == MCP_ELICITATION_METHOD:
+        if answer not in {ALLOW_ONCE, ALLOW_SESSION}:
+            return {"action": "cancel" if typed_instead(method, answer) else "decline"}
+        lasts = {"_meta": {"persist": "session"}} if answer == ALLOW_SESSION else {}
+        return {"action": "accept", "content": {}, **lasts}
     if method == USER_INPUT_METHOD:
         answers = answer if isinstance(answer, dict) else {}
         return {"answers": answers}

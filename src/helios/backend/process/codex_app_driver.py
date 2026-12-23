@@ -35,12 +35,12 @@ from helios.backend.process import codex_app_events as app_events
 from helios.backend.process import codex_misalignment as misalignment
 from helios.backend.process import codex_protocol
 from helios.backend.process.codex_app_contract import (
-    APPROVAL_METHODS,
+    ASKS_APPROVAL,
     DYNAMIC_TOOL_METHOD,
     MCP_ELICITATION_METHOD,
-    PERMISSIONS_METHOD,
     USER_INPUT_METHOD,
     approval_question,
+    asks_for_tool,
     build_review_settings_params,
     build_review_start_params,
     build_thread_fork_params,
@@ -278,6 +278,8 @@ class CodexAppServerDriver(CodexCliDriver):
         super().__init__(*args, **kwargs)
         self._workflow_mode = canonical_workflow_mode(workflow_mode)
         self._supported_workflow_modes: tuple[str, ...] = (DEFAULT_WORKFLOW_MODE,)
+        # What the running turn was started with. A mode picked since waits for the next one.
+        self._approval_policy = ""
         self._hub: CodexAppServerHub | None = hub
         # At most one report in each protocol-gap class per driver; log lines
         # are deduplicated per method for the process lifetime.
@@ -593,6 +595,7 @@ class CodexAppServerDriver(CodexCliDriver):
             workflow_mode=self._workflow_mode,
             thread_id=resume_id,
         )
+        self._approval_policy = params["approvalPolicy"]
         try:
             # Once written, a timeout is ambiguous. Never fall back/replay.
             result = hub.call(method, params, timeout=20.0)
@@ -2196,6 +2199,7 @@ class CodexAppServerDriver(CodexCliDriver):
         # native request. A replay with a fresh UUID could create a second turn
         # after an ambiguous response.
         params["clientUserMessageId"] = attempt_id
+        self._approval_policy = params["approvalPolicy"]
         self._busy = True
         self._stop_requested = False
         self._interrupt_when_turn_known = False
@@ -3419,7 +3423,7 @@ class CodexAppServerDriver(CodexCliDriver):
             return False
         params = request.params if isinstance(request.params, dict) else {}
         turn_id = params.get("turnId")
-        if (request.method in APPROVAL_METHODS | {USER_INPUT_METHOD, PERMISSIONS_METHOD}
+        if (request.method in ASKS_APPROVAL | {USER_INPUT_METHOD}
                 and isinstance(turn_id, str) and turn_id in self._completed_interaction_turns):
             request.abandon()
             return False
@@ -3435,26 +3439,22 @@ class CodexAppServerDriver(CodexCliDriver):
             request.respond_error(-32601, f"Helios does not support {method}")
             return False
         if disposition == "denied":
-            if method == MCP_ELICITATION_METHOD:
-                request.respond({"action": "decline"})
-            else:
-                reason = codex_protocol.DENIED_SERVER_REQUEST_METHODS[method]
-                request.respond_error(-32000, f"Helios denied {method}: {reason}")
+            reason = codex_protocol.DENIED_SERVER_REQUEST_METHODS[method]
+            request.respond_error(-32000, f"Helios denied {method}: {reason}")
+            return False
+        if method == MCP_ELICITATION_METHOD and not asks_for_tool(params):
+            request.respond({"action": "decline"})  # a form of the server's own
             return False
         if method == "currentTime/read":
             request.respond({"currentTimeAt": int(time.time())})
             return False
-        if method in APPROVAL_METHODS | {PERMISSIONS_METHOD}:
+        if method in ASKS_APPROVAL and self._approval_policy == "never":
             # Non-interactive modes must not open a dialog if the server
             # unexpectedly asks. Bypass already grants native full access;
             # decline unexpected approvals instead of widening server policy.
-            if (
-                self._workflow_mode == PLAN_WORKFLOW_MODE
-                or self._permission_mode in {"plan", "dontAsk", "bypassPermissions"}
-            ):
-                request.respond(interaction_response(method, None, params))
-                return False
-        if method not in APPROVAL_METHODS | {USER_INPUT_METHOD, PERMISSIONS_METHOD}:
+            request.respond(interaction_response(method, None, params))
+            return False
+        if method not in ASKS_APPROVAL | {USER_INPUT_METHOD}:
             # A supported method reaching this GTK path means the registry and
             # dispatcher moved apart. Fail closed without calling it drift.
             request.respond_error(-32601, f"Helios does not support {method}")
@@ -3467,7 +3467,7 @@ class CodexAppServerDriver(CodexCliDriver):
         )
         self._pending_interactions[token] = (request, method)
         self._interaction_token_by_id[request.id] = token
-        if method in APPROVAL_METHODS | {PERMISSIONS_METHOD}:
+        if method in ASKS_APPROVAL:
             thread_id = str(params.get("threadId") or "")
             agent = self._agents.get(thread_id) or {}
             payload = approval_question(

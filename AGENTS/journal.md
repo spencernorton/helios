@@ -1,5 +1,13 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Ask before GPT uses an MCP tool
+
+- Show the approval dialog when GPT wants to use an MCP tool that can change something. Codex asks for that with `mcpServer/elicitation/request`, and Helios declined every one of those without a word. GPT was told *user rejected MCP tool call*, so outside Bypass such tools never ran.
+- *Allow for this session* covers every use of that tool until the chat's Codex session ends, and is there only if Codex offers it. Codex can also save a lasting rule in its own settings; the dialog does not offer that.
+- Keep declining a form that an MCP server sends by itself. Codex marks its own question with `codex_approval_kind`.
+- Go by the mode a GPT turn was started with. After a switch to *Bypass*, *Plan* or *Don't ask* during a turn, that turn still asks, and Helios refused all its requests without showing them.
+- Checked live with Codex 0.179.0 and a made-up server in the complete window: allowed once, for the session, and refused with typed words.
+
 ## 2026-12-22 — One approval dialog for every provider
 
 - Show the approvals of Claude, GPT, Muse, Kimi and OpenRouter in one dialog, built by the new `process/approvals.py`: what the agent wants to do, its reason, the whole command or diff, what a wider answer covers, and the same buttons (*Allow once*, *Allow for this session*, *Deny*). GPT, Muse and OpenRouter still had the old list with a preselected answer and *Submit*.

@@ -2435,7 +2435,17 @@ def test_approval_and_user_input_responses_are_schema_exact(driver_factory):
         {"threadId": driver.session_id, "mode": "form", "message": "Input"},
     )
     driver._consume_app_request(elicitation)
-    assert elicitation.responses == [{"action": "decline"}]
+    assert elicitation.responses == [{"action": "decline"}] and not questions  # a server's own form
+
+    tool = {"threadId": driver.session_id, "serverName": "maple", "mode": "form", "_meta": {
+        "codex_approval_kind": "mcp_tool_call", "persist": "session", "tool_name": "publish", "tool_params": {}}}
+    use = FakeRequest("mcp-2", "mcpServer/elicitation/request", tool)
+    driver._consume_app_request(use)
+    _payload, token = questions.pop()
+    assert not use.responses
+    driver.answer_question(token, "Allow once")
+    assert use.responses == [{"action": "accept", "content": {}}]
+
     driver.stop(interrupt=False)
 
 
@@ -2597,6 +2607,23 @@ def test_noninteractive_modes_decline_unexpected_approval_without_dialog(
 
     assert request.responses == [{"decision": "decline"}]
     assert questions == []
+    driver.stop(interrupt=False)
+
+
+@pytest.mark.parametrize("mode", ["plan", "dontAsk", "bypassPermissions"])
+def test_a_mode_picked_during_a_turn_does_not_answer_for_that_turn(driver_factory, mode):
+    """The turn still asks as it was told to. Its requests were refused unseen."""
+    driver = driver_factory(FakeHub())
+    questions = []
+    driver.connect("question-asked", lambda *_args: questions.append(True))
+    _start(driver)
+    driver.send_user_text("Tidy up")
+    assert driver.is_busy and driver.set_permission_mode(mode)
+    request = FakeRequest(
+        "late", "item/commandExecution/requestApproval",
+        {"threadId": driver.session_id, "command": "make clean"})
+    driver._consume_app_request(request)
+    assert questions and not request.responses
     driver.stop(interrupt=False)
 
 
