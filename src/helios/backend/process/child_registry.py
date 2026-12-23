@@ -47,6 +47,7 @@ from typing import Any, Literal
 
 from helios.backend.process import host
 from helios.backend.process.snap_env import packaged_helper
+from helios.desktop import direct
 from helios.paths import bind_state_paths
 
 # Dynamic state-dir path — resolves HELIOS_STATE_DIR at access time unless
@@ -311,7 +312,7 @@ def own_session_argv(argv: list[str]) -> tuple[list[str], bool]:
         return [str(setsid), *argv], True
     if sys.platform == "darwin":
         return [sys.executable, "-ISc", _SETSID, *argv], True
-    return argv, sys.platform == "win32"  # wait_for_process_group makes its group
+    return direct(argv), sys.platform == "win32"  # wait_for_process_group makes its group
 
 
 def wait_for_process_group(

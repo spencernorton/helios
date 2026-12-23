@@ -1047,7 +1047,7 @@ def test_google_wire_text_stages_carryover_images_and_composite_b_a_b_honors_sta
 
     g_wire = attachments.google_wire_text("Inspect UI alignment", carryover=loaded)
     assert "Carried-over image attachments:" in g_wire
-    assert str(state_dir() / "continuity-media") in g_wire
+    assert (state_dir() / "continuity-media").as_posix() in g_wire
 
     # B -> A -> B in one same-session transcript without timestamps must honor started_turn_index=4!
     bab_path = tmp_path / "projects" / "-repo" / "same-bab.jsonl"

@@ -50,6 +50,29 @@ def test_a_terminal_command_survives_spaces_and_quotes(tmp_path):
     assert [text.strip() for text in said[:2]] == [str(folder), "done"]
 
 
+def test_a_program_from_npm_starts_without_cmd(monkeypatch, tmp_path):
+    monkeypatch.setattr(desktop, "WINDOWS", True)
+    (tmp_path / "node.exe").touch(0o755)
+
+    def shim(last: str) -> str:
+        (tmp_path / "agent.cmd").write_text(f"@ECHO off\nSETLOCAL\n{last}\n")
+        (tmp_path / "agent.cmd").chmod(0o755)
+        return str(tmp_path / "agent.cmd")
+
+    text = 'first\nsecond "&calc&" %PATH%'
+    folder = os.path.join(tmp_path, "")
+    script = shim('endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & '
+                  '"%_prog%" --old "%dp0%\\node_modules\\a b\\cli.js" %*')
+    assert desktop.direct([script, text]) == [
+        f"{folder}node.exe", "--old", f"{folder}\\node_modules\\a b\\cli.js", text]
+    assert desktop.direct([shim(f'"{sys.executable}"   %*'), text]) == [sys.executable, text]
+    # Another way to write one, which only cmd.exe understands.
+    unknown = shim("run-tool %~n0 %*")
+    assert desktop.direct([unknown, "--version"]) == [unknown, "--version"]
+    with pytest.raises(OSError, match="which program"):
+        desktop.direct([unknown, text])
+
+
 def test_text_keeps_its_line_endings(tmp_path):
     note = tmp_path / "note.txt"
     note.write_text("one\ntwo\n")

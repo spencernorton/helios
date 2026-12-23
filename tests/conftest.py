@@ -108,6 +108,11 @@ _NOT_ON_WINDOWS = {
         test_final_component_replacement_cannot_redirect_an_instruction_read""",
     "links that a later '..' still passes through": """
         test_parent_traversal_does_not_erase_a_symlink_before_validation""",
+    "kernel process groups": "test_process_group_capture_uses_kernel_pgid_not_leader_assumption",
+    "Snap": "test_gio_launcher_restores_host_env_and_scrubs_secrets",
+    "terminal for GTK": """
+        test_missing_folder_falls_back_to_home test_terminal_opens_in_the_chat_folder_and_sends_selection
+        test_terminal_pane_passes_no_parent_envv_in_snap""",
 }
 
 

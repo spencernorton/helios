@@ -725,7 +725,10 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         # empirically). PyGObject doesn't expose set_child_setup(), so the argv
         # wrapper is the portable way to get a new session. Falls back to a
         # bare spawn (single-pid kill) if `setsid` isn't on PATH.
-        argv, using_setsid = own_session_argv(argv)
+        try:
+            argv, using_setsid = own_session_argv(argv)
+        except OSError as exc:  # Windows: see desktop.direct
+            raise DriverSpawnError(str(exc)) from exc
 
         launcher = Gio.SubprocessLauncher.new(
             Gio.SubprocessFlags.STDIN_PIPE

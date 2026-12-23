@@ -1,5 +1,19 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Helios for macOS and Windows
+
+- Run the same program on every system. GTK 4 and libadwaita exist for both, so there is one window, one set of drivers and one stylesheet, and a design change reaches all of them. What differs is in few places: `desktop.py`, `mac.py` and `windows.py` for the window, `backend/process/host.py` for processes, `_windows.py` for what Python lacks there.
+- Give each its own manners. The Mac has its window buttons, its menu bar, ⌘ shortcuts and a sidebar that lets the desktop shine through when *Translucent* is on. Windows has its buttons and its text. Both follow the system's colours and text size.
+- Show web pages with the system's engine: WKWebView on the Mac, WebView2 on Windows. `webkit.py` keeps the small part of WebKitGTK that Helios uses, so the browser pane, the previews and the agents' browser tools are the same code everywhere.
+- Hold an agent and everything it started together. Linux and macOS have sessions and process groups, Windows has job objects. A process is known by its number and its start, on every system: numbers come back, and on a Mac 1 is the system itself.
+- Never ask Windows about a file on another computer because a page or an agent named it. The question alone signs the person in there.
+- Take `@C:\…` for what it is. A quoted reference lost its backslashes, and the space that keeps an agent from attaching files was only put before paths with a `/`.
+- Name Helios's own icons `helios-…`. GTK prefers a coloured icon of the system's theme over an app's own with the same name, on Linux too.
+- Package both with PyInstaller: a disk image for Apple silicon, an installer for one person on Windows. Neither is signed yet.
+- Test the installed apps on clean machines. `tests/smoke_native.py` opens them the way a new owner does, then runs each check in an app of its own: an agent turn with a stand-in, the browser pane, real clicks and keys, the folder picker, a notification. Its pictures are attached to every run.
+- Release all four together. One tag builds Debian, Snap, macOS and Windows, and publishes nothing if one of them fails.
+- Known gaps: no terminal inside the window on Windows, desktop control stays on Linux, and the installed apps do not update themselves.
+
 ## 2026-12-22 — Show what an agent checked for a checklist item
 
 - Add `goal_report_check` to the tools that Helios gives every agent. The agent names one item of the user's checklist, what the check showed, and what it did and saw. The goal dialog shows that under the item, and the goal strip counts what waits for the user: *N to review*.

@@ -197,6 +197,11 @@ def _wire_coordinator_hooks(driver, coord: WorkCoordinator, work_id: str, provid
 
 def _write_executable(path: Path, code: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":  # as npm installs one
+        path.with_suffix(".py").write_text(code, encoding="utf-8")
+        path = path.with_suffix(".cmd")
+        path.write_text(f'@"{sys.executable}" "%~dp0{path.stem}.py" %*\n', encoding="utf-8")
+        return path
     path.write_text(f"#!{sys.executable}\n" + code, encoding="utf-8")
     path.chmod(0o755)
     return path

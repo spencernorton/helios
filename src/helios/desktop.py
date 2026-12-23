@@ -5,8 +5,11 @@ GTK-free, so the backend may use it.
 
 from __future__ import annotations
 
+import errno
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -68,6 +71,33 @@ def command_line(*argv: str) -> str:
 
 def in_turn(*commands: str) -> str:
     return ("\n" if WINDOWS else "; ").join(commands)
+
+
+def direct(argv: list[str]) -> list[str]:
+    """The same command without a .cmd file in between.
+
+    npm installs a program on Windows as a .cmd file. cmd.exe reads the arguments
+    of one a second time: it drops all that follows a line break, and runs what
+    follows an ``&`` as a command of its own. A chat's text must not get there.
+    """
+    shim = shutil.which(argv[0]) if WINDOWS else None
+    if shim is None or not shim.lower().endswith((".cmd", ".bat")):
+        return argv
+    folder = os.path.join(os.path.dirname(os.path.abspath(shim)), "")
+    node = folder + "node.exe"
+    known = {"%_prog%": node if os.path.isfile(node) else "node", "%dp0%": folder, "%~dp0": folder}
+    with open(shim, encoding="utf-8", errors="replace") as file:
+        lines = [line.strip() for line in file]
+    # npm's last line: … & "%_prog%"  "%dp0%/node_modules/…/cli.js" %*
+    last = next((line for line in reversed(lines) if line.endswith("%*")), "")
+    last = last.removesuffix("%*").rpartition("& ")[2].lstrip("@")
+    last = re.sub("|".join(known), lambda name: known[name[0]], last)
+    started = [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', last)]
+    if started and "%" not in last and shutil.which(started[0]):
+        return started + argv[1:]
+    if re.search(r'["%&|<>^!\r\n]', "".join(argv[1:])):
+        raise OSError(errno.EINVAL, "Helios cannot see which program this file starts", shim)
+    return argv
 
 
 def on_network(path: str) -> bool:

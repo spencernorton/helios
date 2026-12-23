@@ -19,6 +19,7 @@ import sys
 import time
 import types
 
+from helios import desktop
 from helios.backend.process import host
 
 # ── Files ───────────────────────────────────────────────────────────────
@@ -94,8 +95,10 @@ os.getuid = os.geteuid = lambda: 0  # as os.stat() reports every file's owner
 
 
 class _Popen(subprocess.Popen):
-    def __init__(self, *args, start_new_session: bool = False, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, args, *more, start_new_session: bool = False, **kwargs) -> None:
+        if not isinstance(args, str | os.PathLike):
+            args = desktop.direct([os.fsdecode(arg) for arg in args])
+        super().__init__(args, *more, **kwargs)
         if isinstance(self.stdin, io.TextIOWrapper):
             self.stdin.reconfigure(newline="\n")
         if start_new_session:
@@ -112,6 +115,17 @@ class _Popen(subprocess.Popen):
 
 
 subprocess.Popen = _Popen
+
+
+def _execve(_program, argv, env) -> None:
+    """Windows would end this program and start the other as a stranger to whoever
+    waits for this one. So this one stays, and ends with it."""
+    child = subprocess.Popen(argv, env=env, start_new_session=True)
+    host.tie(child.pid)
+    os._exit(ctypes.c_int(child.wait()).value)
+
+
+os.execve = _execve
 
 
 # ── Waiting on a pipe ───────────────────────────────────────────────────

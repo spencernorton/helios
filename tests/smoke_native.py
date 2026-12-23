@@ -34,6 +34,14 @@ AGENT = """\
 # The stand-in for Claude Code.
 import json, os, subprocess, sys
 
+if "--version" in sys.argv:
+    sys.exit(print("2.1.300 (Claude Code)"))
+if "--help" in sys.argv:
+    sys.exit(print(FLAGS))
+# The last of the long values it is given: each has to arrive as it was sent.
+json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]
+
+
 def say(**record):
     print(json.dumps(record | {"session_id": SESSION}), flush=True)
 
@@ -212,27 +220,17 @@ def demo(home: Path) -> None:
 
 
 def stand_in(programs: Path) -> None:
-    programs.mkdir()
+    programs.mkdir(parents=True)
     helper = f"import time\nwhile True:\n open({str(programs / 'helper')!r}, 'w').close()\n time.sleep(.1)"
     agent = programs / "agent.py"
-    agent.write_text(f"{MODEL=}\n{ANSWER=}\n{SESSION=}\nHELPER={helper!r}\n{AGENT}", encoding="utf-8")
+    agent.write_text(f"{FLAGS=}\n{MODEL=}\n{ANSWER=}\n{SESSION=}\nHELPER={helper!r}\n{AGENT}", encoding="utf-8")
     if MAC:
         program = programs / "claude"
-        program.write_text(f'''#!/bin/sh
-case "$1" in
-  --version) echo "2.1.300 (Claude Code)";;
-  --help) echo "{FLAGS}";;
-  *) exec "{sys.executable}" "{agent}";;
-esac
-# {MODEL}
-''', encoding="utf-8")
+        program.write_text(f'#!/bin/sh\n# {MODEL}\nexec "{sys.executable}" "{agent}" "$@"\n', encoding="utf-8")
         program.chmod(0o755)
-    else:
-        (programs / "claude.cmd").write_text(f'''@rem {MODEL}
-@if "%~1"=="--version" echo 2.1.300 (Claude Code)& exit /b
-@if "%~1"=="--help" echo {FLAGS}& exit /b
-@"{sys.executable}" "{agent}"
-''', encoding="utf-8")
+    else:  # as npm installs one
+        (programs / "claude.cmd").write_text(
+            f'@rem {MODEL}\n@"{sys.executable}" "%~dp0{agent.name}" %*\n', encoding="utf-8")
 
 
 def isolate(root: Path, home: Path) -> None:

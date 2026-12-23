@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -56,6 +57,16 @@ def test_the_environment_tells_ours_from_not_ours():
     finally:
         proc.kill()
         proc.wait()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="npm installs a .cmd file only on Windows")
+def test_a_cmd_file_gets_every_argument_as_it_is(tmp_path):
+    (tmp_path / "say.py").write_text("import json, sys; print(json.dumps(sys.argv[1:]))")
+    agent = tmp_path / "agent.cmd"
+    agent.write_text(f'@"{sys.executable}" "%~dp0say.py" %*\n')
+    given = ["first\nsecond", '{"a": "b & c"}', '"&echo hello&"', "%PATH%", "^", "C:\\a b\\", ""]
+    said = subprocess.run([str(agent), *given], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(said.stdout) == given
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="npm installs a .cmd file only on Windows")

@@ -42,6 +42,7 @@ from helios.backend.transcript import iter_transcript
 from helios.backend.title_store import TitleStore, store  # noqa: F401
 from helios.backend.ui_state import store as ui_state_store
 from helios.backend.urlcheck import safe_http_url
+from helios.desktop import direct
 from helios.log import get_logger
 
 _log = get_logger("titlegen")
@@ -246,10 +247,11 @@ class TitleGenerator(GObject.Object):
             "--max-thinking-tokens", "0",
             "--max-budget-usd", f"{_CLAUDE_TITLE_MAX_BUDGET_USD:g}",
             "--permission-mode", "dontAsk",
-            "--allowed-tools", "",
+            # With "=", because GLib drops an empty argument on Windows.
+            "--allowed-tools=",
             "--no-session-persistence",
             "--session-id", gen_sid,
-            "--setting-sources", "",
+            "--setting-sources=",
             "--strict-mcp-config",
             "--mcp-config", '{"mcpServers":{}}',
             "--system-prompt", _SYSTEM_PROMPT,
@@ -272,8 +274,8 @@ class TitleGenerator(GObject.Object):
         launcher.set_cwd(str(_TITLEGEN_CWD))
 
         try:
-            proc = launcher.spawnv(argv)
-        except GLib.Error:
+            proc = launcher.spawnv(direct(argv))
+        except (GLib.Error, OSError):
             self._in_flight = ""
             GLib.idle_add(self._pump)
             return

@@ -78,7 +78,9 @@ class _Com:
     """A COM object. ``thing(5, "x")`` calls the function in place 5."""
 
     def __init__(self, pointer: int, *, keep: bool = False) -> None:
-        self.pointer = c_void_p(pointer)
+        # ctypes passes the second one. A call gets this object, not its pointer: it
+        # keeps the object until it is over, also one that was made for it.
+        self.pointer = self._as_parameter_ = c_void_p(pointer)
         if keep:  # borrowed from an event, which lets go of it afterwards
             self._function(1, c_ulong)(self.pointer)
 
@@ -300,7 +302,7 @@ class WebView(NativeWebView):
             newer = browser.newer(_ENVIRONMENT10)
             options = newer.thing(20)
             options(6, private)
-            newer(21, c_void_p(page.box), options.pointer, _handler(created))
+            newer(21, c_void_p(page.box), options, _handler(created))
 
         _with_browser(self._folder or str(GLib.get_user_cache_dir()) + "\\helios\\previews", create)
 
@@ -415,7 +417,7 @@ class WebView(NativeWebView):
         wait = args.thing(9)
 
         def ready() -> None:
-            args(4, child._page.web.pointer)
+            args(4, child._page.web)
             wait(3)
 
         child._when_ready(ready)
@@ -439,9 +441,9 @@ class WebView(NativeWebView):
             stream = _Com(_shlwapi.SHCreateMemStream(data, len(data)))
             browser = _browsers[self._folder]
             args(5, browser.thing(
-                4, stream.pointer, 404 if error is not None else 200,
+                4, stream, 404 if error is not None else 200,
                 "Not Found" if error is not None else "OK",
-                "" if error is not None else f"Content-Type: {mime}").pointer)
+                "" if error is not None else f"Content-Type: {mime}"))
             wait(3)
 
         serve(FileRequest(self, uri, answer))

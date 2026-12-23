@@ -340,7 +340,11 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
             resume_thread_id=self._acc.thread_id,
             effort=self._effort,
         )
-        argv, using_setsid = own_session_argv(argv)
+        try:
+            argv, using_setsid = own_session_argv(argv)
+        except OSError as exc:  # Windows: see desktop.direct
+            self.emit("error", f"Failed to spawn codex: {exc}")
+            return MessageDelivery("rejected")
         self._own_group = False
         self._process_group_id = None
 
