@@ -14,7 +14,7 @@ except ValueError:
     pytest.skip("GtkSource 5 unavailable", allow_module_level=True)
 
 from helios import main_window as main_window_module  # noqa: E402
-from helios.backend.agent_activity import AgentActivityModel  # noqa: E402
+from helios.backend.agent_activity import AgentActivityModel, AgentActivityScope  # noqa: E402
 from helios.main_window import MainWindow  # noqa: E402
 
 
@@ -237,3 +237,30 @@ def test_an_unowned_snapshot_clears_the_dock(monkeypatch) -> None:
     MainWindow._on_native_agents_updated(window, driver, driver.snapshot)
 
     assert dock.snapshots[-1].activities == ()
+
+
+@pytest.mark.parametrize(("provider", "still_there"), [
+    ("claude", True), ("claude", False), ("muse", True), ("muse", False)])
+def test_words_for_an_agent_are_sent_or_kept(monkeypatch, provider, still_there) -> None:
+    driver = types.SimpleNamespace()
+    if provider == "claude":
+        driver.relay_to_agent = lambda actor_id, text: f"{actor_id}: {text}" if still_there else ""
+    else:
+        driver.message_agent = lambda actor_id, text: still_there
+    window, _dock = _window(driver)
+    did: list = []
+    window._driver, window._composer = driver, object()
+    scope = AgentActivityScope("anthropic", "work", "turn", "root")
+    window._agent_activity.begin_scope(scope)
+    window._agent_activity.observe(scope, {"a1": {"status": "working", "name": "Explorer"}})
+    window._on_composer_send = lambda _composer, text: did.append(("sent", text))
+    window._transcript = types.SimpleNamespace(append_notice=lambda title, text, _kind, role: did.append((title, text, role)))
+    window._restore_blocked_execution_send = lambda text: did.append(("kept", text))
+    window._toast = lambda *_args: None
+    monkeypatch.setattr(
+        main_window_module, "ask_agent_message", lambda _parent, _name, _note, send: send("Skip the tests"))
+    MainWindow._on_agent_message_requested(window, "a1")
+    assert did == [
+        ("kept", "Skip the tests") if not still_there
+        else ("sent", "a1: Skip the tests") if provider == "claude"
+        else ("Message to Explorer", "Skip the tests", "user")]

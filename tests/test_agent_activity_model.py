@@ -367,3 +367,23 @@ def test_a_hand_built_activity_reports_no_duration_rather_than_a_wrong_one() -> 
         ordinal=1,
     )
     assert activity.elapsed(9_999_999.0) == 0.0
+
+
+def test_an_agent_that_works_across_turns_keeps_its_clock() -> None:
+    model, scope, clock = _model_with_clock()
+    model.observe(scope, {"child": {"status": "running"}})
+    clock.advance(30)
+    model.begin_scope(_scope("turn-two"))
+    activity = model.observe(_scope("turn-two"), {"child": {"status": "running"}}).activities[0]
+    assert activity.elapsed(clock.now) == 30
+    # Work that a later turn gives it is timed by itself.
+    model.observe(_scope("turn-two"), {"child": {"status": "completed"}})
+    model.begin_scope(_scope("turn-three"))
+    clock.advance(600)
+    activity = model.observe(_scope("turn-three"), {"child": {"status": "running"}}).activities[0]
+    assert activity.elapsed(clock.now) == 0
+    # Another conversation starts over.
+    model.reset()
+    model.begin_scope(scope)
+    activity = model.observe(scope, {"child": {"status": "running"}}).activities[0]
+    assert activity.elapsed(clock.now) == 0

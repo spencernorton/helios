@@ -396,8 +396,14 @@ is unavailable for it.
 
 **The Agent Dock.** When the active provider reports subagents for the
 current turn, a dock appears in the conversation with one node per agent —
-what it is doing, which one needs you — and, in Claude chats, a stop button
-per agent that stops that subagent without interrupting the session.
+what it is doing, which one needs you — and, in Claude and Muse chats, a
+stop button per agent that stops that subagent without interrupting the
+session. The message button next to it writes to one agent while it works.
+Muse hands your words over itself. Claude Code has no direct way for an app
+to do that, so Helios asks Claude to pass them on, which shows as a message
+of yours. For Claude the button is there only while the agent runs in the
+background: Claude waits for any other agent and could not pass them on in
+time.
 
 ## Keyboard shortcuts
 

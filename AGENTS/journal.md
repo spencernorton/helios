@@ -1,5 +1,15 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Write to one running subagent
+
+- Add a message button to the Agent Dock, next to the stop button. Muse takes the words with `subagent/sendMessage`. Claude Code answers its own request for this only to Anthropic's app, so Helios asks Claude to pass the words on with its `SendMessage` tool, as a visible message of the user's. A background agent reads it before its next step.
+- Show the button only where the message arrives in time: for a running Muse agent, and for a Claude agent in the background that accepts messages. Claude waits for a foreground agent, so it would pass the words on after the agent's report. GPT's own subagents are off in Helios.
+- Keep Claude's background agents on the dock, with their clocks, when the user writes again. The dock forgot them with every new message although they went on working.
+- Leave shell commands out of the dock. Claude Code 2.1.355 sends `task_started` for any command that runs for a few seconds, also inside a subagent, and each one showed up as an agent.
+- Show a Muse agent as complete when it has answered (`controlStatus: resultReady`). Muse keeps its item `inProgress` for more work, so a finished agent stayed *Working* and counted as background work. An agent that gets more work after its answer is a new row.
+- If the agent finishes while the user still writes, the words go to the composer.
+- Checked live in the complete window with Claude Code 2.1.355 and Muse Code 1.4.6: an agent that was told to answer *apple* got the message and answered *banana*.
+
 ## 2026-12-22 — Ask before GPT uses an MCP tool
 
 - Show the approval dialog when GPT wants to use an MCP tool that can change something. Codex asks for that with `mcpServer/elicitation/request`, and Helios declined every one of those without a word. GPT was told *user rejected MCP tool call*, so outside Bypass such tools never ran.

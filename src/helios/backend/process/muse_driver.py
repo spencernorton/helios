@@ -1241,11 +1241,17 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
                     "message": fallback[:500]})
 
     def _on_agent_item(self, item: dict, *, kind: str, status: str, terminal: bool) -> None:
-        item_id = str(item.get("itemId") or "")
+        item_id, control = str(item.get("itemId") or ""), item.get("controlStatus")
+        while f"{item_id}+" in self._agents:
+            item_id += "+"
+        if control == "running" and self._agents.get(item_id, {}).get("status") == "complete":
+            item_id += "+"  # the parent gave an agent that had answered more work: a new row
         if terminal or status not in ("", "inProgress"):
             mapped = {"completed": "complete", "failed": "error",
                       "cancelled": "stopped", "rejected": "error",
                       "timedOut": "error"}.get(status, status or "complete")
+        elif control in ("resultReady", "closing", "closed"):
+            mapped = "complete"  # it has answered, and Muse keeps the item open for more work
         elif item_id in self._agents:
             mapped = "working"  # an update after first sight is observed output
         else:
@@ -1262,6 +1268,8 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
             "task_id": str(item.get("subagentId") or item.get("workflowRunId")
                            or previous.get("task_id") or item_id),
         }
+        if kind == "subagent" and (item.get("subagentId") or previous.get("takes_messages")):
+            self._agents[item_id]["takes_messages"] = True
         children = item.get("children")
         if kind == "workflow" and isinstance(children, list):
             for child in children:
@@ -1786,6 +1794,15 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
                 group_token=group_token,
                 descendants=target.descendants,
             )
+
+    def message_agent(self, actor_id: str, text: str) -> bool:
+        """Send the user's words to one running subagent. It reads them before its next step."""
+        agent = self._agents.get(actor_id) or {}
+        if not agent.get("takes_messages") or agent["status"] not in ("starting", "working"):
+            return False
+        return self._send("subagent/sendMessage", {
+            "commandId": uuid7(), "sessionId": self._session_id,
+            "subagentId": agent["task_id"], "body": text})
 
     def stop_task(self, actor_id: str) -> bool:
         """Stop one observed subagent/workflow actor, when Muse exposes it."""

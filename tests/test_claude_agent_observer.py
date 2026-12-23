@@ -324,3 +324,63 @@ def test_a_foreground_tool_result_still_closes_a_plain_actor() -> None:
     )
 
     assert drv.observed_agent_snapshot()["toolu_1"]["status"] == "complete"
+
+
+def _in_background(drv, *task_ids: str, accepts_messages: bool = True) -> None:
+    drv._dispatch_record({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+        {"task_id": task_id, "task_type": "local_agent", "accepts_messages": accepts_messages}
+        for task_id in task_ids]})
+
+
+def _start_task(drv, task_id: str, actor_id: str, **more) -> None:
+    drv._note_task_record("task_started", {
+        "task_id": task_id, "tool_use_id": actor_id, "task_type": "local_agent", "description": "Find it", **more})
+
+
+def test_a_shell_command_is_no_agent() -> None:
+    """Any command that runs for a few seconds sends task_started, also one of a child."""
+    drv = _driver()
+    _start_task(drv, "b1", "toolu_1", task_type="local_bash")
+    drv._note_task_record("task_notification", {"task_id": "b1", "tool_use_id": "toolu_1", "status": "completed"})
+    assert drv.observed_agent_snapshot() == {}
+
+
+def test_a_background_agent_stays_when_the_user_writes_again() -> None:
+    drv = _driver()
+    _in_background(drv, "runs", "done")
+    for task_id, actor_id in (("runs", "toolu_1"), ("done", "toolu_2"), ("foreground", "toolu_3")):
+        _start_task(drv, task_id, actor_id)
+    drv._note_task_record("task_notification", {"tool_use_id": "toolu_2", "status": "completed"})
+    seen = _emissions(drv)
+    drv._reset_observed_agents("msg_2")
+    assert list(drv.observed_agent_snapshot()) == ["toolu_1"] and list(seen[-1]) == ["toolu_1"]
+    # Its launch result is no end, and its own notification still is.
+    drv._note_delegation_results(Turn(role="user", tool_results=[ToolResult(tool_use_id="toolu_1", content="ok")]))
+    assert drv.observed_agent_snapshot()["toolu_1"]["status"] == "working"
+    drv._note_task_record("task_notification", {"tool_use_id": "toolu_1", "status": "completed"})
+    assert drv.observed_agent_snapshot()["toolu_1"]["status"] == "complete"
+
+
+def test_claude_passes_a_message_on_to_a_background_agent() -> None:
+    drv = _driver()
+    _start_task(drv, "a1", "toolu_1")
+    assert not drv.relay_to_agent("toolu_1", "Skip the tests")  # Claude waits for it
+    seen = _emissions(drv)
+    _in_background(drv, "a1")
+    assert seen[-1]["toolu_1"]["takes_messages"] is True
+    message = drv.relay_to_agent("toolu_1", "Skip the tests")
+    assert '"Find it" (agent ID a1)' in message and message.endswith("\n\nSkip the tests")
+    _in_background(drv, "a1", accepts_messages=False)
+    assert not drv.relay_to_agent("toolu_1", "Skip the tests")
+    _in_background(drv, "a1")
+    assert drv.relay_to_agent("toolu_1", "Skip the tests")
+    drv._note_task_record("task_notification", {"tool_use_id": "toolu_1", "status": "completed"})
+    assert not drv.relay_to_agent("toolu_1", "Skip the tests")
+    assert not drv.relay_to_agent("unknown", "Skip the tests")
+
+
+def test_a_background_agent_that_takes_no_messages_gets_no_flag() -> None:
+    drv = _driver()
+    _in_background(drv, "a1", accepts_messages=False)
+    _start_task(drv, "a1", "toolu_1")
+    assert "takes_messages" not in drv.observed_agent_snapshot()["toolu_1"]

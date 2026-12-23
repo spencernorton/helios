@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import time
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
 from helios.backend.agent_activity import (
     TERMINAL_AGENT_STATUSES,
@@ -121,8 +123,10 @@ def _compact_tokens(count: int) -> str:
 class AgentDock(Gtk.Revealer):
     """Compact, expandable dock kept separate from primary session navigation."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_message: Callable[[str], None] | None = None) -> None:
         super().__init__()
+        #: Called with an actor id when the user wants to write to that one agent.
+        self._on_message = on_message
         #: Called with an actor id when the user asks to stop that one agent.
         self._on_stop: object = None
         self.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -484,13 +488,13 @@ class AgentDock(Gtk.Revealer):
             heading.add_css_class("helios-agent-group-heading")
             self._details.append(heading)
             for activity in activities:
-                row = _AgentDetailRow(activity, on_stop=self._on_stop)
+                row = _AgentDetailRow(activity, on_stop=self._on_stop, on_message=self._on_message)
                 self._rows.append(row)
                 self._details.append(row)
 
 
 class _AgentDetailRow(Gtk.Box):
-    def __init__(self, activity: AgentActivity, on_stop: object = None) -> None:
+    def __init__(self, activity: AgentActivity, on_stop: object = None, on_message: object = None) -> None:
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.add_css_class("helios-agent-detail-row")
         self.add_css_class(f"helios-agent-detail-{activity.status.value}")
@@ -535,26 +539,24 @@ class _AgentDetailRow(Gtk.Box):
         self._elapsed.set_visible(False)
         status_box.append(self._elapsed)
         self.append(status_box)
-        if callable(on_stop) and activity.status not in TERMINAL_AGENT_STATUSES:
-            # Per-agent stop (2026-09-02 audit, gap 9). Only a live actor gets
-            # one, and only when the provider can honour it — the window
-            # installs the handler for drivers that implement stop_task.
-            stop = Gtk.Button.new_from_icon_name("media-playback-stop-symbolic")
-            stop.add_css_class("flat")
-            stop.add_css_class("circular")
-            stop.add_css_class("helios-agent-stop")
-            stop.set_valign(Gtk.Align.CENTER)
-            stop.set_tooltip_text(f"Stop {activity.name}")
-            stop.update_property(
-                [Gtk.AccessibleProperty.LABEL],
-                [f"Stop {activity.name}"],
-            )
-            stop.connect(
-                "clicked",
-                lambda *_args, actor_id=activity.actor_id: on_stop(actor_id),
-            )
-            self.append(stop)
+        if activity.status not in TERMINAL_AGENT_STATUSES:
+            # Only for a live actor, and only what its provider can honour. The
+            # window installs the stop handler for drivers that have stop_task.
+            if callable(on_message) and activity.takes_messages:
+                self._add_action("chat-message-new-symbolic", f"Message {activity.name}", on_message)
+            if callable(on_stop):
+                self._add_action("media-playback-stop-symbolic", f"Stop {activity.name}", on_stop)
         self.refresh_elapsed(time.monotonic())
+
+    def _add_action(self, icon: str, label: str, handler: Callable[[str], None]) -> None:
+        button = Gtk.Button.new_from_icon_name(icon)
+        for css_class in ("flat", "circular", "helios-agent-action"):
+            button.add_css_class(css_class)
+        button.set_valign(Gtk.Align.CENTER)
+        button.set_tooltip_text(label)
+        button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        button.connect("clicked", lambda _button, actor_id: handler(actor_id), self.activity.actor_id)
+        self.append(button)
 
     def refresh_elapsed(self, now: float) -> None:
         """Re-read the clock. Called on the dock's tick, not on a provider
@@ -571,6 +573,27 @@ class _AgentDetailRow(Gtk.Box):
             else "Observed for this long, still running"
         )
         self._elapsed.set_visible(True)
+
+
+def ask_agent_message(
+    parent: Gtk.Widget, name: str, note: str, on_send: Callable[[str], None]
+) -> Adw.AlertDialog:
+    """Ask for a line of text for one running agent. ``note`` says how it gets there."""
+    dialog = Adw.AlertDialog(heading=f"Message to {name}", body=note)
+    dialog.add_response("cancel", "Cancel")
+    dialog.add_response("send", "Send")
+    dialog.set_response_appearance("send", Adw.ResponseAppearance.SUGGESTED)
+    dialog.set_response_enabled("send", False)
+    dialog.set_default_response("send")
+    dialog.set_close_response("cancel")
+    entry = Gtk.Entry(activates_default=True, width_chars=44, placeholder_text="What should it know or do?")
+    entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Message to {name}"])
+    entry.connect("changed", lambda _e: dialog.set_response_enabled("send", bool(entry.get_text().strip())))
+    dialog.set_extra_child(entry)
+    dialog.connect("response", lambda _d, answer: on_send(entry.get_text().strip()) if answer == "send" else None)
+    dialog.present(parent)
+    entry.grab_focus()
+    return dialog
 
 
 def _summary_tooltip(snapshot: AgentActivitySnapshot, now: float) -> str:
