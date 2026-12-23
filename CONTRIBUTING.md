@@ -109,8 +109,8 @@ with isolated state, never against your live desktop session or your real
 sudo apt install xvfb xauth dbus
 (
   export HOME="$(mktemp -d)"
-  export HELIOS_STATE_DIR="$HOME/.helios" TANDEM_STATE_DIR="$HOME/.tandem" GDK_BACKEND=x11
-  mkdir -p "$HELIOS_STATE_DIR" "$TANDEM_STATE_DIR"
+  export HELIOS_STATE_DIR="$HOME/.helios" GDK_BACKEND=x11
+  mkdir -p "$HELIOS_STATE_DIR"
   xvfb-run -a dbus-run-session -- python3 -c 'import gi; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk; assert Gtk.init_check(), "GTK display initialization failed"'
   xvfb-run -a dbus-run-session -- python3 -m pytest -p no:cacheprovider
 )

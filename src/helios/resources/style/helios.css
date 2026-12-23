@@ -20,8 +20,8 @@
  * the system while anything pinned stays put. That is not hypothetical — the
  * old `@define-color helios-accent #cc6e48` (warm terracotta) agreed with the
  * system accent only on Ubuntu's default orange, which is what every clean test
- * box and CI runner shows. On a desktop set to purple the mission-quota marker
- * was the one orange thing on screen. Semantic colors (@success_color,
+ * box and CI runner shows. On a desktop set to purple a marker pinned to it was
+ * the one orange thing on screen. Semantic colors (@success_color,
  * @warning_color, @error_color) and the deliberately-fixed alarm colors below
  * are the exception: those must NOT track the accent. */
 
@@ -147,10 +147,10 @@ window.helios-glass .helios-session-column:backdrop {
    one. It needs saying explicitly for the same reason the desktop layer
    declares `.sidebar` explicitly — Adw.OverlaySplitView does not fill its own
    sidebar, so without this the pane is whatever its pages happen to paint.
-   That was the bug: Plan/Context/Missions each carried a fill, the shared
-   scratchpad did not, and the view switcher above all four never did, so the
-   switcher tabs and the whole Shared page sat on the bare desktop and were
-   measurably unreadable (alpha 0 at y=5..60 in every page render). */
+   That was the bug: some pages carried a fill, one did not, and the view
+   switcher above them never did, so the switcher tabs and that whole page sat
+   on the bare desktop and were measurably unreadable (alpha 0 at y=5..60 in
+   every page render). */
 window.helios-glass .helios-context-column {
     box-shadow:
         inset 0 1px 0 0 alpha(#ffffff, 0.10),
@@ -165,8 +165,7 @@ window.helios-glass .helios-context-column:backdrop {
    otherwise the column's `:backdrop` clear is covered up and this pane alone
    stays solid when the window is not focused. Same rule, same reason, as
    `.helios-session-list` above. */
-window.helios-glass .helios-context-column .helios-context,
-window.helios-glass .helios-context-column .helios-mission-pane {
+window.helios-glass .helios-context-column .helios-context {
     background-color: transparent;
 }
 
@@ -271,101 +270,6 @@ window.helios-windows windowcontrols.end > button.close:active {
    title size reads slightly large at 280px wide. */
 .helios-context-memory-banner {
     font-size: 10pt;
-}
-
-
-/* ── Missions pane ────────────────────────────────────────────── */
-
-.helios-mission-pane {
-    background-color: @sidebar_bg_color;
-}
-
-.helios-mission-goal {
-    font-weight: bold;
-}
-
-.helios-mission-gate-banner {
-    border-radius: 8px;
-    padding: 10px;
-    background-color: alpha(@warning_color, 0.12);
-}
-
-.helios-mission-phase {
-    border-radius: 8px;
-    padding: 8px;
-}
-
-.helios-mission-marker {
-    min-width: 12px;
-    min-height: 12px;
-    border-radius: 100%;
-    background-color: alpha(@view_fg_color, 0.24);
-}
-
-/* Reuse the same semantic-color tiers as the session status dots
- * (helios-status-dot, above) so "done"/"running"/"failed" read consistently
- * across the whole app rather than inventing a second palette. */
-.helios-mission-marker-done {
-    background-color: @success_color;
-}
-
-.helios-mission-marker-running {
-    background-color: @helios_working;
-    box-shadow: 0 0 8px alpha(@helios_working, 0.55);
-    animation: helios-dot-blink-working 1800ms steps(36) infinite;
-}
-
-.helios-mission-marker-gated {
-    background-color: @warning_color;
-}
-
-.helios-mission-marker-failed {
-    background-color: @error_color;
-}
-
-/* Quota stops (G3: status=failed + note "quota: ...") are distinct from a
- * real failure — resumable, not broken — so they get the accent rather than
- * sharing the error red. @accent_color, not a pinned brand color: this marker
- * is a bare Gtk.Box with no text, so it takes the same solid-fill treatment as
- * its @success_color / @warning_color / @error_color siblings above and follows
- * the user's system accent with them. */
-.helios-mission-marker-quota {
-    background-color: @accent_color;
-}
-
-.helios-mission-marker-pending,
-.helios-mission-marker-aborted {
-    background-color: alpha(@view_fg_color, 0.25);
-}
-
-.helios-mission-badge-gate {
-    border-radius: 6px;
-    padding: 0px 6px;
-    background-color: alpha(@warning_color, 0.18);
-}
-
-.helios-mission-slice {
-    border-radius: 8px;
-    padding: 7px 8px;
-    background-color: alpha(@view_fg_color, 0.035);
-}
-
-.helios-mission-verdict-clean {
-    color: @success_color;
-}
-
-.helios-mission-verdict-findings {
-    color: @warning_color;
-}
-
-.helios-mission-verdict-escalate {
-    color: @error_color;
-    font-weight: bold;
-}
-
-.helios-mission-artifact-chip {
-    font-size: 8.5pt;
-    padding: 2px 8px;
 }
 
 
@@ -1041,12 +945,12 @@ window.helios-windows windowcontrols.end > button.close:active {
 }
 
 /* RUNNING — the child has actually emitted content under its parent tool_use
-   id. Same @helios_working as the session dots and the mission markers: this
-   is the same fact ("something is working") and the app states it in one
-   colour. The other four node states already sourced from the semantic
-   palette; only this one was on @accent_color, which meant a fan-out's live
-   agents changed hue with the user's system accent while every other
-   working-indicator in the window did not. */
+   id. Same @helios_working as the session dots: this is the same fact
+   ("something is working") and the app states it in one colour. The other four
+   node states already sourced from the semantic palette; only this one was on
+   @accent_color, which meant a fan-out's live agents changed hue with the
+   user's system accent while every other working-indicator in the window did
+   not. */
 .helios-agent-node.helios-agent-running {
     background-color: @helios_working;
 }

@@ -178,7 +178,7 @@ def test_reduced_motion_kills_animation_before_any_per_class_rule() -> None:
     assert blanket, (
         "no blanket `.helios-window.reduced-motion * { animation: none; }` — "
         "without it every new @keyframes needs a matching opt-out by hand, "
-        "which is how .helios-mission-marker-running kept its glow."
+        "which is how a running marker once kept its glow."
     )
     restores = [
         m.start()
@@ -261,8 +261,8 @@ def test_every_styled_helios_class_has_a_python_caller() -> None:
     """The invariant both halves of T-2 violated.
 
     Prefix-aware because the widgets compose class names at runtime
-    (`f"helios-mission-marker-{status_key}"`), so a literal-only scan reports
-    ~30 live classes as dead. Prefix matching removes those without weakening
+    (`f"helios-notice-{kind}"`), so a literal-only scan reports live classes
+    as dead. Prefix matching removes those without weakening
     the check: neither `.helios-project-row` nor `.helios-context-levelbar`
     had a literal *or* a prefix, which is exactly why both were deletable.
     """

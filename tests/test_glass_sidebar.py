@@ -79,12 +79,6 @@ def test_no_pinned_brand_accent_remains() -> None:
     assert "@helios-accent" not in RULES
 
 
-def test_the_quota_marker_follows_the_accent() -> None:
-    rule = re.search(r"\.helios-mission-marker-quota\s*\{([^}]*)\}", RULES, re.S)
-    assert rule, "quota marker rule missing"
-    assert "@accent_color" in rule.group(1)
-
-
 def test_the_default_sidebar_is_still_opaque() -> None:
     """The invariant that actually protects people who never enabled this.
 
@@ -366,12 +360,10 @@ def test_the_glass_keeps_its_edge_cues() -> None:
 def test_every_right_pane_page_sits_on_a_painted_column() -> None:
     """The bug: three of four pages painted, the fourth and the switcher did not.
 
-    `.helios-plan-pane`, `.helios-context` and `.helios-mission-pane` each
-    carried their own `@sidebar_bg_color`; `.helios-shared-pane` never did, and
-    `Adw.ViewSwitcher` above all four paints nothing at all. Under glass that
-    left the switcher strip and the whole Shared page at alpha 0 straight onto
-    the desktop — measured 0 in every rendered page at y=5..20, and down to
-    y=60 on Shared.
+    Three pages carried their own `@sidebar_bg_color`; the fourth never did, and
+    `Adw.ViewSwitcher` above them paints nothing at all. Under glass that left
+    the switcher strip and that whole page at alpha 0 straight onto the desktop —
+    measured 0 in every rendered page at y=5..20, and down to y=60 on the fourth.
 
     So the fill has to live on the CONTAINER, and this asserts the container is
     what carries it, not any individual page. A future fifth page inherits it.
@@ -409,8 +401,7 @@ def test_the_right_pane_pages_do_not_double_paint_the_column() -> None:
         "the pages inside the right pane must be cleared under glass, or the "
         "column's :backdrop state never shows"
     )
-    for page in (".helios-context", ".helios-mission-pane"):
-        assert page in cleared.group(1), f"{page} still paints over the column"
+    assert ".helios-context" in cleared.group(1), "the page still paints over the column"
 
 
 def test_window_alpha_matches_the_os_glass_token() -> None:

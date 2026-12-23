@@ -324,14 +324,14 @@ frame pointing at an innocent `super().__init__()` of some later widget
 (Helios saw it at `ActivityIndicator` construction). Invisible in
 gi-less CI (`python:3.13-slim`), fatal locally.
 
-**Cause.** A "is this module import-clean?" test tried to prove `mission_store`
+**Cause.** A "is this module import-clean?" test tried to prove a backend module
 has no GTK dependency by wiping `gi` from `sys.modules` and re-importing:
 
 ```python
 for mod in list(sys.modules):
     if mod == "gi" or mod.startswith("gi."):
         del sys.modules[mod]          # ← the landmine
-import helios.backend.mission_store
+import helios.backend.rich_chat
 assert "gi" not in sys.modules
 ```
 
@@ -347,21 +347,21 @@ the live interpreter — this also reproduces the CI (slim) condition exactly:
 ```python
 result = subprocess.run(
     [sys.executable, "-c",
-     "import sys, helios.backend.mission_store as m; "
+     "import sys, helios.backend.rich_chat as m; "
      "assert not [x for x in sys.modules if x=='gi' or x.startswith('gi.')]"],
     env={**os.environ, "PYTHONPATH": str(SRC)}, capture_output=True, text=True)
 assert result.returncode == 0, result.stderr
 ```
 
-**Where Helios hit this:** `tests/test_mission_store.py::test_no_gi_import`
-(H0.2). It poisoned every later GTK test in the same process; the crash moved
-around because it only shows at the next `gi` allocation.
+**Where Helios hit this:** an import test of a module that is gone since. It
+poisoned every later GTK test in the same process; the crash moved around
+because it only shows at the next `gi` allocation. The safe form is
+`tests/test_rich_chat.py::test_rich_chat_module_imports_no_gi`.
 
 **Running the GTK slice safely on a developer desktop:** the real desktop's `gi`/GTK stack
 is process-global too, so drive it under an isolated display and HOME —
-`HOME=$(mktemp -d) HELIOS_STATE_DIR=$HOME/.helios TANDEM_STATE_DIR=$HOME/.tandem
-xvfb-run -a python3 -m pytest -q` — never against the live Wayland session or
-`~/.helios`.
+`HOME=$(mktemp -d) HELIOS_STATE_DIR=$HOME/.helios xvfb-run -a python3 -m pytest
+-q` — never against the live Wayland session or `~/.helios`.
 
 ---
 

@@ -472,7 +472,7 @@ for new chats and default working directory (each saved as soon as you
 choose it). A saved default whose provider's models have not loaded yet stays
 listed as a placeholder row until they do. *Appearance* — colour scheme (auto, light, dark) and a
 translucent sessions sidebar. *Behavior* — notifications when a background
-session finishes or a tandem mission is gated, the four-choice title backend
+session finishes, the four-choice title backend
 (First message is the default), and other machines' sessions. Optional
 Ollama server/model edits are persisted by *Save and check*.
 *Diagnostics* — the log file.
@@ -518,7 +518,6 @@ rewritten whole on every change, so edit it only while Helios is closed.
 | Appearance → Theme | `color_scheme` | `auto` · `light` · `dark` |
 | Appearance → Translucent sessions sidebar | `glass_sidebar` | `true` · `false` |
 | Behavior → Notify when a background session finishes | `notify_on_finish` | `true` (default) · `false` |
-| Behavior → Notify when a tandem mission is gated | `notify_on_mission_gate` | `true` (default) · `false` |
 | Behavior → Title Generation Backend | `title_backend` | `first_message` (default, no model) · `ollama` · `builtin` · `claude`; unknown values make no model call |
 | Behavior → Built-in Model | `builtin_title_model` | `qwen2.5-0.5b` (default) · `llama-3.2-1b` · `phi-3-mini`; requires installed `llama-cli` |
 | Behavior → Ollama server URL | `ollama_url` | default `http://localhost:11434`; URLs ending in `/v1` use OpenAI-compatible `/v1/models` and `/v1/chat/completions` |
@@ -542,25 +541,23 @@ Paths written as `~/.helios` are the default app-state location. A configured `H
 |---|---|
 | `HELIOS_CLAUDE_BINARY` | Path of the `claude` binary to use, ahead of `PATH`; must be an executable file, otherwise it is silently skipped |
 | `HELIOS_CODEX_BINARY` | Path of the `codex` binary, ahead of `PATH` and `~/.local/bin/codex` |
-| `HELIOS_STATE_DIR` | Helios app-state root (default `~/.helios`), including UI settings, keys/catalogues, title/project caches, archives, backups, media, browser state, managed worktrees, checkpoints, goals and Work data. Native provider stores, Claude projects/memory, tandem state and the title-generation working cache can remain elsewhere; this variable alone does not isolate a demonstration environment |
+| `HELIOS_STATE_DIR` | Helios app-state root (default `~/.helios`), including UI settings, keys/catalogues, title/project caches, archives, backups, media, browser state, managed worktrees, checkpoints, goals and Work data. Native provider stores, Claude projects/memory and the title-generation working cache can remain elsewhere; this variable alone does not isolate a demonstration environment |
 | `HELIOS_DEBUG` | Any non-empty value: everything at DEBUG, including the Claude driver's spawn argv, the type of every record the CLI emits, its stderr and its exit code; overrides `HELIOS_LOG_LEVEL` |
 | `HELIOS_LOG_LEVEL` | Python logging level name (`DEBUG` … `CRITICAL`); default `INFO`; an unknown name is treated as `INFO`. `WARNING` quiets startup |
 | `HELIOS_CODEX_TRANSPORT` | Leave unset; `exec` refuses every GPT chat |
 | `HELIOS_SESSION_POOL` | Root of an optional read-only session pool shared between machines (default `~/.local/share/helios/session-pool`); ignored when the path does not exist |
 | `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service that *Hand off* can write to |
 | `HELIOS_TITLE_API_KEY`, `HELIOS_TITLE_API_KEY_HEADER` | Optional API key and header name for authenticated local `/v1` title servers (or `0600` `~/.helios/title-auth.json`) |
-| `HELIOS_TANDEM_BINARY` | Path of the optional `tandem` binary for the Missions pane |
 | `CLAUDE_HOME` | Where Claude Code transcripts are read (default `~/.claude`) |
 | `XDG_DATA_HOME` | Tool inventories cached under `<dir>/helios/` (default `~/.local/share`) |
 | `XDG_CONFIG_HOME` | Optional extra instructions: every `*.md` file in `<dir>/helios/system-prompt.d/` (default `~/.config`), in name order, is added to every session's instructions; refreshed dynamically when preparing prompts |
-| `TANDEM_STATE_DIR` | Tandem mission state for the Missions pane (default `~/.tandem`) |
 | `TERMINAL` | Terminal emulator for the Settings → Accounts *Sign in…*, *Sign out* and *Switch account…* buttons (else the first of `x-terminal-emulator`, `gnome-terminal`, `kgx`, `konsole`, `tilix`, `kitty`, `alacritty`, `foot`, `xterm`) |
 
 A desktop launch does not read `~/.bashrc`; set these on the desktop entry's
 `Exec=` line (`Exec=env HELIOS_CLAUDE_BINARY=/path/to/claude helios`).
 `HELIOS_DEBUG`, `HELIOS_LOG_LEVEL`, `HELIOS_CLAUDE_BINARY`,
-`HELIOS_CODEX_BINARY`, `HELIOS_CODEX_TRANSPORT`,
-`HELIOS_TANDEM_BINARY` and the two `HELIOS_SCRATCHPAD_*` variables are
+`HELIOS_CODEX_BINARY`, `HELIOS_CODEX_TRANSPORT`
+and the two `HELIOS_SCRATCHPAD_*` variables are
 stripped from the agents' own environment;
 `HELIOS_STATE_DIR` and `HELIOS_SESSION_POOL` pass through.
 

@@ -29,7 +29,6 @@ from helios.widgets.chat_toolbar import ChatToolbar  # noqa: E402
 from helios.widgets.context_pane import ContextPane  # noqa: E402
 from helios.widgets.goal_strip import GoalStrip  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble  # noqa: E402
-from helios.widgets.mission_pane import MissionPane  # noqa: E402
 from helios.widgets.search_dialog import SearchDialog  # noqa: E402
 from helios.widgets.session_list import SessionList  # noqa: E402
 from helios.widgets.transcript_view import TranscriptView  # noqa: E402
@@ -345,7 +344,7 @@ def test_chat_toolbar_shutdown_cancels_hover_and_meter_sources(monkeypatch):
 def test_context_pane_shutdown_cancels_memory_monitor_and_debounce(tmp_path):
     """ContextPane.shutdown() must remove any pending memory-dir debounce
     timer and cancel the file monitor so neither fires against the
-    finalizing tree — same contract as MissionPane's monitors below.
+    finalizing tree.
 
     (The old async preview-idle path this test used to guard is gone: every
     existing file — CLAUDE.md, MEMORY.md, individual memory files — now
@@ -482,23 +481,3 @@ def test_message_bubble_shutdown_cancels_batched_activity_idle(monkeypatch):
     monkeypatch.setattr(expander, "get_child", boom)
     bubble_module._on_activity_group_expanded(expander, None, turn)
     bubble_module._cancel_on_collapse(expander, None)
-
-
-def test_mission_pane_shutdown_cancels_timer_and_monitors(monkeypatch, tmp_path):
-    """MissionPane.shutdown() must remove any pending debounce timer and
-    cancel both file monitors so neither fires against the finalizing tree."""
-    monkeypatch.setenv("TANDEM_STATE_DIR", str(tmp_path / ".tandem"))
-    (tmp_path / ".tandem" / "missions").mkdir(parents=True)
-
-    pane = MissionPane()
-    assert pane._missions_monitor is not None
-    # Simulate a debounce scheduled by a monitor callback.
-    pane._debounce_id = GLib.timeout_add(100_000, lambda: False)
-
-    pane.shutdown()
-    assert pane._destroyed is True
-    assert pane._debounce_id == 0
-    assert pane._missions_monitor is None
-    assert pane._mission_monitor is None
-    # Idempotent.
-    pane.shutdown()
