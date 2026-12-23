@@ -43,6 +43,11 @@ from helios.webkit import load as _load_webkit  # noqa: E402
 
 _log = get_logger("browser")
 
+MISSING_ENGINE = (
+    "The browser pane needs Microsoft's WebView2 Runtime. Install it and restart Helios." if WINDOWS
+    else "The browser pane could not start." if MAC
+    else "The browser pane needs gir1.2-webkit-6.0. Install it and restart Helios."
+)
 ALLOWED_HOSTS_KEY = "browser_allowed_hosts"
 _LOAD_TIMEOUT_MS = 20_000
 # Below the MCP server's own timeout, so a wedged page still gets an answer.
@@ -530,7 +535,7 @@ class BrowserPane(Gtk.Box):
             page = Adw.StatusPage(
                 icon_name="web-browser-symbolic",
                 title="Browser unavailable",
-                description="Install gir1.2-webkit-6.0 and restart Helios.",
+                description=MISSING_ENGINE,
             )
             page.set_vexpand(True)
             self.append(page)
@@ -714,7 +719,7 @@ class BrowserPane(Gtk.Box):
     def handle_call(self, tool: str, args: dict, reply: Reply) -> None:
         """One agent tool call. Always replies exactly once."""
         if not self.available:
-            _once(reply)({"ok": False, "error": "The Helios browser pane needs gir1.2-webkit-6.0."})
+            _once(reply)({"ok": False, "error": MISSING_ENGINE})
             return
         if self._agent_paused and tool not in {"browser_tabs", "browser_read", "browser_console", "browser_network"}:
             _once(reply)({"ok": False, "error": "Agent browser control is paused by the user. Resume in the browser pane HUD to continue."})

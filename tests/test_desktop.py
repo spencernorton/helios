@@ -1,0 +1,49 @@
+"""What Helios does differently on each desktop, without GTK."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helios import desktop
+from helios.backend.process.env_scrub import scrubbed_child_env
+
+
+def test_agents_do_not_inherit_the_libraries_the_app_carries(monkeypatch, tmp_path):
+    bundle, own = str(tmp_path / "Helios"), str(tmp_path / "share")
+    monkeypatch.setattr(sys, "_MEIPASS", bundle, raising=False)
+    monkeypatch.setenv("GI_TYPELIB_PATH", os.path.join(bundle, "typelibs"))
+    monkeypatch.setenv("XDG_DATA_DIRS", os.pathsep.join([os.path.join(bundle, "share"), own]))
+    env = scrubbed_child_env()
+    assert "GI_TYPELIB_PATH" not in env
+    assert env["XDG_DATA_DIRS"] == own
+
+
+@pytest.mark.skipif(not desktop.MAC, reason="Only the Finder starts apps without the login PATH")
+def test_an_app_opened_from_the_finder_finds_what_a_terminal_finds(monkeypatch, tmp_path):
+    shell = tmp_path / "shell"
+    shell.write_text('#!/bin/sh\necho "Welcome back"\nPATH=/chosen/by/profile:/usr/bin\neval "$2"\n')
+    shell.chmod(0o755)
+    monkeypatch.delenv("SHLVL", raising=False)
+    monkeypatch.setenv("SHELL", str(shell))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    desktop.adopt_login_path()
+    assert os.environ["PATH"].split(":")[:3] == ["/chosen/by/profile", "/usr/bin", "/opt/homebrew/bin"]
+
+
+def test_a_terminal_command_survives_spaces_and_quotes(tmp_path):
+    folder = tmp_path / "it's a folder"
+    folder.mkdir()
+    code = "import sys; print(sys.argv[1])"
+    line = desktop.in_turn(desktop.command_line(sys.executable, "-c", code, str(folder)), "echo done")
+    if desktop.WINDOWS:
+        script = tmp_path / "run.cmd"
+        script.write_text("@echo off\n" + line, encoding="utf-8")
+        argv = ["cmd.exe", "/c", str(script)]
+    else:
+        argv = ["bash", "-c", line]
+    said = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True).stdout.split("\n")
+    assert [text.strip() for text in said[:2]] == [str(folder), "done"]

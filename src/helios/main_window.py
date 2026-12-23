@@ -7473,6 +7473,9 @@ class MainWindow(
         terminal = getattr(self, "_terminal", None)
         if terminal is not None and callable(getattr(terminal, "shutdown", None)):
             terminal.shutdown()
+        if getattr(self, "_browser_server", None) is not None:
+            browser_tools.publish("")
+            self._browser_server.stop()
         if getattr(self, "_browser_bus_id", 0):
             browser_tools.publish("")
             self._browser_bus.unregister_object(self._browser_bus_id)

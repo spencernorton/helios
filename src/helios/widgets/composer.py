@@ -7,6 +7,10 @@ desktop app. Only read-only (pooled remote) sessions disable typing."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -20,8 +24,9 @@ from helios.backend.slash_commands import (
 )
 from helios.backend.attachments import mentioned_images
 from helios.backend.media import media_path
+from helios.backend.process.env_scrub import scrub_helios_env
 from helios.backend.transcript import ImageRef
-from helios.desktop import keys
+from helios.desktop import MAC, WINDOWS, keys
 from helios.resources.icons import LAUNCH_ICON_NAME
 from helios.widgets.image_strip import ImageStrip
 from helios.widgets.slash_popover import SlashPopover
@@ -499,8 +504,10 @@ class Composer(Gtk.Box):
             texture = clipboard.read_texture_finish(result)
         except GLib.Error:
             return
-        if texture is None:
-            return
+        if texture is not None:
+            self._attach_texture(texture)
+
+    def _attach_texture(self, texture: Gdk.Texture) -> None:
         png = texture.save_to_png_bytes().get_data()
         import base64
 
@@ -509,6 +516,10 @@ class Composer(Gtk.Box):
             self.add_attachments([str(path)])
 
     def _on_screenshot_clicked(self, *_) -> None:
+        if MAC:
+            return self._pick_on_mac()
+        if WINDOWS:
+            return self._pick_on_windows()
         try:
             gi.require_version("Xdp", "1.0")
             gi.require_version("XdpGtk4", "1.0")
@@ -529,6 +540,38 @@ class Composer(Gtk.Box):
         path = Gio.File.new_for_uri(uri).get_path() if uri else None
         if path:
             self.add_attachments([path])
+
+    def _pick_on_mac(self) -> None:
+        """The system's own picker: drag over an area, or press Space for a window."""
+        folder = tempfile.mkdtemp(prefix="helios-")
+        picture = f"{folder}/screenshot.png"
+
+        def picked(*_) -> None:
+            if os.path.exists(picture):  # not when it was cancelled
+                self._attach_texture(Gdk.Texture.new_from_filename(picture))
+            shutil.rmtree(folder, ignore_errors=True)
+
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+        scrub_helios_env(launcher)
+        launcher.spawnv(["/usr/sbin/screencapture", "-i", picture]).wait_async(None, picked)
+
+    def _pick_on_windows(self) -> None:
+        """Windows' own picker leaves its picture on the clipboard."""
+        clipboard = self.get_clipboard()
+
+        def changed(*_) -> None:
+            if clipboard.get_formats().contain_gtype(Gdk.Texture.__gtype__):
+                stop()
+                clipboard.read_texture_async(None, self._on_texture_read)
+
+        def stop() -> bool:
+            if watching:
+                clipboard.disconnect(watching.pop())
+            return False
+
+        watching = [clipboard.connect("changed", changed)]
+        GLib.timeout_add_seconds(60, stop)  # cancelled, which Windows does not report
+        os.startfile("ms-screenclip:")
 
     # --- slash completion ---
 

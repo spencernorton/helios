@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
 from helios import browser_mcp
 from helios.backend import browser_tools
 from helios.browser_mcp import BrowserMcpServer
+from helios.desktop import MAC, WINDOWS
 
 
 @pytest.fixture
@@ -74,10 +76,13 @@ def test_failed_navigation_keeps_the_tab_id_for_retry():
 def test_nothing_is_injected_until_the_window_publishes_the_pane(published):
     scope = object()
     entry = browser_tools.server_entry("/work/proj", "Muse", scope=scope)
-    assert entry["command"].endswith("helios-browser-mcp")
-    assert entry["args"][:3] == ["--bus", "unix:path=/run/user/1000/bus", "--token"]
+    if MAC or WINDOWS:
+        assert [entry["command"], *entry["args"][:2]] == [sys.executable, "-m", "helios.browser_mcp"]
+    else:
+        assert entry["command"].endswith("helios-browser-mcp")
+    assert entry["args"][-4:-1] == ["--bus", "unix:path=/run/user/1000/bus", "--token"]
     # The folder travels as a Helios-issued token, never as a claim.
-    assert browser_tools.session_for(entry["args"][3]) == ("/work/proj", "Muse", scope)
+    assert browser_tools.session_for(entry["args"][-1]) == ("/work/proj", "Muse", scope)
     assert browser_tools.session_for("forged") is None
     assert browser_tools.session_for(["not", "hashable"]) is None
     browser_tools.publish("")
@@ -103,8 +108,8 @@ def test_session_token_is_never_read_as_an_option(published, monkeypatch):
     tokens = []
     monkeypatch.setattr(browser_mcp, "serve", lambda server: tokens.append(server._token) or 0)
     entry = browser_tools.server_entry("/work/proj", "Kimi")
-    assert browser_mcp.main(entry["args"]) == 0
-    assert tokens == [entry["args"][3]]
+    assert browser_mcp.main(entry["args"][-4:]) == 0
+    assert tokens == [entry["args"][-1]]
 
 
 def test_interaction_tools_are_advertised():

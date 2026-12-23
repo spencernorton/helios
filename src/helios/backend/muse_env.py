@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import select
-import shlex
 import subprocess
 import time
 import uuid
@@ -27,6 +26,7 @@ from typing import Any
 from helios.backend.muse_binary import MuseBinaryNotFound, find_muse_binary
 from helios.backend.process.env_scrub import MUSE_AUTH_ENV, scrubbed_child_env
 from helios.backend.sensitive_text import scrub_sensitive
+from helios.desktop import PAUSE, command_line, in_turn
 
 CLIENT_NAME = "helios"
 _EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -284,8 +284,7 @@ def launch_login() -> tuple[bool, str]:
     path = _muse_path()
     if path is None:
         return False, "No `muse` binary found."
-    inner = f"{shlex.quote(str(path))} login; echo; read -rp 'Press Enter to close…'"
-    return _launch_in_terminal(inner, "sign-in")
+    return _launch_in_terminal(in_turn(command_line(str(path), "login"), PAUSE), "sign-in")
 
 
 def launch_logout() -> tuple[bool, str]:
@@ -295,8 +294,7 @@ def launch_logout() -> tuple[bool, str]:
     path = _muse_path()
     if path is None:
         return False, "No `muse` binary found."
-    inner = f"{shlex.quote(str(path))} logout; echo; read -rp 'Press Enter to close…'"
-    return _launch_in_terminal(inner, "sign-out")
+    return _launch_in_terminal(in_turn(command_line(str(path), "logout"), PAUSE), "sign-out")
 
 
 def set_api_key(key: str) -> tuple[bool, str]:

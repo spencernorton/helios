@@ -227,7 +227,7 @@ def run(project: Path, pictures: Path, whole_screen: bool) -> None:
     from helios import log
     from helios.__main__ import main as launch
     from helios.app import apply_color_scheme
-    from helios.backend import ui_state
+    from helios.backend import browser_tools, ui_state
 
     log.setup()
     log.install_excepthook()
@@ -287,6 +287,21 @@ def run(project: Path, pictures: Path, whole_screen: bool) -> None:
                 yield False
             yield 1200
             shoot(window, "browser-dark")
+
+            # The program an agent's CLI starts to reach the pane.
+            entry = browser_tools.server_entry(str(project), "Claude", scope=window._browser.scope)
+            agent = subprocess.Popen(
+                [entry["command"], *entry["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            )
+            agent.stdin.write(json.dumps({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_read", "arguments": {}},
+            }) + "\n")
+            agent.stdin.close()
+            while agent.poll() is None:
+                yield False
+            said = agent.stdout.read()
+            assert "Water the basil" in said, f"An agent could not read the page: {said}"
+            passed.append("browser tools for agents")
             window.activate_action("win.toggle-browser", None)
             passed.append("browser pane")
         if window._terminal.available:

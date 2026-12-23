@@ -6,6 +6,8 @@ GTK-free, so the backend may use it.
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 import sys
 
 MAC = sys.platform == "darwin"
@@ -28,6 +30,44 @@ def keys(shortcut: str) -> str:
 def accel(accelerator: str) -> str:
     """GTK reads <Primary> as Control everywhere, but a Mac uses Command."""
     return accelerator.replace("<Primary>", "<Meta>") if MAC else accelerator
+
+
+def adopt_login_path() -> None:
+    """Give agents the PATH their owner has in a terminal.
+
+    An app opened from the Finder starts with the system's folders only, so it
+    would find neither Homebrew's tools nor an agent CLI installed with npm.
+    """
+    if not MAC or "SHLVL" in os.environ:
+        return  # not a Mac, or started from a shell
+    mark = "helios-path:"
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    try:
+        said = subprocess.run(
+            [shell, "-lic", f'printf "\\n{mark}%s\\n" "$PATH"'], env=dict(os.environ), text=True,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5, start_new_session=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        said = ""
+    found = next((line[len(mark):] for line in said.splitlines() if line.startswith(mark)), "")
+    usual = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin")]
+    folders = (found or os.environ.get("PATH", "")).split(":") + usual
+    os.environ["PATH"] = ":".join(dict.fromkeys(filter(None, folders)))
+
+
+# Commands for a terminal window, as text: shell on Linux and the Mac, lines of a
+# .cmd file on Windows.
+
+PAUSE = "pause" if WINDOWS else "echo; read -rp 'Press Enter to close…'"
+
+
+def command_line(*argv: str) -> str:
+    # Without "call", a CLI that npm installed (itself a .cmd) ends the file.
+    return "call " + subprocess.list2cmdline(argv) if WINDOWS else shlex.join(argv)
+
+
+def in_turn(*commands: str) -> str:
+    return ("\n" if WINDOWS else "; ").join(commands)
 
 
 def opened_path(fd: int) -> str:

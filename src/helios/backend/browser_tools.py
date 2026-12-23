@@ -10,11 +10,13 @@ headless tests) :func:`server_entry` returns ``None`` and nothing is injected.
 from __future__ import annotations
 
 import secrets
+import sys
 import threading
 from pathlib import Path
 
 from helios import APP_ID
 from helios.backend.process.snap_env import packaged_helper
+from helios.desktop import MAC, WINDOWS
 
 MCP_SERVER_NAME = "helios_browser"
 OBJECT_PATH = "/" + APP_ID.replace(".", "/") + "/Browser"
@@ -572,9 +574,13 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
     Bind both the session's folder and its browser scope to the token. Tool
     callers cannot choose either by editing their arguments.
     """
-    launcher = launcher_path()
-    if not launcher.is_file():
-        return None
+    if MAC or WINDOWS:
+        # This same Python; in the packaged app, Helios stands in for it.
+        command, *args = sys.executable, "-m", "helios.browser_mcp"
+    else:
+        command, args = str(launcher_path()), []
+        if not Path(command).is_file():
+            return None
     with _registry_lock:
         if not _bus_address:
             return None
@@ -583,7 +589,7 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
         _sessions[token] = (cwd or "", agent, scope)
         while len(_sessions) > _MAX_SESSIONS:
             _sessions.pop(next(iter(_sessions)))
-        return {"command": str(launcher), "args": ["--bus", _bus_address, "--token", token]}
+        return {"command": command, "args": [*args, "--bus", _bus_address, "--token", token]}
 
 
 def revoke_entry(entry: dict) -> None:

@@ -14,6 +14,10 @@ def main() -> int:
     if not enforce_runtime_versions():
         return 1
 
+    from helios.desktop import adopt_login_path
+
+    adopt_login_path()
+
     # Before any driver spawns: the Claude driver forwards the Infisical
     # machine identity to interactive sessions, but only what this
     # process has. Launch paths that bypass the systemd user environment left

@@ -22,6 +22,7 @@ from helios.backend.browser_tools import (
     TOOL_NAMES,
     TOOLS,
 )
+from helios.desktop import MAC, WINDOWS
 
 #: One JSON-RPC line may not exceed this; a longer one is answered with an error.
 _MAX_REQUEST_BYTES = 2 * 1024 * 1024
@@ -141,17 +142,16 @@ def dbus_caller(address: str) -> Caller:
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
 
-    connection = Gio.DBusConnection.new_for_address_sync(
-        address,
-        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
-        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-        None,
-        None,
-    )
+    # On the Mac and Windows the address is Helios itself, not a message bus.
+    bus = not (MAC or WINDOWS)
+    flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+    if bus:
+        flags |= Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+    connection = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
 
     def call(tool: str, arguments: dict) -> dict:
         reply = connection.call_sync(
-            APP_ID, OBJECT_PATH, INTERFACE, "Call",
+            APP_ID if bus else None, OBJECT_PATH, INTERFACE, "Call",
             GLib.Variant("(ss)", (tool, json.dumps(arguments))),
             GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, _CALL_TIMEOUT_MS, None,
         )

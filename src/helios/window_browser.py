@@ -24,6 +24,7 @@ from helios.backend import (
     os_navigator,
     ui_state,
 )
+from helios.desktop import MAC, WINDOWS
 from helios.log import get_logger
 from helios.widgets.browser_pane import launch_external
 
@@ -166,9 +167,14 @@ class WindowBrowserMixin:
         app = self.get_application()
         connection = app.get_dbus_connection() if app is not None else None
         self._browser_bus_id = 0
-        if connection is None or not self._browser.available:
+        if not self._browser.available:
             return
         node = Gio.DBusNodeInfo.new_for_xml(browser_tools.INTERFACE_XML)
+        if MAC or WINDOWS:
+            self._serve_browser_calls(node.interfaces[0])
+            return
+        if connection is None:
+            return
         # closures2 is GLib 2.84+; the older call is what 24.04 (2.80) has.
         register = (
             getattr(connection, "register_object_with_closures2", None)
@@ -188,6 +194,31 @@ class WindowBrowserMixin:
             return
         self._browser_bus = connection
         browser_tools.publish(address)
+
+    def _serve_browser_calls(self, interface) -> None:
+        """No session bus here: agents connect to this window directly."""
+        def accept(_server, connection) -> bool:
+            connection.register_object(browser_tools.OBJECT_PATH, interface, self._on_browser_bus_call, None, None)
+            self._browser_peers.append(connection)
+            connection.connect("closed", lambda peer, *_: self._browser_peers.remove(peer))
+            return True
+
+        self._browser_peers: list[Gio.DBusConnection] = []
+        try:
+            # Both kinds of address are only usable by this person: a socket or a
+            # secret file in their own temporary folder.
+            self._browser_server = Gio.DBusServer.new_sync(
+                "nonce-tcp:" if WINDOWS else f"unix:dir={GLib.get_tmp_dir()}",
+                Gio.DBusServerFlags.AUTHENTICATION_ALLOW_ANONYMOUS if WINDOWS
+                else Gio.DBusServerFlags.AUTHENTICATION_REQUIRE_SAME_USER,
+                Gio.dbus_generate_guid(), None, None,
+            )
+        except GLib.Error as exc:
+            _log.warning("browser pane is not reachable by agents: %s", exc.message)
+            return
+        self._browser_server.connect("new-connection", accept)
+        self._browser_server.start()
+        browser_tools.publish(self._browser_server.get_client_address())
 
     def _confirm_scope_capability(
         self,
