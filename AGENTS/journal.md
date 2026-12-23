@@ -1,5 +1,16 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Accept or correct one checklist item
+
+- Connect the product brief to the user's decisions in the goal dialog. A tick is the user's acceptance of that item. The brief recorded it as a verified check, so handoffs and shared context went on listing accepted items as open.
+- Add a button to each saved item to say what is wrong with it. The words untick the item and go to the chat as a message. The brief keeps them until the user accepts or removes the item, and shared context names the item they are about.
+- Keep checks and acceptance apart. A check that an agent reported no longer closes an item, and a tick no longer claims that something was verified.
+- Give a new item an id that no other item or check has. After an item was removed, a new one could get the id of another.
+- Empty the brief's objective and checklist when the goal is cleared. Shared context went on quoting them. The user's stops stay.
+- Show *N to correct* on the goal strip instead of the readiness stage, which said *design only* for any checklist.
+- Save the goal in the chat the dialog was opened for. After a notification opened another chat behind it, that chat's goal was overwritten.
+- Scroll the goal dialog as one page and fit it to a narrow window. The checklist had its own scroller, which could shrink to a single row.
+
 ## 2026-12-22 — Write to one running subagent
 
 - Add a message button to the Agent Dock, next to the stop button. Muse takes the words with `subagent/sendMessage`. Claude Code answers its own request for this only to Anthropic's app, so Helios asks Claude to pass the words on with its `SendMessage` tool, as a visible message of the user's. A background agent reads it before its next step.

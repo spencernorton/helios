@@ -39,7 +39,6 @@ from helios.backend.product_brief import (
     DeliveryEvidence,
     ExplicitStop,
     ProductBrief,
-    ProductBriefError,
     ReferenceArtifactRef,
     StaleBriefRevisionError,
     UserCorrection,
@@ -2704,6 +2703,15 @@ class WorkStore:
                 if unresolved_corrections is not None
                 else current.unresolved_corrections
             )
+            if author_role == "user" and next_criteria is not None:
+                # Accepting or removing an item settles what the user said about it.
+                # The revisions keep the words.
+                still_open = {c.criterion_id for c in next_criteria if not c.user_accepted}
+                next_corrections = tuple(
+                    corr
+                    for corr in next_corrections
+                    if not corr.criterion_ids or still_open.intersection(corr.criterion_ids)
+                )
             next_src_msgs = (
                 tuple(str(m).strip() for m in source_message_ids if str(m).strip())
                 if source_message_ids is not None
@@ -2838,23 +2846,17 @@ class WorkStore:
         now = _now()
         new_corr = UserCorrection.from_any(
             {
-                "correction_id": f"corr-{len(current.unresolved_corrections) + 1}",
+                "correction_id": f"corr-{current.revision + 1}",
                 "text": text,
                 "criterion_ids": sorted(target_ids),
                 "artifact_ids": list(artifact_ids or ()),
                 "resolved": False,
                 "recorded_at": now,
-            },
-            len(current.unresolved_corrections) + 1,
+            }
         )
         updated_criteria: list[BriefCriterion] = []
         for crit in current.criteria:
             if crit.criterion_id in target_ids:
-                reopened_stage = (
-                    "installed_candidate"
-                    if crit.readiness_stage in {"loaded_normal_launcher", "user_accepted"}
-                    else crit.readiness_stage
-                )
                 updated_criteria.append(
                     replace(
                         crit,
@@ -2864,7 +2866,7 @@ class WorkStore:
                             else crit.visual_status
                         ),
                         user_accepted=False,
-                        readiness_stage=reopened_stage,
+                        readiness_stage=current.checked_stage(crit.criterion_id),
                         updated_at=now,
                     )
                 )
@@ -3019,66 +3021,6 @@ class WorkStore:
                 created_at=now,
             )
         return updated_brief
-
-    def record_user_acceptance(
-        self,
-        work_id: str,
-        criterion_id: str,
-        *,
-        accepted: bool = True,
-        expected_revision: int | None = None,
-    ) -> ProductBrief:
-        """User-only acceptance decision on a specific brief criterion."""
-
-        current = self.get_product_brief(work_id)
-        if expected_revision is not None and expected_revision != current.revision:
-            raise StaleBriefRevisionError(
-                f"stale brief revision for {work_id}: expected {expected_revision}, "
-                f"current is {current.revision}"
-            )
-        now = _now()
-        updated_criteria: list[BriefCriterion] = []
-        found = False
-        for crit in current.criteria:
-            if crit.criterion_id == criterion_id:
-                found = True
-                updated_criteria.append(
-                    replace(
-                        crit,
-                        user_accepted=accepted,
-                        readiness_stage=(
-                            "user_accepted"
-                            if accepted
-                            else (
-                                "loaded_normal_launcher"
-                                if crit.readiness_stage == "user_accepted"
-                                else crit.readiness_stage
-                            )
-                        ),
-                        visual_status=(
-                            "verified"
-                            if accepted and crit.visual_status == "pending"
-                            else crit.visual_status
-                        ),
-                        functional_status=(
-                            "verified"
-                            if accepted and crit.functional_status == "pending"
-                            else crit.functional_status
-                        ),
-                        updated_at=now,
-                    )
-                )
-            else:
-                updated_criteria.append(crit)
-        if not found:
-            raise ProductBriefError(f"unknown criterion_id {criterion_id!r}")
-        return self.update_product_brief(
-            work_id,
-            expected_revision=current.revision,
-            author_role="user",
-            criteria=updated_criteria,
-            summary=f"User {'accepted' if accepted else 'reopened'} {criterion_id}",
-        )
 
     def enable_continuity(self, work_id: str) -> Work:
         """Enable single-Work cross-model continuity without activating Tandem."""

@@ -113,7 +113,7 @@ def _normalize_role(value: Any) -> str:
 
 @dataclass(frozen=True, slots=True)
 class BriefCriterion:
-    """One acceptance item with separate functional, visual, and user gates."""
+    """One acceptance item. What was checked and what the user accepted are separate."""
 
     criterion_id: str
     text: str
@@ -122,14 +122,6 @@ class BriefCriterion:
     user_accepted: bool = False
     readiness_stage: str = "design_only"
     updated_at: str = ""
-
-    @property
-    def is_satisfied(self) -> bool:
-        return self.user_accepted or (
-            self.functional_status == "verified"
-            and self.visual_status in {"verified", "not_applicable"}
-            and self.readiness_stage in {"loaded_normal_launcher", "user_accepted"}
-        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -448,10 +440,27 @@ class ProductBrief:
         return tuple(stop for stop in self.explicit_stops if stop.active)
 
     def open_criteria(self) -> tuple[BriefCriterion, ...]:
-        return tuple(crit for crit in self.criteria if not crit.is_satisfied)
+        """What the user has not accepted yet, also if an agent has checked it."""
+        return tuple(crit for crit in self.criteria if not crit.user_accepted)
 
     def open_corrections(self) -> tuple[UserCorrection, ...]:
         return tuple(corr for corr in self.unresolved_corrections if not corr.resolved)
+
+    def decided(self, criterion: BriefCriterion, *, accepted: bool) -> BriefCriterion:
+        """An item with the user's decision on it. That claims nothing about checks."""
+        if criterion.user_accepted == accepted:
+            return criterion
+        stage = "user_accepted" if accepted else self.checked_stage(criterion.criterion_id)
+        return replace(
+            criterion, user_accepted=accepted, readiness_stage=stage, updated_at=_utc_now()
+        )
+
+    def checked_stage(self, criterion_id: str) -> str:
+        """How far the last check of an item got, whatever the user says of it."""
+        for evidence in reversed(self.delivery_evidence):
+            if evidence.criterion_id == criterion_id:
+                return evidence.effective_readiness_stage()
+        return "design_only"
 
     def has_material_content(self) -> bool:
         return bool(
@@ -513,7 +522,7 @@ class ProductBrief:
         corrections = tuple(
             UserCorrection.from_any(item, idx + 1)
             for idx, item in enumerate(
-                list(data.get("unresolved_corrections") or ())[:_MAX_CORRECTIONS]
+                list(data.get("unresolved_corrections") or ())[-_MAX_CORRECTIONS:]
             )
         )
         evidence = tuple(
@@ -619,8 +628,9 @@ class ProductBrief:
         if open_corrs:
             lines.append("Unresolved user corrections:")
             for corr in open_corrs[-6:]:
+                about = f" [about: {', '.join(corr.criterion_ids)}]" if corr.criterion_ids else ""
                 refs = f" [refs: {', '.join(corr.artifact_ids)}]" if corr.artifact_ids else ""
-                lines.append(f"- ({corr.correction_id}) {corr.text}{refs}")
+                lines.append(f"- ({corr.correction_id}) {corr.text}{about}{refs}")
         open_crits = self.open_criteria()
         if open_crits:
             lines.append("Open acceptance criteria:")

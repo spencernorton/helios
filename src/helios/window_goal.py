@@ -79,9 +79,10 @@ class GoalWorkMixin:
         work_id = self._current_work_id() or self._ensure_target_work()
         if coordinator is None or not work_id or not isinstance(updates, dict):
             return
+        corrections = updates.get("corrections") or ()
         try:
             current = coordinator.store.get_product_brief(work_id)
-            coordinator.store.update_product_brief(
+            brief = coordinator.store.update_product_brief(
                 work_id,
                 expected_revision=current.revision,
                 author_role="user",
@@ -90,9 +91,21 @@ class GoalWorkMixin:
                 explicit_stops=updates.get("explicit_stops"),
                 summary="Updated ProductBrief guardrails from Goal dialog",
             )
+            for index, item, words in corrections:
+                for criterion in brief.criteria[index : index + 1]:
+                    if criterion.text == item:
+                        coordinator.store.record_user_correction(
+                            work_id, words, criterion_ids=[criterion.criterion_id]
+                        )
         except Exception as exc:
             _log.warning("could not save ProductBrief updates for %s: %s", work_id, exc)
         self._refresh_goal_strip()
+        if corrections:
+            # The brief keeps them for the next model. This one hears it now.
+            self._on_composer_send(
+                self._composer,
+                "\n".join(f'Correction to "{item}": {words}' for _i, item, words in corrections),
+            )
 
     def _refresh_goal_strip(self) -> None:
         self._goal_strip.set_goal(self._visible_goal())
@@ -294,17 +307,31 @@ class GoalWorkMixin:
         if self._next_chat is not None and self._next_chat.project.read_only:
             self._toast("Read-only session is view-only.")
             return
+        work_id = self._current_work_id()
+        session_id = str(getattr(self._driver, "session_id", "") or "") or (
+            self._next_chat.resume_id if self._next_chat is not None else ""
+        )
+
+        def in_its_chat(save):
+            # The dialog stays open when a notification brings up another chat.
+            def run(value) -> None:
+                if work_id and self._current_work_id() != work_id:
+                    self._sessions.reveal_session(session_id)
+                if work_id and self._current_work_id() != work_id:
+                    self._toast("The goal was not saved: its chat is no longer open.")
+                    return
+                save(value)
+
+            return run
+
         brief = GoalWorkMixin._visible_product_brief(self)
-        if brief is not None:
-            present_goal_dialog(
-                self,
-                self._visible_goal(),
-                self._save_current_goal,
-                brief=brief,
-                on_save_brief=self._save_current_product_brief,
-            )
-        else:
-            present_goal_dialog(self, self._visible_goal(), self._save_current_goal)
+        present_goal_dialog(
+            self,
+            self._visible_goal(),
+            in_its_chat(self._save_current_goal),
+            brief=brief,
+            on_save_brief=in_its_chat(self._save_current_product_brief) if brief is not None else None,
+        )
 
     def _save_current_goal(self, goal: GoalState) -> None:
         goal = self._goal_with_current_metadata(goal)

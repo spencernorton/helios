@@ -353,7 +353,11 @@ A **Work** is Helios's unit of durable work: one objective, one definition of
 done, one acceptance checklist, owned by you and shared by whichever provider
 is executing. Set or edit it from the app menu → *Set a goal…* or from the
 goal strip between the transcript and the composer; pause, resume and
-complete it there. The
+complete it there. Tick a checklist item when you accept it; no agent can do
+that for you. If something is wrong with it, press the button next to it and
+say what. *Save* unticks the item and sends your words to the chat. Helios
+keeps them with the item until you accept it, so a model you switch to or hand
+the work to gets them too. The
 model's own plan — Claude's task list, Codex's native plan — is tracked
 separately as *the execution plan* and drives the `X/Y tasks complete` chip,
 which opens its steps; it can never rewrite the goal you accepted.
