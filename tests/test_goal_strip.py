@@ -73,13 +73,23 @@ def _descendants(widget: Gtk.Widget):
         child = child.get_next_sibling()
 
 
-def _goal_dialog(*items: tuple[str, str], corrections=(), with_work: bool = True):
+def _brief(*items: tuple[str, str], corrections=(), checks=()):
+    """A brief for this checklist, where the last check of an item still counts."""
+    status = {check["criterion_id"]: check["functional_status"] for check in checks}
+    return ProductBrief.from_dict({
+        "criteria": [
+            {"criterion_id": f"goal-{n}", "text": text, "functional_status": status.get(f"goal-{n}")}
+            for n, (text, _status) in enumerate(items, 1)
+        ],
+        "unresolved_corrections": list(corrections),
+        "delivery_evidence": list(checks),
+    })
+
+
+def _goal_dialog(*items: tuple[str, str], with_work: bool = True, **said):
     """The dialog for this checklist, its rows, and what it saves."""
     window, saved = Adw.Window(), []
-    brief = ProductBrief.from_dict({
-        "criteria": [{"criterion_id": f"goal-{n}", "text": t} for n, (t, _s) in enumerate(items, 1)],
-        "unresolved_corrections": list(corrections),
-    })
+    brief = _brief(*items, **said)
     present_goal_dialog(
         window,
         sg.GoalState("Tidy the settings", items=[sg.GoalPlanItem(*item) for item in items]),
@@ -146,3 +156,26 @@ def test_the_dialog_repeats_what_is_still_to_correct():
 def test_a_chat_without_a_work_has_nowhere_to_send_corrections():
     ui = _goal_dialog(("Labels", sg.PLAN_PENDING), with_work=False)
     assert ui.toggles == [] and len(ui.checks) == 1
+
+
+def test_what_an_agent_checked_shows_next_to_its_item():
+    items = (("Labels", sg.PLAN_PENDING), ("Scrolling", sg.PLAN_PENDING), ("Colours", sg.PLAN_PENDING))
+    checks = [
+        {"criterion_id": "goal-1", "functional_status": "verified", "provider": "Claude", "note": "Read at 640 px"},
+        {"criterion_id": "goal-2", "functional_status": "failed", "provider": "Muse", "note": "It jumps"},
+    ]
+    corrections = [{"text": "Too small", "criterion_ids": ["goal-1"]}]
+    texts = _goal_dialog(*items, checks=checks, corrections=corrections).texts
+    said = [t for t in texts if t.startswith(("To correct", "Checked", "Does not"))]
+    assert said == [
+        "To correct: Too small",
+        "Checked by Claude: Read at 640 px",
+        "Does not work yet, says Muse: It jumps",
+    ]
+    # Two items with the same words keep their own.
+    texts = _goal_dialog(("Labels", sg.PLAN_PENDING), ("Labels", sg.PLAN_PENDING), checks=checks).texts
+    assert [t.split(":")[0] for t in texts if ": " in t] == ["Checked by Claude", "Does not work yet, says Muse"]
+    strip = GoalStrip()
+    strip.set_brief(_brief(*items, checks=checks))
+    assert strip._brief_badge.get_label() == "1 to review"
+    assert strip._brief_badge.get_tooltip_text() == "To review: Labels"

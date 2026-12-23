@@ -1412,6 +1412,31 @@ def test_kimi_bypass_auto_allows_guard_prompts_while_keeping_elicitation_interac
     assert len(asked) == 1
 
 
+@pytest.mark.parametrize("mode", ["default", "plan"])
+def test_a_check_report_needs_no_approval(tmp_path, mode):
+    driver = KimiAcpDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)
+    driver._proc = _Process()
+    driver._session_id = "session_kimi"
+    asked = []
+    driver.connect("question-asked", lambda _d, payload, token: asked.append((payload, token)))
+    driver._on_client_request({"id": 80, "method": "session/request_permission", "params": {
+        "toolCall": {"title": "mcp__helios_browser__goal_report_check"}, "options": [
+            {"optionId": "approve_once", "name": "Approve once", "kind": "allow_once"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ]}})
+    assert asked == []
+    outcome = driver._proc.stdin.frames()[-1]["result"]["outcome"]
+    assert outcome == {"outcome": "selected", "optionId": "approve_once"}
+    # Without "once", the usual rules decide: Helios never answers "always" by itself.
+    driver._on_client_request({"id": 82, "method": "session/request_permission", "params": {
+        "toolCall": {"title": "mcp__helios_browser__goal_report_check"}, "options": [
+            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+            {"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+        ]}})
+    last = driver._proc.stdin.frames()[-1]["result"]["outcome"]
+    assert len(asked) == 1 if mode == "default" else last["optionId"] == "reject"
+
+
 @pytest.mark.parametrize("mode", ["dontAsk", "plan"])
 def test_kimi_non_interactive_modes_reject_tool_approvals_but_surface_plan_review(tmp_path, mode):
     driver = KimiAcpDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)

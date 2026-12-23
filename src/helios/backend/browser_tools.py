@@ -17,6 +17,8 @@ from helios import APP_ID
 from helios.backend.process.snap_env import packaged_helper
 
 MCP_SERVER_NAME = "helios_browser"
+#: An agent notes a check for the user with this tool. That needs no approval.
+REPORT_TOOL = f"mcp__{MCP_SERVER_NAME}__goal_report_check"
 OBJECT_PATH = "/" + APP_ID.replace(".", "/") + "/Browser"
 INTERFACE = f"{APP_ID}.Browser"
 INTERFACE_XML = f"""<node>
@@ -79,6 +81,7 @@ READ_ONLY_TOOLS = frozenset({
     "desktop_windows",
     "desktop_inspect",
     "desktop_screenshot",
+    "goal_report_check",  # changes nothing but Helios's own note for the user
 })
 
 TOOLS = [
@@ -532,6 +535,45 @@ TOOLS = [
                     "description": "Optional [x, y, width, height] crop region.",
                 },
             },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "goal_report_check",
+        "description": (
+            "Tell the user what you checked for one item of the goal's acceptance checklist. "
+            "Helios shows it next to the item. Only the user accepts an item."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item": {"type": "string", "description": "The item, word for word."},
+                "functional_status": {
+                    "type": "string",
+                    "enum": ["verified", "failed", "blocked"],
+                    "description": "What your check showed. verified: you saw it work.",
+                },
+                "visual_status": {
+                    "type": "string",
+                    "enum": ["candidate", "rejected", "not_applicable"],
+                    "description": "If you looked at the result: candidate looks right, rejected looks wrong.",
+                },
+                "readiness_stage": {
+                    "type": "string",
+                    "enum": ["compiled", "fixture_verified", "installed_candidate", "loaded_normal_launcher"],
+                    "description": (
+                        "Where you checked: the build, tests, the installed version, "
+                        "or that version running the way the user starts it."
+                    ),
+                },
+                "note": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "description": "What you did and saw, in a sentence the user understands.",
+                },
+            },
+            "required": ["item", "functional_status", "note"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},

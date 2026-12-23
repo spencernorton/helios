@@ -7,11 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from helios.backend import attachments, codex_context, model_catalog, session_handoff, session_providers
+from helios.backend import (
+    attachments, codex_context, model_catalog, session_goals, session_handoff, session_providers,
+)
+from helios.backend.continuity_capsule import compile_continuity_capsule
 from helios.backend.product_brief import (
     BriefAuthorityError,
     DeliveryEvidence,
     ExplicitStop,
+    ProductBrief,
+    ProductBriefError,
     StaleBriefRevisionError,
 )
 from helios.backend.projects import Session
@@ -686,7 +691,14 @@ def test_items_that_were_given_one_id_are_told_apart(tmp_path: Path) -> None:
         work_id, criteria=[{"criterion_id": "goal-2", "text": "B"}, {"criterion_id": "goal-2", "text": "C"}]
     )
     brief = save(("B", "completed"), ("C", "pending"))
-    assert [(c.criterion_id, c.user_accepted) for c in brief.criteria] == [("goal-2", True), ("goal-1", False)]
+    assert [(c.criterion_id, c.user_accepted) for c in brief.criteria] == [("goal-2", True), ("goal-2-2", False)]
+
+
+def test_items_with_one_id_are_told_apart_before_the_goal_is_saved_again() -> None:
+    twins = {"criteria": [{"criterion_id": "goal-2", "text": "B"}, {"criterion_id": "goal-2", "text": "C"}]}
+    brief = ProductBrief.from_dict(twins)
+    assert [c.criterion_id for c in brief.criteria] == ["goal-2", "goal-2-2"]
+    assert ProductBrief.from_dict(brief.to_dict()) == brief
 
 
 def test_one_save_can_accept_an_item_and_reopen_another(tmp_path: Path) -> None:
@@ -705,3 +717,88 @@ def test_a_cleared_goal_leaves_only_the_stops(tmp_path: Path) -> None:
     WorkCoordinator(store).clear_goal(work_id=work_id, provider="anthropic")
     brief = store.get_product_brief(work_id)
     assert not brief.outcome and not brief.criteria and len(brief.active_stops()) == 1
+
+
+def test_an_agents_report_shows_but_never_accepts(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("Labels", "pending"), ("Scrolling", "completed"))
+
+    def report(item: str, status: str = "verified") -> dict:
+        check = {"item": item, "functional_status": status, "note": "Read at 640 px", "user_accepted": True}
+        return WorkCoordinator(store).report_check(work_id, "Claude", check)
+
+    assert "Labels; Scrolling" in report("Colours")["error"]
+    assert report(" Labels ")["ok"] and report("Scrolling", "failed")["ok"]
+    brief = store.get_product_brief(work_id)
+    check = brief.last_check("goal-1")
+    assert (check.provider, check.note, check.user_accepted) == ("Claude", "Read at 640 px", False)
+    assert [c.text for c in brief.to_review()] == ["Labels"]
+    # The user's own decision stands, whatever an agent says later.
+    assert [c.user_accepted for c in brief.criteria] == [False, True]
+
+    # What the user says is wrong needs a new check.
+    brief = store.record_user_correction(work_id, "Too small", criterion_ids=["goal-1"])
+    assert not brief.to_review() and brief.last_check("goal-1")
+    report("Labels")
+    brief = store.get_product_brief(work_id)
+    assert brief.to_review() and brief.open_corrections()
+    assert not save(("Labels", "completed"), ("Scrolling", "completed")).to_review()
+
+
+def test_a_report_is_about_one_item_and_says_what_was_seen(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("Labels", "completed"), ("goal-1", "pending"), ("Labels", "pending"))
+    check = {"functional_status": "verified", "note": "Read at 640 px"}
+
+    def report(**said) -> bool:
+        return WorkCoordinator(store).report_check(work_id, "Claude", {**check, **said})["ok"]
+
+    # The words of an item come before the id of another, and an open item before an accepted twin.
+    assert report(item="goal-1") and report(item="Labels")
+    brief = store.get_product_brief(work_id)
+    assert [bool(brief.last_check(c.criterion_id)) for c in brief.criteria] == [False, True, True]
+    # A report without a result or a note does not replace a real one.
+    assert not report(item="Labels", note=" ") and not report(item="Labels", functional_status="fine")
+    assert store.get_product_brief(work_id) == brief
+    # What counts as done has no row in the goal dialog.
+    save()
+    store.update_product_brief(work_id, criteria=[{"criterion_id": "dod-1", "text": "All tidy"}])
+    assert not report(item="All tidy")
+
+
+def test_a_goal_from_before_the_brief_kept_items_takes_reports(tmp_path: Path) -> None:
+    store = WorkStore(tmp_path / "works.db")
+    work = store.create_work(objective="Tidy", definition_of_done="Labels", cwd="/workspace/sprout")
+    items = [GoalPlanItem("Scrolling", "completed"), GoalPlanItem("Labels", "pending")]
+    session_goals.set_goal(work.work_id, GoalState("Tidy", definition_of_done="Labels", items=items))
+    check = {"item": "Labels", "functional_status": "verified", "note": "Read at 640 px"}
+    assert WorkCoordinator(store).report_check(work.work_id, "Claude", check)["ok"]
+    brief = store.get_product_brief(work.work_id)
+    # An item with the same words as the definition of done is still an item.
+    assert [(c.criterion_id, c.user_accepted) for c in brief.criteria] == [("goal-1", True), ("goal-2", False)]
+    assert [c.text for c in brief.to_review()] == ["Labels"]
+
+
+def test_the_next_model_reads_that_a_check_failed(tmp_path: Path) -> None:
+    store, work_id, _save = _checklist(tmp_path, ("Labels", "pending"))
+    check = {"item": "Labels", "functional_status": "failed", "note": "They overlap"}
+    WorkCoordinator(store).report_check(work_id, "Claude", check)
+    events = store.list_events(work_id)
+    text = compile_continuity_capsule(
+        work=store.get_work(work_id), goal=None, all_events=events, baseline_acked_seq=0,
+        through_seq=events[-1].seq, target_participant_id="other", target_generation=1,
+        to_provider="openai", to_model="gpt",
+    ).capsule_text
+    assert "Checked [goal-1]: failed" in text and "verified" not in text.lower()
+
+
+def test_a_check_of_nothing_on_the_list_adds_nothing_to_it(tmp_path: Path) -> None:
+    store, work_id, _save = _checklist(tmp_path, ("Labels", "pending"))
+    with pytest.raises(ProductBriefError):
+        store.record_delivery_evidence(work_id, {"criterion_id": "goal-9"})
+    assert len(store.get_product_brief(work_id).criteria) == 1
+
+
+def test_the_newest_checks_are_kept(tmp_path: Path) -> None:
+    store, work_id, _save = _checklist(tmp_path, ("Labels", "pending"))
+    for number in range(50):
+        store.record_delivery_evidence(work_id, {"criterion_id": "goal-1", "note": f"check {number}"})
+    assert store.get_product_brief(work_id).last_check("goal-1").note == "check 49"

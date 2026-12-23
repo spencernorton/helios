@@ -39,6 +39,7 @@ from helios.backend.product_brief import (
     DeliveryEvidence,
     ExplicitStop,
     ProductBrief,
+    ProductBriefError,
     ReferenceArtifactRef,
     StaleBriefRevisionError,
     UserCorrection,
@@ -2860,6 +2861,7 @@ class WorkStore:
                 updated_criteria.append(
                     replace(
                         crit,
+                        functional_status="pending",
                         visual_status=(
                             "pending"
                             if crit.visual_status in {"candidate", "verified"}
@@ -2931,39 +2933,21 @@ class WorkStore:
             )
             now = _now()
             effective_stage = parsed.effective_readiness_stage()
-            next_criteria: list[BriefCriterion] = []
-            matched = False
-            for crit in current.criteria:
-                if crit.criterion_id == parsed.criterion_id:
-                    matched = True
-                    next_criteria.append(
-                        replace(
-                            crit,
-                            functional_status=parsed.functional_status,
-                            visual_status=parsed.visual_status,
-                            readiness_stage=effective_stage,
-                            user_accepted=(
-                                crit.user_accepted
-                                if author_role != "user" and not parsed.has_runtime_mismatch()
-                                else (parsed.user_accepted and not parsed.has_runtime_mismatch())
-                            ),
-                            updated_at=now,
-                        )
-                    )
-                else:
-                    next_criteria.append(crit)
-            if not matched:
-                next_criteria.append(
-                    BriefCriterion(
-                        criterion_id=parsed.criterion_id,
-                        text=f"Criterion {parsed.criterion_id}",
-                        functional_status=parsed.functional_status,
-                        visual_status=parsed.visual_status,
-                        readiness_stage=effective_stage,
-                        user_accepted=parsed.user_accepted and author_role == "user",
-                        updated_at=now,
-                    )
+            if parsed.criterion_id not in {c.criterion_id for c in current.criteria}:
+                raise ProductBriefError(f"unknown criterion_id {parsed.criterion_id!r}")
+            # A check says nothing about the user's acceptance, for or against.
+            next_criteria = [
+                replace(
+                    crit,
+                    functional_status=parsed.functional_status,
+                    visual_status=parsed.visual_status,
+                    readiness_stage="user_accepted" if crit.user_accepted else effective_stage,
+                    updated_at=now,
                 )
+                if crit.criterion_id == parsed.criterion_id
+                else crit
+                for crit in current.criteria
+            ]
             next_rev = current.revision + 1
             updated_brief = ProductBrief.from_dict(
                 {
@@ -3008,7 +2992,7 @@ class WorkStore:
             self._append_event_conn(
                 conn,
                 work_id,
-                "delivery.verified",
+                "delivery.checked",
                 {
                     "revision": next_rev,
                     "criterion_id": parsed.criterion_id,

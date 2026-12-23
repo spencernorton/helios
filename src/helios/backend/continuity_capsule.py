@@ -538,10 +538,10 @@ def _normalize_ledger_records(
                 f"ProductBrief r{payload.get('revision', '')}: "
                 f"{payload.get('summary') or payload.get('outcome') or 'updated'}"
             )
-        elif etype == "delivery.verified":
+        elif etype == "delivery.checked":
             raw_text = (
-                f"Delivery verified [{payload.get('criterion_id', '')}]: "
-                f"stage={payload.get('readiness_stage', '')}"
+                f"Checked [{payload.get('criterion_id', '')}]: "
+                f"{payload.get('functional_status', '')}, stage={payload.get('readiness_stage', '')}"
             )
 
         clean_text, _ = scrub_sensitive(raw_text)

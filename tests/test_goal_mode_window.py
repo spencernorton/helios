@@ -962,3 +962,27 @@ def test_a_goal_is_saved_in_its_own_chat_after_a_notification_opened_another(mon
     shown[0], found[0] = "work-b", False
     args[2]("goal")
     assert len(saved) == 2 and len(toasts) == 1
+
+
+def test_an_agents_check_goes_to_the_goal_of_its_own_chat(tmp_path):
+    store = WorkStore(tmp_path / "works.db")
+    works = [store.create_work(objective=name, cwd="/repo").work_id for name in ("One", "Two")]
+    for work_id in works:
+        store.update_product_brief(work_id, criteria=[{"criterion_id": "goal-1", "text": "Labels"}])
+    scopes, refreshed = [object(), object()], []
+    window = types.SimpleNamespace(
+        _driver_manager=types.SimpleNamespace(
+            drivers_for_shutdown=lambda: [
+                types.SimpleNamespace(_helios_browser_scope=scope, _helios_work_id=work_id)
+                for scope, work_id in zip(scopes, works)
+            ]
+        ),
+        _work_coordinator=WorkCoordinator(store),
+        _refresh_goal_strip=lambda: refreshed.append(True),
+    )
+    check = {"item": "Labels", "functional_status": "verified", "note": "Read at 640 px"}
+    assert MainWindow._report_goal_check(window, scopes[1], "Claude", check)["ok"]
+    assert [len(store.get_product_brief(work_id).to_review()) for work_id in works] == [0, 1]
+    assert refreshed == [True]
+    for scope, item in ((object(), "Labels"), (scopes[0], "Colours")):
+        assert not MainWindow._report_goal_check(window, scope, "Claude", {**check, "item": item})["ok"]

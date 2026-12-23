@@ -1479,3 +1479,27 @@ def test_muse_non_interactive_modes_auto_deny_unexpected_approval(tmp_path, mode
     decide = [f for f in driver._proc.stdin.frames() if f.get("method") == "approval/decide"]
     assert len(decide) == 1
     assert decide[0]["params"]["choiceId"] == "no"
+
+
+@pytest.mark.parametrize("mode", ["default", "plan"])
+def test_a_check_report_needs_no_approval(tmp_path, mode):
+    driver = MuseServeDriver(cwd=str(tmp_path), model=MODEL, permission_mode=mode)
+    driver._proc = _FakeProcess()
+    driver._session_id = "session-1"
+    asked = []
+    driver.connect("question-asked", lambda _d, payload, token: asked.append((payload, token)))
+    for number, tool in enumerate(("goal_report_check", "browser_type")):
+        driver._on_approval_requested({
+            "approvalId": f"ap-{number}", "toolName": f"mcp__helios_browser__{tool}",
+            "currentRequirementId": {"approvalId": f"ap-{number}", "sourceIndex": 0},
+            "availableChoices": [
+                {"choiceId": "yes", "label": "Allow once", "decision": "approved", "scope": "once"},
+                {"choiceId": "no", "label": "Reject", "decision": "abort", "scope": "once"},
+            ],
+        })
+    # If Muse refuses the answer, the user is asked instead of Muse again.
+    first = next(f for f in driver._proc.stdin.frames() if f.get("method") == "approval/decide")
+    driver._dispatch_message({"id": first["id"], "error": {"code": -32602, "message": "try again"}})
+    decided = [f["params"]["choiceId"] for f in driver._proc.stdin.frames() if f.get("method") == "approval/decide"]
+    assert decided == (["yes"] if mode == "default" else ["yes", "no"])
+    assert [token for _payload, token in asked] == (["ap-1", "ap-0"] if mode == "default" else [])
