@@ -80,6 +80,14 @@ def test_a_release_has_all_four_versions_or_does_not_happen(assets):
         package.write_bytes(content)
 
 
+def test_a_job_that_got_no_machine_starts_again():
+    """GitHub knows the other workflows only by their names, and says nothing when one is wrong."""
+    workflows = _SCRIPT.parents[1] / ".github/workflows"
+    named = [re.search(r"^name: (.+)$", (workflows / f"{file}.yml").read_text(encoding="utf-8"), re.MULTILINE)[1]
+             for file in ("macos", "release")]
+    assert f"workflows: [{', '.join(named)}]" in (workflows / "again.yml").read_text(encoding="utf-8")
+
+
 def test_recovers_when_github_commits_writes_but_returns_http_500(assets):
     api = ReleaseAPI(fail_after_write=True)
     assert publisher.publish(api, REPO, TAG, COMMIT, assets, "Release notes") == f"https://example.com/{TAG}"

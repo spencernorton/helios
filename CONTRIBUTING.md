@@ -129,6 +129,8 @@ The Mac and Windows apps are the same source, packaged by `packaging/helios.spec
 CI builds both, installs them on clean machines and uses them there
 (`tests/smoke_native.py`); the pictures it takes are attached to the run as
 `helios-pictures-<system>`. Look at them when your change is visible.
+GitHub has few Macs and ends a job that gets none within 15 minutes; such a job
+starts again by itself (`again.yml`).
 
 To run from the checkout on a Mac:
 

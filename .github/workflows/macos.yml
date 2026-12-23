@@ -22,8 +22,7 @@ permissions:
   contents: read
 concurrency:
   group: macos-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  # TEMPORARY while bringing the suite up: a waiting run keeps its place in the queue.
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   tests:
     runs-on: macos-15
