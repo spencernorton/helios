@@ -197,7 +197,7 @@ def _serve_project_file(request) -> None:
 def _mime(path: str, data: bytes) -> str:
     """WebKit refuses to show octet-stream, which is what logs, READMEs and
     most source files guess as; readable text is shown as text."""
-    guess = mimetypes.guess_type(path)[0] or ""
+    guess = _TYPES.guess_type(path)[0] or ""
     if guess.startswith(("text/", "image/", "audio/", "video/", "font/")) or guess in _SHOWN_TYPES:
         return guess
     head = data[:8192]
@@ -210,6 +210,9 @@ def _mime(path: str, data: bytes) -> str:
         return "text/plain; charset=utf-8"
     return guess or "application/octet-stream"
 
+
+# On a Mac and on Windows, other programs can change what the shared table says.
+_TYPES = mimetypes.MimeTypes() if MAC or WINDOWS else mimetypes
 
 _SHOWN_TYPES = frozenset({
     "application/pdf", "application/json", "application/xml", "application/javascript",

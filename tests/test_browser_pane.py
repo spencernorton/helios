@@ -157,7 +157,12 @@ def test_retry_after_renderer_failure_and_closing_related_tab(tmp_path, monkeypa
     assert _call(pane, "browser_read", tab=first["tab"])["text"] == "Ready"
     assert not crashed
 
-    parent.terminate_web_process()
+    if sys.platform == "win32":
+        parent._ask_page("Page.crash", {}, lambda *_: None)
+    elif sys.platform == "darwin":
+        parent.web._killWebContentProcessAndResetState()
+    else:
+        parent.terminate_web_process()
     _wait_until(lambda: crashed)
     result = _call(pane, "browser_tabs")["tabs"][0]
     assert not result["ok"] and result["url"] == report.as_uri()

@@ -106,3 +106,11 @@ def test_a_file_can_be_replaced_while_someone_reads_it(tmp_path):
     threading.Timer(0.05, reader.close).start()
     os.replace(tmp_path / "new", tmp_path / "old")
     assert (tmp_path / "old").read_text() == "new"
+
+
+@pytest.mark.parametrize(("path", "label"), [
+    (os.path.join(os.sep, "home", "alice", "Projects", "sprout"), os.path.join("Projects", "sprout")),
+    (os.sep + "srv", os.sep + "srv"), (os.sep, os.sep), ("", "(root)"),
+])
+def test_a_folder_is_labelled_by_its_last_two_names(path, label):
+    assert desktop.short_path(path) == label

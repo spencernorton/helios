@@ -38,6 +38,8 @@ if "--version" in sys.argv:
     sys.exit(print("2.1.300 (Claude Code)"))
 if "--help" in sys.argv:
     sys.exit(print(FLAGS))
+if "--mcp-config" not in sys.argv:
+    sys.exit(print("Signed in as Alice."))
 # The last of the long values it is given: each has to arrive as it was sent.
 json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]
 
@@ -177,6 +179,7 @@ def transcript(path: Path, cwd: Path, version: str, minutes_ago: float, turns: l
 def demo(home: Path) -> None:
     """A fictional home folder: one small project, its sessions and a stand-in agent."""
     stand_in(home / "bin")
+    (home / "Desktop").mkdir()  # where Windows' folder picker starts
     project = home / "Projects" / "sprout"
     (project / "sprout").mkdir(parents=True)
     source = project / "sprout" / "tasks.py"
@@ -331,10 +334,23 @@ def open_normally(pictures: Path, app: Path) -> None:
     time.sleep(4)
     photograph_screen(pictures / "first-start.png")
     if not MAC:  # macOS itself never opens an app twice
-        os.startfile(link)
-        time.sleep(6)
-        shown = subprocess.run(running, capture_output=True, text=True).stdout
-        assert shown.count("Helios.exe") == 1, f"A second start did not find the open window:\n{shown}"
+        from ctypes import create_unicode_buffer, windll
+
+        user32, title = windll.user32, create_unicode_buffer(99)
+
+        def in_front() -> str:
+            user32.GetWindowTextW(user32.GetForegroundWindow(), title, 99)
+            return title.value
+
+        with subprocess.Popen(["charmap"]) as other:
+            wait("No other window came in front", lambda: in_front() == "Character Map")
+            for up in (0, 2):  # after Alt, Windows lets any program come in front
+                user32.keybd_event(0x12, 0, up, 0)
+            os.startfile(link)
+            wait("A second start did not show the window", lambda: in_front() == "Helios")
+            other.kill()
+        wait("A second start opened a second Helios", lambda: subprocess.run(
+            running, capture_output=True, text=True).stdout.count("Helios.exe") == 1)
     subprocess.run(leave, check=True, timeout=30)
     wait("Helios did not quit", lambda: "Helios" not in subprocess.run(
         [*running, *(["-l"] if MAC else [])], capture_output=True, text=True).stdout)
@@ -435,10 +451,11 @@ def shows_a_session(window, _project, shoot):
     apply_color_scheme("dark")
 
 
-def shows(window, text: str) -> bool:
+def shows(window, text: str, part=None) -> bool:
     from gi.repository import Gtk
 
-    return any(text in label.get_text() for label in widgets(window._transcript) if isinstance(label, Gtk.Label))
+    labels = (it for it in widgets(part or window._transcript) if isinstance(it, Gtk.Label))
+    return any(text in label.get_text() for label in labels)
 
 
 def runs_an_agent(window, _project, shoot):
@@ -617,19 +634,22 @@ def takes_clicks_and_keys(window, project, shoot):
     """Words go where the last click was: into the page, then into the message box."""
     view = yield from open_page(window, project)
 
-    def field_has(word: str):
-        end, text = time.monotonic() + 5, None
-        while text != word:
-            assert time.monotonic() < end, f"The page's field has {text!r}, not {word!r}"
+    def page_has(script: str, wanted: str):
+        end, found = time.monotonic() + 10, None
+        while found != wanted:
+            assert time.monotonic() < end, f"In the page, {script} is {found!r}, not {wanted!r}"
             yield 200
-            text = yield from ask(view, "document.querySelector('input').value")
+            found = yield from ask(view, script)
+
+    def field_has(word: str):
+        yield from page_has("document.querySelector('input').value", word)
 
     middle = yield from ask(view, "const box = document.querySelector('input').getBoundingClientRect();"
                                   "`${box.x + box.width / 2} ${box.y + box.height / 2}`")
     x, y = map(float, middle.split())
     _found, page = view.compute_bounds(window)
     click(window, page.get_x() + x, page.get_y() + y)
-    yield 500
+    yield from page_has("document.activeElement.tagName", "INPUT")
     press_keys(window, "water")
     yield from field_has("water")
     press_keys(window, "a", command=True)
@@ -652,15 +672,26 @@ def takes_clicks_and_keys(window, project, shoot):
     window.activate_action("win.toggle-browser", None)
 
 
-def notifies(_window, _project, shoot):
-    from gi.repository import Gio
+def notifies(window, _project, shoot):
+    from gi.repository import Gio, GLib
 
-    note = Gio.Notification.new("Claude finished")
-    note.set_body("Show tasks with a due date first is ready for your next message.")
-    Gio.Application.get_default().send_notification("demo", note)
+    app = Gio.Application.get_default()
+    app.show_notification("demo", "Claude finished", "Check the colours against contrast rules is ready for "
+                          "your next message.", "focus-session", GLib.Variant("s", f"{OTHERS}3"))
     yield 2500
+    if not MAC:  # a build machine does not disturb: Windows only lists what arrives
+        os.startfile("ms-actioncenter:")
+        yield 2500
     shoot("notification")
-    Gio.Application.get_default().withdraw_notification("demo")
+    if not MAC:
+        from ctypes import windll
+
+        from helios import windows
+
+        os.startfile("ms-actioncenter:")
+        assert not windll.user32.SendMessageW(windows._icon.window, windows._FROM_ICON, 0, 0x405)  # a click on it
+        yield from wait_for("The session it is about", lambda: shows(window, "The dates were too light"))
+    app.withdraw_notification("demo")
 
 
 def picks_a_folder(window, _project, shoot):
@@ -764,6 +795,7 @@ def run(project: Path, pictures: Path, check) -> None:
 
             NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         yield from wait_for("The conversation", lambda: shows(window, "Overdue"))
+        yield from wait_for("The list of models", lambda: not shows(window, MODEL, window))
         yield 1500
         yield from check(window, project, lambda picture: photograph(window, pictures / f"{picture}.png"))
         outcome.append("passed")

@@ -18,6 +18,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk  # noqa: E402
 
 from helios.backend.search import SearchHit, search_sessions
+from helios.desktop import short_path
 
 
 class SearchDialog(Adw.Window):
@@ -221,17 +222,12 @@ class _HitRow(Gtk.ListBoxRow):
 
         # The cwd used to be the row's title. Keep it visible as a subtitle:
         # it is the only thing telling apart two sessions in different repos.
-        where_sub = Gtk.Label(label=_leaf(hit.project_cwd), xalign=0)
+        where_sub = Gtk.Label(label=short_path(hit.project_cwd), xalign=0)
         where_sub.add_css_class("caption")
         where_sub.add_css_class("dim-label")
         where_sub.set_ellipsize(3)
         box.append(where_sub)
         self.set_child(box)
-
-
-def _leaf(cwd: str) -> str:
-    parts = [p for p in cwd.split("/") if p]
-    return "/".join(parts[-2:]) if len(parts) >= 2 else (cwd or "(root)")
 
 
 def _humanize(ts: float) -> str:

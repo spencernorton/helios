@@ -142,6 +142,27 @@ class HeliosApplication(Adw.Application):
             lambda *_: self._apply_saved_scheme(),
         )
 
+    # --- notifications ---
+
+    def show_notification(self, nid: str, title: str, body: str, action: str,
+                          target: GLib.Variant | None = None, *, urgent: bool = False) -> None:
+        """Post a desktop notification. A click on it runs one of the app's actions."""
+        if desktop.WINDOWS:
+            native.show_notification(nid, title, body, lambda: self.activate_action(action, target))
+            return
+        note = Gio.Notification.new(title)
+        note.set_body(body)
+        note.set_default_action_and_target_value(f"app.{action}", target)
+        if urgent:
+            note.set_priority(Gio.NotificationPriority.HIGH)
+        self.send_notification(nid, note)
+
+    def withdraw_notification(self, nid: str) -> None:
+        if desktop.WINDOWS:
+            native.withdraw_notification(nid)
+        else:
+            Gio.Application.withdraw_notification(self, nid)
+
     # --- styling ---
 
     def _apply_style(self) -> None:

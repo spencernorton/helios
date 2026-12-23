@@ -22,8 +22,10 @@ from AppKit import (  # noqa: E402
     NSWindowBelow,
 )
 
+from helios import desktop  # noqa: E402
+
 #: The system's text: family, and its size in pixels.
-TEXT = (".AppleSystemUIFont", 13)
+TEXT = (desktop.TEXT_FONT, 13)
 #: helios.css has the rest of the look under this name.
 STYLE = "helios-mac"
 

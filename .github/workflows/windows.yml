@@ -122,7 +122,8 @@ jobs:
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           # GitHub's Windows 11 machine starts with the first-use questions of Windows over everything.
-          Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction Ignore |
+          Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker,
+            StartMenuExperienceHost, SearchHost -ErrorAction Ignore |
             Stop-Process -Force
           python tests/smoke_native.py $env:LOCALAPPDATA\Programs\Helios\Helios.exe pictures
       - name: What Windows recorded about crashes

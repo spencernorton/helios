@@ -217,6 +217,12 @@ window.helios-mac:not(.helios-glass) .helios-session-list list {
  * margins undo the padding libadwaita keeps around them. */
 window.helios-windows {
     --window-radius: 8px;
+    --monospace-font-family: "Cascadia Mono", Consolas;
+}
+
+window.helios-windows .helios-activity-detail,
+window.helios-windows .helios-tool-chip {
+    font-family: var(--monospace-font-family);
 }
 
 window.helios-windows windowcontrols.end {

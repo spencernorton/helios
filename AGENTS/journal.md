@@ -8,6 +8,10 @@
 - Hold an agent and everything it started together. Linux and macOS have sessions and process groups, Windows has job objects. A process is known by its number and its start, on every system: numbers come back, and on a Mac 1 is the system itself.
 - Never ask Windows about a file on another computer because a page or an agent named it. The question alone signs the person in there.
 - Take `@C:\…` for what it is. A quoted reference lost its backslashes, and the space that keeps an agent from attaching files was only put before paths with a `/`.
+- Start the program behind an npm command, not its `.cmd` file. `cmd.exe` reads the arguments a second time: it drops everything after a line break and runs what follows an `&`. A file Helios cannot read gets no such text. Windows also has no `exec`, so the estate proxy stays and ends with its server.
+- Expect C on Windows to end the app without a word when it gets a date format or a file number it does not know. `%-d` in three date labels did that to every session with a dated message. `_windows.py` turns such a call into an error, as on Linux.
+- Name the fonts on Windows. What Pango calls *monospace* there is Courier New, and *Sans* is Tahoma.
+- Show notifications on Windows through Windows itself. GLib shows them too, but a click on one of its own does nothing, so *Claude finished* would not lead to the session.
 - Name Helios's own icons `helios-…`. GTK prefers a coloured icon of the system's theme over an app's own with the same name, on Linux too.
 - Package both with PyInstaller: a disk image for Apple silicon, an installer for one person on Windows. Neither is signed yet.
 - Test the installed apps on clean machines. `tests/smoke_native.py` opens them the way a new owner does, then runs each check in an app of its own: an agent turn with a stand-in, the browser pane, real clicks and keys, the folder picker, a notification. Its pictures are attached to every run.

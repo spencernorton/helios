@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import weakref
 from types import SimpleNamespace
+from urllib.parse import urldefrag
 
 import objc
 from AppKit import (
@@ -299,14 +300,19 @@ class _Delegate(NSObject):
 
 # ── the view ─────────────────────────────────────────────────────────────
 
+def _address(page) -> str:
+    url = page and page.URL()
+    return str(url.absoluteString()) if url else ""
+
 
 class WebView(NativeWebView):
     __gtype_name__ = "HeliosMacWebView"
 
     def __init__(self, web_context=None, network_session=None, related_view=None) -> None:
         super().__init__()
-        configuration = related_view.opening if related_view is not None else None
-        if configuration is None:
+        if related_view is not None:
+            configuration = related_view.opening or related_view.web.configuration()
+        else:
             configuration = WKWebViewConfiguration.alloc().init()
             configuration.setWebsiteDataStore_(
                 WKWebsiteDataStore.defaultDataStore() if network_session is not None
@@ -327,9 +333,13 @@ class WebView(NativeWebView):
         self._box.setClipsToBounds_(True)
         self._box.addSubview_(self.web)
 
-    def sync(self) -> None:
-        url = self.web.URL()
-        self._set("uri", str(url.absoluteString()) if url is not None else "")
+    def sync(self, tries: int = 50) -> None:
+        url, here = _address(self.web), _address(self.web.backForwardList().currentItem())
+        if tries and url != here and urldefrag(url)[0] == urldefrag(here)[0]:
+            # WebKit names the new address before it has jumped there within the page.
+            GLib.timeout_add(20, lambda: self.sync(tries - 1) and False)
+        else:
+            self._set("uri", url)
         self._set("title", str(self.web.title() or ""))
         self._set("is-loading", bool(self.web.isLoading()))
         self._set("estimated-load-progress", min(1.0, max(0.0, float(self.web.estimatedProgress()))))
@@ -361,15 +371,19 @@ class WebView(NativeWebView):
     def can_go_forward(self) -> bool:
         return bool(self.web.canGoForward())
 
+    # goBack() would pass over a page that no click led to, and end on another one
+    # than the pane asked about.
     def go_back(self) -> None:
-        self.web.goBack()
+        if item := self.web.backForwardList().backItem():
+            self.web.goToBackForwardListItem_(item)
 
     def go_forward(self) -> None:
-        self.web.goForward()
+        if item := self.web.backForwardList().forwardItem():
+            self.web.goToBackForwardListItem_(item)
 
     def get_back_forward_list(self):
         def entry(item):
-            return item and SimpleNamespace(get_uri=lambda: str(item.URL().absoluteString()))
+            return item and SimpleNamespace(get_uri=lambda: _address(item))
 
         history = self.web.backForwardList()
         return SimpleNamespace(get_back_item=lambda: entry(history.backItem()),

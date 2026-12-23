@@ -631,8 +631,10 @@ class WebView(NativeWebView):
         code = args.get(4)
         if 0x70 <= code <= 0x87:
             key = Gdk.KEY_F1 + code - 0x70
+        elif character := _user32.MapVirtualKeyW(code, 2) & 0xFFFF:
+            key = Gdk.unicode_to_keyval(ord(chr(character).lower()))
         else:
-            key = Gdk.unicode_to_keyval(ord(chr(_user32.MapVirtualKeyW(code, 2) & 0xFFFF).lower()))
+            return  # Ctrl by itself, for example
         for name in app.get_actions_for_accel(Gtk.accelerator_name(key, state)):
             args(8, 1)
             _ok, action, target = Gio.Action.parse_detailed_name(name)

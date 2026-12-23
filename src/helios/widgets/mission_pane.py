@@ -512,19 +512,14 @@ class MissionPane(Gtk.Box):
         root = self.get_root()
         if root is not None:
             app = root.get_application()
-        note = Gio.Notification.new(f"tandem mission gated: {safe_slug}")
-        note.set_body(
-            f"after {phase_name} — approve from the Missions pane or: "
-            f"tandem mission approve {mission.slug}"
-        )
-        try:
-            note.set_default_action("app.focus-missions")
-        except Exception:
-            pass
         if app is not None:
             try:
                 nid = notifications.mission_gate_id(mission.slug)
-                app.send_notification(nid, note)
+                app.show_notification(
+                    nid, f"tandem mission gated: {safe_slug}",
+                    f"after {phase_name} — approve from the Missions pane or: "
+                    f"tandem mission approve {mission.slug}", "focus-missions",
+                )
                 notifications.NotificationLedger().record(
                     nid, kind=notifications.KIND_MISSION_GATE, target=mission.slug,
                 )

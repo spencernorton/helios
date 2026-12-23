@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import gi
 
@@ -1101,8 +1102,8 @@ def _card_widget(head: object, results: list[ToolResult], elapsed: dict) -> Gtk.
 
 def _is_own_draft(path: str) -> bool:
     """An agent drafts its plan in its own folder. That is no change to the work."""
-    kimi = os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")
-    return path.startswith((f"{CLAUDE_HOME}/plans/", f"{kimi}/sessions/"))
+    kimi = Path(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"))
+    return any(Path(path).is_relative_to(folder) for folder in (CLAUDE_HOME / "plans", kimi / "sessions"))
 
 
 def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
@@ -1117,7 +1118,7 @@ def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
             paths.append(path)
     if not paths:
         return None
-    text = "Files changed: " + ", ".join(p.rsplit("/", 1)[-1] for p in paths[:6])
+    text = "Files changed: " + ", ".join(os.path.basename(p) for p in paths[:6])
     if len(paths) > 6:
         text += f" +{len(paths) - 6}"
     label = Gtk.Label(label=text, xalign=0)

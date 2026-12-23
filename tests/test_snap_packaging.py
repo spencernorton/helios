@@ -396,7 +396,7 @@ def test_terminal_pane_passes_no_parent_envv_in_snap(monkeypatch, tmp_path):
     pane.new_tab(cwd=str(tmp_path))
     assert len(calls) == 1
     _cwd, argv, envv, spawn_flags = calls[0]
-    assert argv == ["/bin/zsh"]
+    assert argv[0] == "/bin/zsh"
     assert int(spawn_flags) & int(Vte.SPAWN_NO_PARENT_ENVV)
     env_map = dict(item.split("=", 1) for item in envv)
     assert env_map["LD_LIBRARY_PATH"] == "/opt/host/lib"

@@ -19,6 +19,11 @@ WINDOWS = sys.platform == "win32"
 #: Ubuntu's icon theme draws this name as a globe. Elsewhere Helios brings its own.
 GLOBE_ICON = "globe-symbolic" if MAC or WINDOWS else "network-workgroup-symbolic"
 
+#: Pango's own "Sans" is an older font on a Mac and on Windows. helios.css has the font
+#: for code on Windows once more.
+TEXT_FONT = ".AppleSystemUIFont" if MAC else "Segoe UI Variable Text" if WINDOWS else "Sans"
+CODE_FONT = "Cascadia Mono,Consolas" if WINDOWS else "monospace"
+
 _MAC_KEYS = {"Ctrl": "⌘", "Shift": "⇧", "Enter": "↩"}
 
 
@@ -33,6 +38,12 @@ def keys(shortcut: str) -> str:
 def accel(accelerator: str) -> str:
     """GTK reads <Primary> as Control everywhere, but a Mac uses Command."""
     return accelerator.replace("<Primary>", "<Meta>") if MAC else accelerator
+
+
+def short_path(path: str) -> str:
+    """The last two names of a folder, as a label for it."""
+    names = [name for name in re.split(r"[\\/]" if WINDOWS else "/", path) if name]
+    return os.sep.join(names[-2:]) if len(names) > 1 else path or "(root)"
 
 
 def adopt_login_path() -> None:
