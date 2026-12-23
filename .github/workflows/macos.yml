@@ -24,6 +24,20 @@ concurrency:
   group: macos-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  backend:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: pytest (GTK hidden)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install -q pytest
+          mkdir -p "$RUNNER_TEMP/nogtk"
+          printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
+          PYTHONPATH="$RUNNER_TEMP/nogtk" "$RUNNER_TEMP/python/bin/python" -m pytest -q -p no:cacheprovider
   build:
     runs-on: macos-15
     timeout-minutes: 30
@@ -39,13 +53,8 @@ jobs:
         run: |
           brew install --quiet gtk4 libadwaita gtksourceview5 vte3 adwaita-icon-theme pygobject3 python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv --system-site-packages "$RUNNER_TEMP/python"
-          "$RUNNER_TEMP/python/bin/pip" install -q pyinstaller==6.22.3 pyobjc-framework-WebKit==13.1 pillow==12.2.0 pytest
+          "$RUNNER_TEMP/python/bin/pip" install -q pyinstaller==6.22.3 pyobjc-framework-WebKit==13.1 pillow==12.2.0
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
-      - name: pytest (GTK hidden)
-        run: |
-          mkdir -p "$RUNNER_TEMP/nogtk"
-          printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
-          PYTHONPATH="$RUNNER_TEMP/nogtk" python -m pytest -q -p no:cacheprovider
       - name: Package the app
         run: |
           python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec

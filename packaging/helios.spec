@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PIL import Image
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 from PyInstaller.utils.hooks.gi import GiModuleInfo
 
 MAC = sys.platform == "darwin"
@@ -30,8 +30,11 @@ if MAC:  # Apple's icons fill 824 of 1024 points
     canvas.save(icon)
     subprocess.run(["cc", "-O2", "-o", made / "setsid", ROOT / "packaging/setsid.c"], check=True)
     binaries.append((str(made / "setsid"), "."))
+    datas += copy_metadata("pyobjc-framework-Cocoa") + copy_metadata("pyobjc-framework-WebKit")  # their licences
 else:
     art.save(icon, sizes=[(size, size) for size in (16, 20, 24, 32, 40, 48, 64, 256)])
+    # The browser pane's engine, and the message bus that lets a second start find the open window.
+    binaries += [(str(Path(sys.executable).with_name(name)), ".") for name in ("WebView2Loader.dll", "gdbus.exe")]
 
 analysis = Analysis(
     [str(ROOT / "packaging/entry.py")],
@@ -48,9 +51,20 @@ analysis = Analysis(
 )
 # Both systems draw their own mouse pointers.
 analysis.datas = [entry for entry in analysis.datas if "/cursors/" not in entry[0].replace("\\", "/")]
+# The licence of every library that comes along: Homebrew keeps it at the top of the
+# library's folder, MSYS2 keeps all of them in one place.
+sources = {Path(source).resolve() for _, source, _ in analysis.binaries}
+folders = {Path(*path.parts[:6]) for path in sources if "Cellar" in path.parts} if MAC else set(
+    (Path(sys.base_prefix) / "share/licenses").iterdir())
+analysis.datas += [
+    (f"licenses/{folder.parent.name if MAC else folder.name}/{text.name}", str(text), "DATA")
+    for folder in folders for text in folder.iterdir()
+    if text.is_file() and (not MAC or re.match("copying|copyright|licen[cs]e|l?gpl|notice", text.name, re.I))
+]
 exe = EXE(
     PYZ(analysis.pure),
     analysis.scripts,
+    [("X utf8", None, "OPTION")],  # text is UTF-8, also where the system's own is not
     exclude_binaries=True,
     name="Helios",
     icon=str(icon),

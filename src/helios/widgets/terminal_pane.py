@@ -30,6 +30,9 @@ def _load_vte():
     return Vte
 
 
+_GET_VTE = "Run “brew install vte3”" if MAC else "On Ubuntu, install gir1.2-vte-3.91"
+
+
 class TerminalPane(Gtk.Box):
     __gsignals__ = {
         # Selected terminal text, for the composer.
@@ -50,7 +53,7 @@ class TerminalPane(Gtk.Box):
             page = Adw.StatusPage(
                 icon_name="utilities-terminal-symbolic",
                 title="Terminal unavailable",
-                description="VTE is missing. On Ubuntu, install gir1.2-vte-3.91 and restart Helios.",
+                description=f"VTE is missing. {_GET_VTE} and restart Helios.",
             )
             page.set_vexpand(True)
             self.append(page)

@@ -27,33 +27,48 @@ defaults:
   run:
     shell: bash
 jobs:
+  # The runner brings MSYS2, the only distribution of GTK 4 for Windows with Python.
+  backend:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Python
+        shell: pwsh
+        run: |
+          & C:\msys64\usr\bin\bash.exe -lc 'pacman --noconfirm --noprogressbar -Sy --needed mingw-w64-ucrt-x86_64-{python,python-psutil,python-pytest}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
+      - name: pytest (GTK hidden)
+        # As in the installed app: text is UTF-8, and paths have the separator of
+        # Windows. MSYS2's Python uses "/" wherever Git Bash has set MSYSTEM.
+        run: |
+          mkdir -p "$RUNNER_TEMP/nogtk"
+          printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
+          env -u MSYSTEM PYTHONUTF8=1 PYTHONPATH="$RUNNER_TEMP/nogtk" python -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/t"
   build:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The runner brings MSYS2, the only distribution of GTK 4 for Windows with Python.
       - name: Install GTK, Python and the packaging tools
         shell: pwsh
         run: |
           $msys = 'C:\msys64\usr\bin\bash.exe'
           & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
           & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
-          & $msys -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-{gtk4,libadwaita,gtksourceview5,adwaita-icon-theme,webview2-loader,python,python-gobject,python-psutil,python-pillow,python-pytest,pyinstaller,nsis}'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-{gtk4,libadwaita,gtksourceview5,adwaita-icon-theme,webview2-loader,python,python-gobject,python-psutil,python-pillow,pyinstaller,nsis}'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
-          # With it set, MSYS2's Python writes paths with "/". People who install Helios do not have it.
-          'MSYSTEM=' >> $env:GITHUB_ENV
-      - name: pytest (GTK hidden)
-        run: |
-          mkdir -p "$RUNNER_TEMP/nogtk"
-          printf 'raise ModuleNotFoundError("gtk hidden in CI")\n' > "$RUNNER_TEMP/nogtk/gi.py"
-          PYTHONPATH="$RUNNER_TEMP/nogtk" python -m pytest -q -p no:cacheprovider
       - name: Package the app
         run: |
-          python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
+          env -u MSYSTEM python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py | tr -d '\r')
           makensis -V2 "-DVERSION=$version" packaging/windows.nsi
           mkdir -p windows-dist
@@ -93,7 +108,7 @@ jobs:
           if ($done.ExitCode) { throw "The installer ended with $($done.ExitCode)" }
           Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Helios
       - name: Open it, use it and photograph it
-        run: python tests/smoke_native.py "$LOCALAPPDATA/Programs/Helios/Helios.exe" pictures
+        run: env -u MSYSTEM python tests/smoke_native.py "$LOCALAPPDATA/Programs/Helios/Helios.exe" pictures
       - name: Uninstall it
         if: always()
         shell: pwsh

@@ -204,7 +204,7 @@ class HeliosApplication(Adw.Application):
         about.set_application_icon(APP_ID)
         about.set_developer_name("Spencer Norton")
         about.set_version(__version__)
-        about.set_comments("Native Ubuntu GUI for Claude Code and OpenAI Codex")
+        about.set_comments("A native desktop app for Claude Code and OpenAI Codex")
         about.set_license_type(Gtk.License.MIT_X11)
         about.set_copyright("© 2026 Spencer Norton")
         about.set_website("https://github.com/spencernorton/helios")

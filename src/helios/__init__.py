@@ -1,4 +1,4 @@
-"""Helios — native Ubuntu GUI for Claude Code (and OpenAI Codex)."""
+"""Helios — native desktop app for Claude Code (and OpenAI Codex)."""
 
 __version__ = "0.131.0"
 APP_ID = "dev.norvi.Helios"

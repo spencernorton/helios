@@ -51,6 +51,7 @@ from helios.backend.ui_state import (
     default_cwd,
     store as ui_state_store,
 )
+from helios.desktop import MAC, WINDOWS
 from helios.log import log_file_path
 
 # The shortlist list renders eagerly; several hundred Adw rows in one pass is a
@@ -569,6 +570,12 @@ class SettingsDialog(Adw.PreferencesDialog):
             f"{APP_ID}, and Dynamic opacity OFF — it hides the blur on whichever "
             "window has focus, which is always this one while you are using it."
         )
+        if MAC:
+            glass_row.set_title("Translucent conversation")
+            glass_row.set_subtitle(
+                "The desktop shows through behind the conversation instead of the session list."
+            )
+        glass_row.set_visible(not WINDOWS)  # nothing there blurs what is behind a GTK window
         glass_row.set_active(
             appearance.normalize_glass(
                 appearance_ui.get(appearance.GLASS_UI_STATE_KEY, False)
@@ -1870,6 +1877,7 @@ class SettingsDialog(Adw.PreferencesDialog):
             "notify::active",
             lambda row, _p: ui_state_store().set(OS_AGENT_ENABLED_KEY, row.get_active()),
         )
+        self._os_agent_row.set_visible(not (MAC or WINDOWS))
         auto_group.add(self._os_agent_row)
 
         self._trusted_hosts_expander = Adw.ExpanderRow(title="Trusted browser hosts")

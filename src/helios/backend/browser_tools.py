@@ -46,9 +46,10 @@ INSTRUCTIONS = (
     "marks), browser_console, browser_network, and browser_close_tab to clean "
     "up temporary verification tabs. "
     "For external web browsers (Brave/Chrome/Chromium over local CDP), use "
-    "external_browser_* tools. For native desktop apps (when enabled in "
-    "Settings -> Tools -> Desktop OS navigation), use desktop_* tools. "
-    "Files in your working folder and localhost are immediately available; "
+    "external_browser_* tools. "
+    + ("" if MAC or WINDOWS else "For native desktop apps (when enabled in "
+       "Settings -> Tools -> Desktop OS navigation), use desktop_* tools. ")
+    + "Files in your working folder and localhost are immediately available; "
     "remote sites, files outside the workspace, and desktop OS control ask "
     "the user for approval first. "
     "Within chat replies, Helios also natively renders inline local images "
@@ -539,6 +540,10 @@ TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
 ]
+if MAC or WINDOWS:
+    # Known gap: Helios drives other apps through Linux's accessibility bus only.
+    TOOLS = [tool for tool in TOOLS if not tool["name"].startswith("desktop_")]
+
 TOOL_NAMES = frozenset(tool["name"] for tool in TOOLS)
 
 _bus_address = ""

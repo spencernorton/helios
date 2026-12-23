@@ -428,7 +428,7 @@ def present_goal_dialog(
     brief_box.set_margin_top(6)
 
     target_entry = Gtk.Entry()
-    target_entry.set_placeholder_text("Delivery target (e.g. normal desktop launcher on Linux Wayland)")
+    target_entry.set_placeholder_text("Delivery target (e.g. the installed app, opened normally)")
     target_entry.set_text(brief.delivery_target if brief is not None else "")
     brief_box.append(target_entry)
 
