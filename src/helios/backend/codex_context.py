@@ -135,17 +135,6 @@ CODEX_DEVELOPER_INSTRUCTIONS = (
 )
 
 
-def shared_context_for_cwd(cwd: str, *, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """Return no copied provider context.
-
-    Kept as a compatibility seam while the typed P1 context compiler is built.
-    Native provider instruction sources own durable repository guidance.
-    """
-
-    del cwd, max_chars
-    return ""
-
-
 def inject_shared_context(
     cwd: str,
     user_text: str,

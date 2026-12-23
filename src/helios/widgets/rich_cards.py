@@ -34,7 +34,7 @@ from helios.backend.rich_chat import (  # noqa: E402
     inspect_file_item,
     resolve_local_image,
 )
-from helios.widgets._clipboard import copy_text_with_feedback, flash_copied  # noqa: E402
+from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, FAST_MS  # noqa: E402
 from helios.widgets.code_block import CodeBlock  # noqa: E402
@@ -1182,8 +1182,3 @@ class GenericRichCard(Gtk.Box):
             body.append(_action_flow(block.actions))
 
         self.append(body)
-
-
-def copy_button_flash(button: Gtk.Button, restore_icon: str = "edit-copy-symbolic") -> None:
-    """Re-export for convenience."""
-    flash_copied(button, restore_icon=restore_icon)
