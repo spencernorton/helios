@@ -27,6 +27,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
+from helios.backend.process.approvals import ALLOW_ONCE, ALLOW_SESSION  # noqa: E402
 from helios.widgets._text import after_frames, reading_view  # noqa: E402
 
 
@@ -359,8 +360,8 @@ def _present_approval(
             finish(answer)
             return
         words = entry.get_text().strip()
-        while words in dict(question.options):
-            words = f"{feedback}: {words}"  # typed words never press a button
+        while words in {*dict(question.options), ALLOW_ONCE, ALLOW_SESSION}:
+            words = f"{feedback}: {words}"  # typed words never press a button, shown or not
         finish(words or feedback)
 
     def release() -> None:

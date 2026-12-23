@@ -271,7 +271,8 @@ Two rules hold whatever you pick:
 
 **The approval dialog** is the same for Claude, GPT, Muse, Kimi and
 OpenRouter. It shows what the agent wants to do, the reason it gave, the
-whole command or the diff, and what a wider answer would cover. *Allow once*
+whole command, the diff or the arguments of the tool, and what a wider
+answer would cover. *Allow once*
 approves this request. *Allow for this session* also covers what the dialog
 names, until this conversation's agent process exits — nothing is written to
 disk. Some requests offer more: *Allow and auto-accept edits* (Claude, for

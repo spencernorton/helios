@@ -270,6 +270,15 @@ def test_words_typed_into_an_approval_only_go_with_deny(show_dialog, typed, answ
     assert answers == [answer] and not dismissed
 
 
+def test_typed_words_never_press_a_button_that_is_not_offered(show_dialog):
+    payload = _payload()
+    payload["questions"][0]["options"] = ["Allow once", "Deny"]
+    window, _dialog, answers, _dismissed = show_dialog(payload)
+    next(widget for widget in _walk(window) if isinstance(widget, Adw.EntryRow)).set_text(SESSION)
+    _button(window, "Deny").emit("clicked")
+    assert answers == [f"Deny: {SESSION}"]
+
+
 def test_words_from_a_refused_answer_are_there_again(show_dialog):
     window, _dialog, answers, _dismissed = show_dialog({**_payload(), "feedbackText": "Use make clean"})
     assert not _button(window, "Allow once").get_sensitive()

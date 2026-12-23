@@ -123,6 +123,8 @@ def _action(tool: str, arguments: dict) -> str:
 
 def _notes(tool: str, arguments: dict, cwd: str, cwd_label: str) -> list[str]:
     """What the command or the diff does not show."""
+    if tool.startswith("mcp__"):
+        return []  # its server may run anywhere, and its arguments mean what it says
     path = edit_path(arguments)
     overwrites = arguments.get("mode") != "append"
     return [note for note, applies in (

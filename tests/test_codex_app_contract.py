@@ -308,6 +308,7 @@ def test_native_plan_is_a_workflow_and_forces_read_only_without_replacing_policy
 
 COMMAND = "item/commandExecution/requestApproval"
 FILES = "item/fileChange/requestApproval"
+TOOL = "mcpServer/elicitation/request"
 
 
 def test_a_command_approval_shows_the_script_and_folder():
@@ -359,6 +360,43 @@ def test_a_file_approval_shows_every_file_and_its_change():
         "Write /repo/notes.txt\n+hello\n\nDelete /repo/old.sql\n--- a table\n\n"
         "Edit /repo/a.py → /repo/b.py\n@@ -1 +1 @@\n-x\n+y")
     assert "did not say" in approval_question(FILES, {"itemId": "patch"})["detail"]["text"]
+
+
+def _tool_request(persist):
+    return {"serverName": "maple", "mode": "form", "message": 'Allow the maple MCP server to run tool "publish"?',
+            "requestedSchema": {"type": "object", "properties": {}},
+            "_meta": {"codex_approval_kind": "mcp_tool_call", "persist": persist, "tool_name": "publish",
+                      "tool_description": "Publish a release.", "tool_params": {"release": "autumn"}}}
+
+
+def test_an_mcp_tool_approval_shows_the_tool_and_its_arguments():
+    payload = approval_question(TOOL, _tool_request(["session", "always"]))
+    assert payload["questions"][0]["question"] == "Allow GPT to use publish from maple?\n\nPublish a release."
+    assert payload["questions"][0]["options"] == ["Allow once", "Allow for this session", "Deny"]
+    assert payload["detail"]["title"] == "Arguments" and '"release": "autumn"' in payload["detail"]["text"]
+    assert "covers every use of this tool" in payload["grantScope"]
+    # Nothing is offered that Codex would not take.
+    payload = approval_question(TOOL, _tool_request("always"))
+    assert payload["questions"][0]["options"] == ["Allow once", "Deny"] and not payload["grantScope"]
+
+
+def test_an_mcp_tool_approval_names_its_server_and_guesses_no_folder():
+    request = {**_tool_request("session"), "serverName": "maple__prod"}
+    request["_meta"]["tool_params"] = {"file_path": "report.pdf"}  # a file on the server's side
+    payload = approval_question(TOOL, request, cwd="/repo")
+    assert payload["questions"][0]["question"].startswith("Allow GPT to use publish from maple__prod?")
+    assert not payload["caption"]
+
+
+@pytest.mark.parametrize(("answer", "response"), [
+    ("Allow once", {"action": "accept", "content": {}}),
+    ("Allow for this session", {"action": "accept", "content": {}, "_meta": {"persist": "session"}}),
+    ("Deny", {"action": "decline"}),
+    (None, {"action": "decline"}),
+    ("Always allow", {"action": "cancel"}),  # typed words end the turn, and never allow anything
+])
+def test_an_mcp_tool_approval_is_answered_as_an_elicitation(answer, response):
+    assert interaction_response(TOOL, answer) == response
 
 
 def test_a_subagent_is_named_and_gets_no_words_meant_for_the_chat():

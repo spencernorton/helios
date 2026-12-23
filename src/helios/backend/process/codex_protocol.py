@@ -153,18 +153,17 @@ SUPPORTED_SERVER_REQUEST_METHODS: frozenset[str] = frozenset(
         "item/tool/call",
         "item/tool/requestUserInput",
         "currentTime/read",
+        "mcpServer/elicitation/request",
     }
 )
 
 # These methods are known to the pinned schema but Helios intentionally does
-# not grant the requested client capability.  MCP elicitation receives the
-# protocol's structured decline response; the others receive a JSON-RPC error.
+# not grant the requested client capability.  They receive a JSON-RPC error.
 DENIED_SERVER_REQUEST_METHODS: dict[str, str] = {
     "account/chatgptAuthTokens/refresh": "Codex CLI owns authentication",
     "applyPatchApproval": "legacy patch approvals are not accepted",
     "attestation/generate": "client attestation is not implemented",
     "execCommandApproval": "legacy command approvals are not accepted",
-    "mcpServer/elicitation/request": "MCP elicitation is not enabled in Helios",
 }
 
 KNOWN_SERVER_REQUEST_METHODS: frozenset[str] = frozenset(
