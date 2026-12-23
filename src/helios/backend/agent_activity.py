@@ -73,6 +73,7 @@ class AgentObservation:
     name: str = ""
     role: str = ""
     detail: str = ""
+    takes_messages: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,8 @@ class AgentActivity:
     #: reports no duration.
     first_observed_at: float = 0.0
     terminal_at: float = 0.0
+    #: The provider can hand this actor a message from the user while it runs.
+    takes_messages: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -232,6 +235,7 @@ class ClaudeAgentActivityAdapter:
                     name=_first_text(state, "name", "role", "tool"),
                     role=_first_text(state, "role", "tool"),
                     detail=_first_text(state, "message"),
+                    takes_messages=state.get("takes_messages") is True,
                 )
             )
         return tuple(observations)
@@ -271,6 +275,8 @@ class AgentActivityModel:
         self._adapters = {adapter.provider: adapter for adapter in selected}
         self._scope: AgentActivityScope | None = None
         self._records: dict[str, AgentActivity] = {}
+        # A background agent outlives the turn that started it, and so does its clock.
+        self._first_seen: dict[str, float] = {}
         self._next_ordinal = 0
         self._revision = 0
         self._retired_scopes: set[AgentActivityScope] = set()
@@ -289,6 +295,7 @@ class AgentActivityModel:
         changed = self._scope is not None or bool(self._records)
         self._scope = None
         self._records.clear()
+        self._first_seen.clear()
         self._next_ordinal = 0
         self._retired_scopes.clear()
         if changed:
@@ -350,12 +357,15 @@ class AgentActivityModel:
                     role=observation.role or "subagent",
                     detail=observation.detail,
                     ordinal=self._next_ordinal,
-                    first_observed_at=now,
+                    first_observed_at=self._first_seen.setdefault(actor_id, now),
                     # An actor first seen ALREADY terminal has a duration of
                     # zero, not one that keeps growing. Its whole life happened
                     # before Helios looked.
                     terminal_at=now if terminal else 0.0,
+                    takes_messages=observation.takes_messages,
                 )
+                if terminal:
+                    self._first_seen.pop(actor_id, None)
                 changed = True
                 continue
 
@@ -395,7 +405,10 @@ class AgentActivityModel:
                     if status in TERMINAL_AGENT_STATUSES and not current.terminal_at
                     else current.terminal_at
                 ),
+                takes_messages=observation.takes_messages,
             )
+            if updated.is_terminal:
+                self._first_seen.pop(actor_id, None)
             if updated != current:
                 self._records[actor_id] = updated
                 changed = True

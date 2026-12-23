@@ -15,7 +15,7 @@ if not Gtk.init_check():
 
 from helios.backend.agent_activity import AgentActivityModel, AgentActivityScope  # noqa: E402
 from helios.widgets._motion import BASE_MS  # noqa: E402
-from helios.widgets.agent_dock import AgentDock  # noqa: E402
+from helios.widgets.agent_dock import AgentDock, ask_agent_message  # noqa: E402
 
 
 def _scope(turn: str = "turn-one") -> AgentActivityScope:
@@ -72,6 +72,7 @@ def test_agent_dock_icons_resolve_in_baseline_adwaita() -> None:
         "object-select-symbolic",
         "dialog-error-symbolic",
         "media-playback-stop-symbolic",
+        "chat-message-new-symbolic",
         "view-more-symbolic",
     ):
         assert theme.has_icon(icon_name), icon_name
@@ -590,3 +591,36 @@ def test_a_stop_handler_puts_a_button_only_on_live_rows() -> None:
     assert not [
         child for child in _descendants(dock._details) if isinstance(child, Gtk.Button)
     ]
+
+
+def test_only_a_live_agent_that_takes_messages_gets_a_message_button() -> None:
+    asked: list[str] = []
+    dock = AgentDock(on_message=asked.append)
+    model = AgentActivityModel()
+    scope = AgentActivityScope("anthropic", "work-one", "turn-one", "root-session")
+    model.begin_scope(scope)
+    dock.set_snapshot(model.observe(scope, {
+        "live": {"status": "working", "name": "Explorer", "takes_messages": True},
+        "deaf": {"status": "working", "name": "Scribe"},
+        "finished": {"status": "complete", "name": "Miller", "takes_messages": True},
+    }))
+    dock._summary_button.set_active(True)
+    [button] = [child for child in _descendants(dock._details) if isinstance(child, Gtk.Button)]
+    assert button.get_tooltip_text() == "Message Explorer"
+    button.emit("clicked")
+    assert asked == ["live"]
+
+
+def test_the_message_dialog_sends_only_typed_words() -> None:
+    window, sent = Gtk.Window(), []
+    dialog = ask_agent_message(window, "Explorer", "It reads this before its next step.", sent.append)
+    entry = dialog.get_extra_child()
+    entry.set_text("   ")
+    assert not dialog.get_response_enabled("send")
+    entry.set_text(" Skip the tests ")
+    assert dialog.get_response_enabled("send")
+    dialog.emit("response", "cancel")
+    assert sent == []
+    dialog.emit("response", "send")
+    assert sent == ["Skip the tests"]
+    window.destroy()

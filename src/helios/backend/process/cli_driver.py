@@ -399,6 +399,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         # background shells, monitors and subagents still running after the
         # turn's `result`. Their finish wakes the session for a new turn.
         self._background_tasks: tuple[str, ...] = ()
+        #: The background agents among them that Claude can write to.
+        self._message_takers: frozenset[str] = frozenset()
         self.background_task_rows: list[dict] = []
         # Monotonic timestamp of the last meaningful wire activity (a send or
         # any stdout record). The window's idle-reaper + LRU cap use this to
@@ -2098,6 +2100,19 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
             {"subtype": "stop_task", "task_id": task_id}, landed
         )
 
+    def relay_to_agent(self, actor_id: str, text: str) -> str:
+        """The message that makes Claude pass ``text`` on to one running agent.
+
+        Claude Code keeps its own control request for this to Anthropic's app, so
+        the main agent uses its SendMessage tool. Measured on 2.1.355: a background
+        agent reads it before its next step.
+        """
+        actor = self._agents.get(actor_id) or {}
+        if not actor.get("takes_messages") or actor.get("status") in {"complete", "error", "stopped"}:
+            return ""
+        return (f'Pass this message on to the running subagent "{actor["name"]}" (agent ID {actor["task_id"]}) '
+                f"with the SendMessage tool, word for word. Do nothing else with it.\n\n{text}")
+
     # --- observed delegation actors ---------------------------------
     #
     # Every transition here is keyed on an id the PROVIDER supplied: the
@@ -2113,6 +2128,9 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
     # `"name": "Agent"` in the tool_use block, so matching the inventory alone
     # silently seeded no actors at all. Measured 2026-08-06.
     DELEGATION_TOOLS = frozenset({"task", "workflow", "agent"})
+    #: The other tasks are shell commands and monitors. Any shell command that
+    #: runs for a few seconds sends ``task_started`` too, also one of a child.
+    AGENT_TASKS = frozenset({"", "local_agent", "remote_agent", "in_process_teammate", "local_workflow"})
 
     @property
     def observed_agent_root_turn_id(self) -> str:
@@ -2131,16 +2149,21 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
     def _reset_observed_agents(self, root_turn_id: str) -> None:
         """Start a fresh turn-scoped projection.
 
-        Emits even when clearing, so a dock showing the previous turn's actors
+        A background agent that still runs stays in it: the new turn did not end
+        it. Emits even when clearing, so a dock showing the previous turn's actors
         does not keep them on screen after a new turn begins.
         """
         had_any = bool(self._agents)
-        self._agents = {}
+        self._agents = {
+            actor_id: actor for actor_id, actor in self._agents.items()
+            if actor["task_id"] in self._background_tasks
+            and actor["status"] not in {"complete", "error", "stopped"}
+        }
         self._active_root_tools.clear()
-        self._task_managed_actors = set()
+        self._task_managed_actors &= set(self._agents)
         self._agents_root_turn_id = root_turn_id
         if had_any:
-            self.emit("agents-updated", {})
+            self.emit("agents-updated", copy.deepcopy(self._agents))
 
     def _note_delegation_requests(self, turn) -> None:
         """Seed actors from the root turn's Task/Workflow tool_use blocks."""
@@ -2339,7 +2362,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
             return
         actor = self._agents.get(actor_id)
         if actor is None:
-            if subtype != "task_started":
+            if subtype != "task_started" or str(obj.get("task_type") or "") not in self.AGENT_TASKS:
                 return
             # task_started can land before the root message_stop that seeds
             # the actor from the tool_use block (2026-09-02 audit, gap 10).
@@ -2359,6 +2382,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         if task_id:
             # What `stop_task` needs; only the task lifecycle carries it.
             actor["task_id"] = task_id
+            if task_id in self._message_takers:
+                actor["takes_messages"] = True
         # Tracked outside the actor dict: the emitted payload must stay
         # byte-compatible with the Codex driver's, so the dock needs no branch.
         self._task_managed_actors.add(actor_id)
@@ -2387,6 +2412,23 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 return
             actor["status"] = "working"
         self.emit("agents-updated", copy.deepcopy(self._agents))
+
+    def _note_message_takers(self, tasks: list) -> None:
+        """Flag the agents that can get a message while they run.
+
+        Only a background agent does. Claude waits for the others, so it would
+        pass a message on after their report.
+        """
+        self._message_takers = frozenset(
+            str(task.get("task_id")) for task in tasks
+            if isinstance(task, dict) and task.get("accepts_messages") is True)
+        changed = False
+        for actor in self._agents.values():  # it can move to the background while it runs
+            takes = actor["task_id"] in self._message_takers
+            if takes != actor.get("takes_messages", False):
+                actor["takes_messages"], changed = takes, True
+        if changed:
+            self.emit("agents-updated", copy.deepcopy(self._agents))
 
     def _note_delegation_results(self, turn) -> None:
         """Close actors from the root turn's tool_result blocks.
@@ -2884,6 +2926,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 self._background_tasks = tuple(row["task_id"] for row in rows)
                 self.background_task_rows = rows
                 self.emit("background-tasks-changed", list(rows))
+                self._note_message_takers(tasks if isinstance(tasks, list) else [])
             elif sub == "api_retry":
                 # The one record that distinguishes "the API is failing and
                 # will try again" from "the model is taking a while". Nothing

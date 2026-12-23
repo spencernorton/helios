@@ -165,7 +165,7 @@ from helios.widgets.activity_indicator import (
     native_activity_state,
     STATE_IDLE,
 )
-from helios.widgets.agent_dock import AgentDock
+from helios.widgets.agent_dock import AgentDock, ask_agent_message
 from helios.widgets.browser_pane import SessionBrowser
 from helios.widgets.chat_toolbar import (
     DEFAULT_MODEL,
@@ -649,7 +649,7 @@ class MainWindow(
         self._plan_progress = PlanProgressStrip()
         self._activity = ActivityIndicator()
         self._agent_activity = AgentActivityModel()
-        self._agent_dock = AgentDock()
+        self._agent_dock = AgentDock(on_message=self._on_agent_message_requested)
         self._chat_toolbar = ChatToolbar()
         self._composer = Composer()
         self._changes = ChangesPane()
@@ -6484,6 +6484,28 @@ class MainWindow(
             return
         if not stop(actor_id):
             self._toast("That agent cannot be stopped on its own yet.", timeout=4)
+
+    def _on_agent_message_requested(self, actor_id: str) -> None:
+        """Dock message button: write to one running subagent."""
+        driver = self._driver
+        name = next(item.name for item in self._agent_activity.snapshot().activities if item.actor_id == actor_id)
+        relay = getattr(driver, "relay_to_agent", None)  # Claude's main agent passes it on
+
+        def send(text: str) -> None:
+            if self._drv_is_current(driver):
+                message = relay(actor_id, text) if relay else ""
+                if message:
+                    self._on_composer_send(self._composer, message)
+                    return
+                if not relay and driver.message_agent(actor_id, text):
+                    self._transcript.append_notice(f"Message to {name}", text, "info", role="user")
+                    return
+            self._restore_blocked_execution_send(text)
+            self._toast(f"{name} takes no messages any more. Your words are in the composer.")
+
+        ask_agent_message(self, name, (
+            "Claude passes this on now, or after its current turn." if relay
+            else "The agent reads this before its next step."), send)
 
     def _on_cli_commands_updated(self, drv, _commands) -> None:
         if self._destroyed or not self._drv_is_current(drv):

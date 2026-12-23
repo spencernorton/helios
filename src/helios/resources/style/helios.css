@@ -1050,13 +1050,13 @@ window.helios-glass .helios-session-list list {
    same reason .helios-activity-metrics has it: proportional digits change
    width as they tick, so a right-aligned "9s" -> "10s" -> "11s" wobbles the
    whole column. Same treatment, same problem. */
-.helios-agent-stop {
+.helios-agent-action {
     min-width: 22px;
     min-height: 22px;
     padding: 0;
     opacity: 0.75;
 }
-.helios-agent-stop:hover {
+.helios-agent-action:hover {
     opacity: 1;
 }
 

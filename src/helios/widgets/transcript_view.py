@@ -585,10 +585,11 @@ class TranscriptView(Gtk.Box):
             error.announce(f"Provider error. {message}", Gtk.AccessibleAnnouncementPriority.HIGH)
         self._set_pinned(True)
 
-    def append_notice(self, title: str, detail: str, severity: str) -> None:
+    def append_notice(self, title: str, detail: str, severity: str, *, role: str = "hook") -> None:
         """Record a compact meta row for a hook lifecycle notice (blocked,
-        asked, or failed). Same non-clearing contract as append_error: a
-        live streaming bubble must survive a notice landing mid-turn.
+        asked, or failed), or with ``role="user"`` for words that went to a
+        subagent. Same non-clearing contract as append_error: a live streaming
+        bubble must survive a notice landing mid-turn.
         """
         if self._destroyed:
             return
@@ -598,7 +599,7 @@ class TranscriptView(Gtk.Box):
         # earns its keep.
         text = f"{title}\n\n{detail}" if detail else title
         self._append_content(
-            MessageBubble(Turn(role="hook", text_parts=[text]), animate_in=True)
+            MessageBubble(Turn(role=role, text_parts=[text]), animate_in=True)
         )
         self._set_pinned(True)
 

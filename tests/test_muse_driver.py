@@ -111,6 +111,29 @@ def test_subagent_lifecycle_feeds_dock_snapshot(tmp_path):
     assert [(o.actor_id, o.status.value) for o in observations] == [("a1", "completed")]
 
 
+def test_a_running_subagent_takes_a_message(tmp_path):
+    driver = _driver(tmp_path)
+    item = {"itemId": "a1", "kind": "subagent", "turnId": "turn-1", "status": "inProgress", "subagentId": "sub-1"}
+    driver._on_item(item, terminal=False)
+    assert driver.message_agent("a1", "Skip the tests")
+    [frame] = driver._proc.stdin.frames()
+    assert frame["method"] == "subagent/sendMessage"
+    assert (frame["params"]["subagentId"], frame["params"]["body"]) == ("sub-1", "Skip the tests")
+    # Muse leaves an agent that has answered "inProgress": the parent can still give it more work.
+    driver._on_item({**item, "controlStatus": "resultReady"}, terminal=False)
+    assert driver.observed_agent_snapshot()["a1"]["status"] == "complete" and not driver.background_task_rows
+    driver._on_item({**item, "controlStatus": "running"}, terminal=False)
+    assert [(key, agent["status"]) for key, agent in driver.observed_agent_snapshot().items()] == [
+        ("a1", "complete"), ("a1+", "starting")]
+    assert driver.message_agent("a1+", "One more thing")
+    driver._on_item({**item, "controlStatus": "resultReady"}, terminal=False)
+    assert driver.observed_agent_snapshot()["a1+"]["status"] == "complete"
+    driver._on_item({"itemId": "w1", "kind": "workflow", "turnId": "turn-1", "status": "inProgress",
+                     "workflowRunId": "run-1"}, terminal=False)
+    assert not driver.message_agent("a1", "Too late") and not driver.message_agent("w1", "Not an agent")
+    assert len(driver._proc.stdin.frames()) == 2
+
+
 def test_workflow_children_become_actors(tmp_path):
     driver = _driver(tmp_path)
     driver._on_item({"itemId": "w1", "kind": "workflow", "turnId": "turn-1",
