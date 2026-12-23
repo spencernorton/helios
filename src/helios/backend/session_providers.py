@@ -25,6 +25,7 @@ import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import BinaryIO
 
 from helios.backend import model_catalog
 from helios.log import get_logger
@@ -44,12 +45,16 @@ _KNOWN_PROVIDERS = frozenset(
         model_catalog.PROVIDER_OPENROUTER,
     }
 )
-_CODEX_MIRROR_VERSION = "helios-codex"
-_OPENROUTER_MIRROR_VERSION = "helios-openrouter"
-_GEMINI_MIRROR_VERSION = "helios-gemini"
-_MUSE_MIRROR_VERSION = "helios-muse"
-_KIMI_MIRROR_VERSION = "helios-kimi"
+# The version marker in the chats that Helios itself writes for a provider.
+MIRROR_PROVIDERS = {
+    "helios-codex": model_catalog.PROVIDER_OPENAI,
+    "helios-openrouter": model_catalog.PROVIDER_OPENROUTER,
+    "helios-gemini": model_catalog.PROVIDER_GOOGLE,
+    "helios-muse": model_catalog.PROVIDER_MUSE,
+    "helios-kimi": model_catalog.PROVIDER_KIMI,
+}
 _CLAUDE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+_LAST_BYTES = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,72 +126,107 @@ def _save(data: dict[str, str]) -> bool:
         return False
 
 
-@lru_cache(maxsize=2048)
-def _provider_from_transcript(
-    path_text: str,
-    session_id: str,
-    mtime_ns: int,
-    size: int,
-) -> ProviderResolution:
-    """Inspect provider-authored version markers from one stable file image."""
+def _provider_of_version(version: object) -> str:
+    if not isinstance(version, str):
+        return ""
+    if version in MIRROR_PROVIDERS:
+        return MIRROR_PROVIDERS[version]
+    if _CLAUDE_VERSION_RE.fullmatch(version.strip()):
+        return model_catalog.PROVIDER_ANTHROPIC
+    return ""
 
-    del mtime_ns, size  # cache-key material; the path is the value source
-    providers: set[str] = set()
-    try:
-        with Path(path_text).open("r", encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                if '"version"' not in line and '"sessionId"' not in line:
-                    continue
+
+class _TranscriptEvidence:
+    """What one chat file says about its owner, read once and then followed.
+
+    An active chat grows every few seconds and can have 100 MB, so only what was
+    added since the last look is read. That is safe while it is the same file,
+    it grew, and the bytes read last are still in their place. A file that was
+    replaced, shortened or rewritten is read again from its start.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._asked: tuple[int, int] | None = None  # mtime and size the caller saw
+        self._seen = (0, 0, 0, 0)  # device, inode, mtime and size of what was read
+        self._restart()
+
+    def _restart(self) -> None:
+        self._offset = 0  # just past the last complete line
+        self._before = b""  # the bytes in front of it
+        self._providers: set[str] = set()
+        self._result = ProviderResolution()
+
+    def look(self, path_text: str, session_id: str, mtime_ns: int, size: int) -> ProviderResolution:
+        with self._lock:
+            if self._asked != (mtime_ns, size):
                 try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(record, dict):
-                    continue
-                recorded_id = record.get("sessionId")
-                if (
-                    isinstance(recorded_id, str)
-                    and recorded_id
-                    and recorded_id != session_id
-                ):
-                    return ProviderResolution(
-                        sources=("transcript-session-id-conflict",),
-                        conflicted=True,
-                    )
-                # A version marker is provider evidence only on a record that
-                # explicitly owns this exact native id.  Arbitrary app JSONL
-                # files and records without sessionId must remain unknown.
-                if recorded_id != session_id:
-                    continue
-                version = record.get("version")
-                if version == _CODEX_MIRROR_VERSION:
-                    providers.add(model_catalog.PROVIDER_OPENAI)
-                elif version == _OPENROUTER_MIRROR_VERSION:
-                    providers.add(model_catalog.PROVIDER_OPENROUTER)
-                elif version == _GEMINI_MIRROR_VERSION:
-                    providers.add(model_catalog.PROVIDER_GOOGLE)
-                elif version == _MUSE_MIRROR_VERSION:
-                    providers.add(model_catalog.PROVIDER_MUSE)
-                elif version == _KIMI_MIRROR_VERSION:
-                    providers.add(model_catalog.PROVIDER_KIMI)
-                elif (
-                    isinstance(version, str)
-                    and _CLAUDE_VERSION_RE.fullmatch(version.strip()) is not None
-                ):
-                    providers.add(model_catalog.PROVIDER_ANTHROPIC)
-                if len(providers) > 1:
-                    return ProviderResolution(
-                        sources=("transcript-conflict",),
-                        conflicted=True,
-                    )
-    except OSError:
-        return ProviderResolution()
-    if not providers:
-        return ProviderResolution()
-    return ProviderResolution(
-        provider=next(iter(providers)),
-        sources=("transcript",),
-    )
+                    with open(path_text, "rb") as handle:
+                        self._follow(handle, session_id)
+                except OSError:
+                    return ProviderResolution()
+                self._asked = (mtime_ns, size)
+            return self._result
+
+    def _follow(self, handle: BinaryIO, session_id: str) -> None:
+        stat = os.fstat(handle.fileno())
+        seen = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        if seen == self._seen:
+            return
+        handle.seek(self._offset - len(self._before))
+        if (
+            seen[:2] != self._seen[:2]
+            or stat.st_size <= self._seen[3]
+            or handle.read(len(self._before)) != self._before
+        ):
+            self._restart()
+            handle.seek(0)
+        if not self._result.conflicted:  # no later line can settle a conflict
+            self._result = self._read(handle, session_id)
+        self._seen = seen
+
+    def _read(self, handle: BinaryIO, session_id: str) -> ProviderResolution:
+        for line in handle:
+            if line.endswith(b"\n"):  # the last line may still be growing
+                self._offset += len(line)
+                self._before = line[-_LAST_BYTES:]
+            if b'"version"' not in line and b'"sessionId"' not in line:
+                continue
+            try:
+                record = json.loads(line.decode("utf-8", "replace"))
+            except (json.JSONDecodeError, RecursionError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            recorded_id = record.get("sessionId")
+            if isinstance(recorded_id, str) and recorded_id and recorded_id != session_id:
+                return ProviderResolution(
+                    sources=("transcript-session-id-conflict",),
+                    conflicted=True,
+                )
+            # A version marker is provider evidence only on a record that
+            # explicitly owns this exact native id.  Arbitrary app JSONL
+            # files and records without sessionId must remain unknown.
+            if recorded_id != session_id:
+                continue
+            if provider := _provider_of_version(record.get("version")):
+                self._providers.add(provider)
+            if len(self._providers) > 1:
+                return ProviderResolution(
+                    sources=("transcript-conflict",),
+                    conflicted=True,
+                )
+        if not self._providers:
+            return ProviderResolution()
+        return ProviderResolution(
+            provider=next(iter(self._providers)),
+            sources=("transcript",),
+        )
+
+
+@lru_cache(maxsize=8192)
+def _transcript_evidence(path_text: str, session_id: str) -> _TranscriptEvidence:
+    return _TranscriptEvidence()
 
 
 def resolve_provider(
@@ -242,11 +282,9 @@ def resolve_provider(
         except OSError:
             transcript = ProviderResolution()
         else:
-            transcript = _provider_from_transcript(
-                str(Path(transcript_path)),
-                session_id,
-                stat.st_mtime_ns,
-                stat.st_size,
+            path_text = str(Path(transcript_path))
+            transcript = _transcript_evidence(path_text, session_id).look(
+                path_text, session_id, stat.st_mtime_ns, stat.st_size
             )
         if transcript.conflicted:
             return transcript
@@ -383,4 +421,4 @@ def reload() -> None:
     with _lock:
         _cache = None
         _cache_malformed = False
-    _provider_from_transcript.cache_clear()
+    _transcript_evidence.cache_clear()

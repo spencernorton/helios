@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Read only what a chat file gained
+
+- Follow a chat file instead of reading it again. To know whose chat it is, Helios reads the version markers in all of its lines. It did that anew after every change: every two seconds for the sidebar, and once more when a chat was opened or resumed. An active chat of 142 MB took 360 ms each time, and takes less than 0.1 ms now.
+- Start over when it is not the same file any more, did not grow, or no longer has the bytes that were read last. The answer has to stay as strict as before: it decides which program gets a chat to resume. A script compared both ways on 42,000 randomly changed files, and they always agreed.
+- Read only the first 4 kB of a tool call that is still arriving, for the line above the composer. It parsed the whole call again for every fragment: one second of work for a file of 70 kB, and 0.07 s now. A long command shows how it begins, instead of nothing until it is complete.
+- Keep the version markers of the providers in one table. There were two, and a comment asked to change both.
+
 ## 2026-12-23 — Remove the Missions window
 
 - Remove the window for the missions of an external `tandem` program. Only its own notification opened it, and only the open window could send that notification, so nobody could get there any more.

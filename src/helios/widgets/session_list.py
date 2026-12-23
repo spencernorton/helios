@@ -1373,17 +1373,15 @@ class SessionList(Gtk.Box):
         live = set(self._live_session_ids)
         # Provider evidence is re-derived here for every row on every tick and
         # is never memoized on the row: it is a fail-closed safety check, not a
-        # one-shot answer to cache. The only memo is
-        # session_providers._provider_from_transcript's lru_cache, keyed on
-        # (path, session_id, mtime_ns, size), which re-walks a file the instant
-        # that file changes.
+        # one-shot answer to cache. session_providers remembers what a chat file
+        # said and reads only what was added to it.
         #
         # Statuses stay LOCAL-only: pool rows are static archives on a slow
         # CIFS mount. Pool CHIPS keep a once-per-reload cadence tracked per row
-        # (not globally per generation) — resolve_provider stats the transcript
-        # unconditionally ahead of its lru_cache, so already-resolved pool rows
-        # are skipped until the next reload(), while pool rows exposed later by
-        # a filter change or delayed pool scan still resolve on the next tick.
+        # (not globally per generation) — resolve_provider always stats the
+        # transcript, so already-resolved pool rows are skipped until the next
+        # reload(), while pool rows exposed later by a filter change or delayed
+        # pool scan still resolve on the next tick.
         provider_rows = [
             (sid, row.session)
             for sid, row in self._rows_by_id.items()
