@@ -88,6 +88,14 @@ def test_a_job_that_got_no_machine_starts_again():
     assert f"workflows: [{', '.join(named)}]" in (workflows / "again.yml").read_text(encoding="utf-8")
 
 
+def test_only_one_job_counts_as_the_check_that_main_requires():
+    """That check is "tests". GitHub knows it only by its name, and takes any job called so for it."""
+    workflows = "".join(file.read_text(encoding="utf-8")
+                        for file in (_SCRIPT.parents[1] / ".github/workflows").glob("*.yml"))
+    jobs = re.findall(r"^  ([\w-]+):\n(?:    name: (.+)\n)?", workflows, re.MULTILINE)
+    assert [name or job for job, name in jobs].count("tests") == 1
+
+
 def test_recovers_when_github_commits_writes_but_returns_http_500(assets):
     api = ReleaseAPI(fail_after_write=True)
     assert publisher.publish(api, REPO, TAG, COMMIT, assets, "Release notes") == f"https://example.com/{TAG}"

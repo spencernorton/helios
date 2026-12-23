@@ -29,6 +29,7 @@ defaults:
 jobs:
   # The runner brings MSYS2, the only distribution of GTK 4 for Windows with Python.
   tests:
+    name: tests (windows) # main requires a check called "tests", the one of ci.yml
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -56,6 +57,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 --basetemp="$env:RUNNER_TEMP\t"
   build:
+    name: build (windows)
     runs-on: windows-2025
     timeout-minutes: 30
     steps:

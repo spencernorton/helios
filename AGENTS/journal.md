@@ -25,6 +25,7 @@
 - Checked live on a Mac, without a window: Kimi Code 2.7.2 and Muse Code 1.4.6 each answered through Helios's driver, and a stopped answer of Kimi's ended at once and left no process.
 - Release all four together. One tag builds Debian, Snap, macOS and Windows, and publishes nothing if one of them fails.
 - Start a job again that never got a machine. GitHub is short of Macs and gives up after 15 minutes, so a release would often have waited for a person. A job that had a machine and failed stays failed.
+- Call only one job *tests*. `main` requires the check of that name, and GitHub takes any job called so for it: a Windows run could stand in for the tests on Linux, and a missing Mac could hold up every merge.
 - Known gaps: no terminal inside the window on Windows, desktop control stays on Linux, and the installed apps do not update themselves.
 
 ## 2026-12-22 — Remove functions that nothing calls

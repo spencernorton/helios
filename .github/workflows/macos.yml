@@ -25,6 +25,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   tests:
+    name: tests (macos) # main requires a check called "tests", the one of ci.yml
     runs-on: macos-15
     timeout-minutes: 30
     env: &homebrew
@@ -47,6 +48,7 @@ jobs:
           "$RUNNER_TEMP/python/bin/python" -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 \
             --durations=15 --basetemp=/private/tmp/t
   build:
+    name: build (macos)
     runs-on: macos-15
     timeout-minutes: 30
     env: *homebrew
