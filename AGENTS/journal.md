@@ -21,6 +21,8 @@
 - Package both with PyInstaller: a disk image for Apple silicon, an installer for one person on Windows. Neither is signed yet.
 - Test the installed apps on clean machines. `tests/smoke_native.py` opens them the way a new owner does, then runs each check in an app of its own: an agent turn with a stand-in, the browser pane, real clicks and keys, the folder picker, a notification. Its pictures are attached to every run.
 - Give simulated input on a Mac what real input has: a pointer that moves before it clicks, and keys at different times. GTK takes a click at the place the pointer was last, and tells keys apart by the millisecond, so *tree* typed at once arrived as *tttt*.
+- Say nothing at the start when Claude Code is not installed, on Linux too. Helios listed what the missing program *cannot do*, which is the first thing someone reads on a new computer. The message on sending now names the remedy.
+- Checked live on a Mac, without a window: Kimi Code 2.7.2 and Muse Code 1.4.6 each answered through Helios's driver, and a stopped answer of Kimi's ended at once and left no process.
 - Release all four together. One tag builds Debian, Snap, macOS and Windows, and publishes nothing if one of them fails.
 - Start a job again that never got a machine. GitHub is short of Macs and gives up after 15 minutes, so a release would often have waited for a person. A job that had a machine and failed stays failed.
 - Known gaps: no terminal inside the window on Windows, desktop control stays on Linux, and the installed apps do not update themselves.

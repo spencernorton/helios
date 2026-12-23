@@ -110,8 +110,8 @@ def find_claude_binary() -> ClaudeBinary:
             return ClaudeBinary(path=cand, source="jetbrains-plugin")
 
     raise ClaudeBinaryNotFound(
-        "Could not find a working `claude` binary. Set $HELIOS_CLAUDE_BINARY "
-        "or fix your `claude` install."
+        "Could not find a working `claude` binary. Install Claude Code, "
+        "or set $HELIOS_CLAUDE_BINARY."
     )
 
 
