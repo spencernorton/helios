@@ -1,0 +1,57 @@
+"""The Windows window and the hidden console. Loaded only on Windows."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+from ctypes import wintypes
+
+#: The system's text: family, and its size in pixels.
+TEXT = ("Segoe UI Variable Text", 14)
+#: helios.css has the rest of the look under this name.
+STYLE = "helios-windows"
+
+_user32 = ctypes.WinDLL("user32")
+_user32.GetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int)
+_user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.SetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t)
+_CLIP_CHILDREN = 0x02000000
+
+
+def handle(window) -> int:
+    """The HWND behind a GTK window."""
+    import gi
+
+    gi.require_version("GdkWin32", "4.0")
+    from gi.repository import GdkWin32
+
+    return GdkWin32.Win32Surface.get_handle(window.get_surface())
+
+
+def dress(window) -> None:
+    """Keep GTK from drawing over a web page in its window."""
+    hwnd = handle(window)
+    _user32.SetWindowLongPtrW(hwnd, -16, _user32.GetWindowLongPtrW(hwnd, -16) | _CLIP_CHILDREN)
+
+
+def share_console() -> None:
+    """Give agents and their tools one hidden console.
+
+    An app without a console makes Windows open a console window for every
+    command-line program it starts. The console here belongs to a helper that is
+    already gone; Helios keeps it, and what Helios starts inherits it.
+    """
+    kernel32 = ctypes.WinDLL("kernel32")
+    if kernel32.GetConsoleCP():
+        return  # started from a terminal
+    helper = subprocess.Popen(
+        [os.environ.get("COMSPEC", "cmd.exe"), "/k", "echo ready"], env=dict(os.environ),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        helper.stdout.read(1)  # it has its console now
+        kernel32.AttachConsole(helper.pid)
+    finally:
+        helper.kill()
+        helper.communicate()

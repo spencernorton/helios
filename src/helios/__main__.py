@@ -14,9 +14,13 @@ def main() -> int:
     if not enforce_runtime_versions():
         return 1
 
-    from helios.desktop import adopt_login_path
+    from helios.desktop import WINDOWS, adopt_login_path
 
     adopt_login_path()
+    if WINDOWS:
+        from helios.windows import share_console
+
+        share_console()
 
     # Before any driver spawns: the Claude driver forwards the Infisical
     # machine identity to interactive sessions, but only what this

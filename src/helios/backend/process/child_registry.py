@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from helios.backend.process import host
+from helios.backend.process.snap_env import packaged_helper
 from helios.paths import bind_state_paths
 
 # Dynamic state-dir path — resolves HELIOS_STATE_DIR at access time unless
@@ -302,11 +303,12 @@ _SETSID = "import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])"
 def own_session_argv(argv: list[str]) -> tuple[list[str], bool]:
     """Wrap `argv` so the child leads its own session; says whether it will.
 
-    Linux ships a `setsid` program. macOS only has the system call, so Python
-    makes it and then becomes the real program, keeping the pid.
+    Linux ships a `setsid` program, and the Mac app carries its own. From source
+    on a Mac, Python makes the system call and then becomes the real program,
+    keeping the pid.
     """
-    if setsid := shutil.which("setsid"):
-        return [setsid, *argv], True
+    if setsid := packaged_helper("setsid") or shutil.which("setsid"):
+        return [str(setsid), *argv], True
     if sys.platform == "darwin":
         return [sys.executable, "-ISc", _SETSID, *argv], True
     return argv, sys.platform == "win32"  # wait_for_process_group makes its group

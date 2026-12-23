@@ -15,6 +15,8 @@ from helios.widgets import smooth_scroll
 
 if desktop.MAC:
     from helios import mac as native
+elif desktop.WINDOWS:
+    from helios import windows as native
 else:
     native = None
 
@@ -48,6 +50,9 @@ def match_system_text(display) -> None:
     """Show 11pt, the base size helios.css is drawn for, at this system's own size."""
     family, pixels = native.TEXT
     settings = Gtk.Settings.get_for_display(display)
+    if desktop.WINDOWS:
+        pixels *= settings.get_property("gtk-xft-dpi") / 1024 / 96  # its text scale
+        settings.set_property("gtk-icon-theme-name", "HeliosWindows")
     settings.set_property("gtk-font-name", f"{family} 11")
     settings.set_property("gtk-xft-dpi", round(pixels * 72 / 11 * 1024))
 
@@ -103,7 +108,7 @@ class HeliosApplication(Adw.Application):
                 for action, _selector, key in native.EDITING:
                     self.set_accels_for_action(action, [key])
             if native is not None:
-                window.add_css_class("helios-native")
+                window.add_css_class(native.STYLE)
                 window.connect("realize", native.dress)
         apply_glass(window, ui_state.store().get(appearance.GLASS_UI_STATE_KEY, False))
         window.present()

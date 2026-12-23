@@ -29,7 +29,7 @@ RULES = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
 #: first. app.py adds the second on macOS and Windows only, where the system's
 #: own material is behind the window. A Linux window without the preference has
 #: neither.
-TRANSLUCENT = ("window.helios-glass", "window.helios-native:not(.helios-glass)")
+TRANSLUCENT = ("window.helios-glass", "window.helios-mac:not(.helios-glass)")
 
 
 # ── preference coercion (GTK-free) ───────────────────────────────────────
@@ -153,7 +153,7 @@ def test_the_alpha_sits_on_exactly_one_node() -> None:
     # is off, so no window ever shows both.
     assert selectors == [
         "window.helios-glass",
-        "window.helios-native:not(.helios-glass) .helios-session-column",
+        "window.helios-mac:not(.helios-glass) .helios-session-column",
     ], f"exactly one node may carry the glass alpha, found {selectors}"
     # The sidebar is the node most likely to be given a second alpha "so it goes
     # glass when unfocused". It must be CLEARED in :backdrop instead, or it

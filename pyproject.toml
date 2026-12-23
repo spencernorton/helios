@@ -52,4 +52,4 @@ ignore = ["E402"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-helios = ["resources/icons/*.svg", "resources/style/*.css", "resources/ui/*.ui"]
+helios = ["resources/icons/*.svg", "resources/icons/HeliosWindows/**", "resources/style/*.css", "resources/ui/*.ui"]

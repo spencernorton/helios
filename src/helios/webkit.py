@@ -201,10 +201,6 @@ class NativeWebView(Gtk.Widget):
         self._still: Gdk.Paintable | None = None
         self.connect("map", self._on_map)
         self.connect("unmap", self._on_unmap)
-        focus = Gtk.EventControllerFocus()
-        focus.connect("enter", lambda *_: self._take_keys(True))
-        focus.connect("leave", lambda *_: self._take_keys(False))
-        self.add_controller(focus)
 
     # What the panes read.
 
@@ -255,13 +251,16 @@ class NativeWebView(Gtk.Widget):
         self._dialogs = (
             window, window.connect("notify::visible-dialog", self._on_dialog)
         ) if isinstance(window, Adw.ApplicationWindow) else None
+        # Not a focus controller: that also reports a page taking the keys as a loss.
+        self._focus = window, window.connect(
+            "notify::focus-widget", lambda *_: self._take_keys(window.get_focus() is self))
         self.queue_draw()
 
     def _on_unmap(self, *_args) -> None:
-        for source in (self._clock, self._dialogs):
+        for source in (self._clock, self._dialogs, self._focus):
             if source is not None:
                 source[0].disconnect(source[1])
-        self._clock = self._dialogs = self._placed = None
+        self._clock = self._dialogs = self._focus = self._placed = None
         self._hide()
 
     def _on_dialog(self, window, _pspec) -> None:

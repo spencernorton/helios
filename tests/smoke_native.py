@@ -228,6 +228,7 @@ def run(project: Path, pictures: Path, whole_screen: bool) -> None:
     from helios.__main__ import main as launch
     from helios.app import apply_color_scheme
     from helios.backend import browser_tools, ui_state
+    from helios.backend.process import child_registry, env_scrub
 
     log.setup()
     log.install_excepthook()
@@ -279,6 +280,14 @@ def run(project: Path, pictures: Path, whole_screen: bool) -> None:
         assert window._composer.current_text() == "Synthetic draft"
         window._composer.set_text("")
         passed.append("message box")
+
+        # The way an agent is started: it must not see the libraries the app carries.
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE)
+        env_scrub.scrub_helios_env(launcher)
+        argv, own_session = child_registry.own_session_argv(["/usr/bin/env"] if MAC else ["cmd.exe", "/c", "set"])
+        _done, seen, _errors = launcher.spawnv(argv).communicate_utf8(None, None)
+        assert own_session and "PATH=" in seen.upper() and getattr(sys, "_MEIPASS", "\0") not in seen, seen
+        passed.append("clean environment for agents")
 
         if window._browser.available:
             window._open_in_pane(str(project / "preview.html"))

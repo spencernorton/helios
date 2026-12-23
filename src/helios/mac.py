@@ -24,6 +24,8 @@ from AppKit import (  # noqa: E402
 
 #: The system's text: family, and its size in pixels.
 TEXT = (".AppleSystemUIFont", 13)
+#: helios.css has the rest of the look under this name.
+STYLE = "helios-mac"
 
 #: GTK's editing actions, what AppKit calls them, and their keys. The keys show
 #: in the Edit menu, and a web page gets them from there.

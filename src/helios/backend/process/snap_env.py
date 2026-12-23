@@ -148,6 +148,8 @@ def _without_bundle(env: dict[str, str]) -> dict[str, str]:
     """The Mac and Windows apps point GTK at the files they carry. A program
     that Helios starts must not look for its own there."""
     bundle = getattr(sys, "_MEIPASS", "")
+    if bundle:
+        env.pop("GDK_PIXBUF_MODULE_FILE", None)  # on the Mac, a temporary copy
     for name, value in list(env.items()):
         if bundle and bundle in value:
             kept = [part for part in value.split(os.pathsep) if part and not part.startswith(bundle)]
