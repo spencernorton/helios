@@ -41,6 +41,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -52,6 +53,7 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
+from helios.desktop import WINDOWS
 from helios.log import get_logger
 
 _log = get_logger("openrouter-tools")
@@ -610,6 +612,18 @@ def _run_edit(arguments: dict, cwd: str) -> str:
     return f"Edited {path} ({count if replace_all else 1} replacement{'s' if replace_all and count > 1 else ''})"
 
 
+def _bash() -> str:
+    if not WINDOWS:
+        return "/bin/bash"
+    # The one that comes with Git. Windows' own "bash" starts Linux instead.
+    git = shutil.which("git")
+    found = [folder / "bin" / "bash.exe" for folder in Path(git).parents] if git else []
+    bash = next((path for path in found if path.is_file()), None)
+    if bash is None:
+        raise ToolFailed("Running commands needs Git for Windows (git-scm.com).")
+    return str(bash)
+
+
 def _run_bash(
     arguments: dict,
     cwd: str,
@@ -626,7 +640,7 @@ def _run_bash(
     if extra_env:
         bash_env.update(extra_env)
     process = subprocess.Popen(
-        ["/bin/bash", "-c", command],
+        [_bash(), "-c", command],
         cwd=cwd,
         # Same grant as the Claude and Codex sessions: this Bash tool is how an
         # OpenRouter session reaches the optional work-tracker CLI, plus any

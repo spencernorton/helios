@@ -3,3 +3,6 @@
 __version__ = "0.131.0"
 APP_ID = "dev.norvi.Helios"
 APP_NAME = "Helios"
+
+if __import__("sys").platform == "win32":
+    from helios import _windows  # noqa: F401

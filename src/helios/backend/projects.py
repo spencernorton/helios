@@ -15,14 +15,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
+import tempfile
 import time
 from dataclasses import dataclass
 from typing import Callable, Mapping
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePath
 
+from helios.desktop import MAC, WINDOWS
 from helios.paths import bind_state_paths
 from helios.backend.transcript import (
     session_content_kind,
@@ -78,15 +81,21 @@ def _self_pool_host() -> str:
 HOME_CWD = str(Path.home())
 
 
+_TEMPORARY = [PurePath("/tmp")]
+if MAC or WINDOWS:
+    _TEMPORARY += [PurePath("/private/tmp"), PurePath(os.path.realpath(tempfile.gettempdir()))]
+
+
 def is_throwaway_cwd(cwd: str) -> bool:
     """One-shot agent working directories: anything under /tmp, or the
     `_tmp_<session>_<repo>` scratch clone dirs that agent workflows create.
     These produce single-transcript projects that are dead on arrival — the
     session list hides them behind the Temporary filter instead of letting
     each one pin a permanent row."""
-    if cwd == "/tmp" or cwd.startswith("/tmp/"):
+    path = PurePath(cwd)
+    if any(folder in (path, *path.parents) for folder in _TEMPORARY):
         return True
-    return any(part.startswith("_tmp_") for part in cwd.split("/"))
+    return any(part.startswith("_tmp_") for part in path.parts)
 
 
 def decode_project_dirname(name: str) -> str:
@@ -98,6 +107,12 @@ def decode_project_dirname(name: str) -> str:
     disk. If nothing exists, fall back to the most-slashes interpretation
     (matches Claude Code's own behavior for fresh cwds).
     """
+    if MAC or WINDOWS:
+        # "C--Users-alice" on Windows
+        root, rest = (f"{name[0]}:\\", name[2:]) if WINDOWS and name[1:3] == "--" else ("/", name)
+        if not rest.startswith("-"):
+            return name
+        return _folder_named(root, rest) or root + rest[1:].replace("-", os.sep)
     if not name.startswith("-"):
         return name
     tokens = name.lstrip("-").split("-")
@@ -135,8 +150,27 @@ def decode_project_dirname(name: str) -> str:
     return best_default
 
 
+def _folder_named(folder: str, rest: str) -> str:
+    """The folder below this one whose encoded path is ``rest``, or ""."""
+    if not rest:
+        return folder
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return ""
+    for entry in entries:
+        name = "-" + encode_project_dirname(entry)
+        if rest == name or rest.startswith(name + "-"):
+            if found := _folder_named(os.path.join(folder, entry), rest[len(name):]):
+                return found
+    return ""
+
+
 def encode_project_dirname(cwd: str) -> str:
     """`/home/alice` -> `-home-alice`."""
+    if MAC or WINDOWS:
+        return re.sub("[^A-Za-z0-9]", "-", cwd)  # what Claude Code does
+    # Known gap: Linux keeps the older rule, which existing chats were saved by.
     return cwd.replace("/", "-")
 
 

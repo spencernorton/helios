@@ -113,11 +113,12 @@ class ContextArchive:
                 output.flush()
                 os.fsync(output.fileno())
             os.replace(temporary, self.path)
-            directory = os.open(self.path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            if os.name == "posix":  # Windows cannot sync a folder
+                directory = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         finally:
             Path(temporary).unlink(missing_ok=True)
 

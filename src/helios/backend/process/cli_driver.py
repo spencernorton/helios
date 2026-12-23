@@ -78,6 +78,7 @@ from helios.backend.process.child_registry import (
     register_child,
     snapshot_group_descendants,
     unregister_if_dead,
+    wait_for_process_group,
     wake_if_stopped,
 )
 from helios.backend.process.env_scrub import (
@@ -115,6 +116,7 @@ from helios.backend.process.streaming import (  # noqa: F401 — re-exported nam
     terminal_cost_micro_usd,
 )
 from helios.backend.transcript import QUESTION_DISMISSED_MESSAGE, ToolUse
+from helios.desktop import MAC, WINDOWS
 from helios.log import get_logger
 
 _log = get_logger("driver")
@@ -2071,7 +2073,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         from helios.backend.projects import encode_project_dirname
 
         return os.path.join(
-            tempfile.gettempdir(), f"claude-{os.getuid()}", encode_project_dirname(self._cwd),
+            "/tmp" if MAC else tempfile.gettempdir(), "claude" if WINDOWS else f"claude-{os.getuid()}",
+            encode_project_dirname(self._cwd),
             self._session_id or "", "tasks", f"{task_id}.output",
         )
 
@@ -3595,6 +3598,8 @@ def _capture_process_group(
 
     if not expected_new_session or pid <= 1:
         return None
+    if sys.platform == "win32":
+        return wait_for_process_group(pid, expected_new_session=True)
     try:
         parent_group = os.getpgrp()
     except OSError:

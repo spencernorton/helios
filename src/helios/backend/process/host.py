@@ -159,15 +159,71 @@ if sys.platform == "darwin":
 
 
 elif sys.platform == "win32":
+    # A process group here is a Job Object. It holds everything its first process
+    # starts, which cannot leave it, and can end all of it at once.
+    import ctypes
+
     import psutil
 
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateJobObjectW.restype = _kernel32.OpenProcess.restype = ctypes.c_void_p
     _ME = psutil.Process().username()
+    _jobs: dict[int, ctypes.c_void_p] = {}  # by the pid of the first process
+    _MORE_DATA = 234
 
     def _start(pid: int) -> int | None:
         try:
             return round(psutil.Process(pid).create_time() * 1_000_000)
         except (psutil.Error, OSError):
             return None
+
+    def _put(job: ctypes.c_void_p, pid: int) -> bool:
+        # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+        process = ctypes.c_void_p(_kernel32.OpenProcess(0x101, False, pid))
+        if not process:
+            return False
+        try:
+            return bool(_kernel32.AssignProcessToJobObject(job, process))
+        finally:
+            _kernel32.CloseHandle(process)
+
+    def adopt(pid: int) -> bool:
+        """Make a process that Helios just started the first of its own group."""
+        job = ctypes.c_void_p(_kernel32.CreateJobObjectW(None, None))
+        if not job or not _put(job, pid):
+            return False
+        _jobs[pid], seen = job, {pid}
+        try:
+            # What it started in the moment before.
+            while early := {child.pid for child in psutil.Process(pid).children(recursive=True)} - seen:
+                seen |= early
+                for child in early:
+                    _put(job, child)
+        except psutil.Error:
+            pass  # finished already
+        return True
+
+    def tie(pid: int) -> None:
+        """End this group when Helios ends, however that happens."""
+        limits = (ctypes.c_uint32 * 36)()  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        limits[4] = 0x2000  # LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if job := _jobs.get(pid):
+            _kernel32.SetInformationJobObject(job, 9, limits, ctypes.sizeof(limits))
+
+    def end_group(group: int) -> None:
+        _kernel32.TerminateJobObject(_jobs[group], 1)
+
+    def group_pids(group: int) -> list[int] | None:
+        job, room = _jobs.get(group), 64
+        while job:
+            # JOBOBJECT_BASIC_PROCESS_ID_LIST: two 32-bit counts, then the numbers.
+            listed = (ctypes.c_size_t * (1 + room))()
+            if _kernel32.QueryInformationJobObject(job, 3, listed, ctypes.sizeof(listed), None):
+                return list(listed[1 : 1 + (listed[0] >> 32)])
+            if ctypes.get_last_error() != _MORE_DATA:
+                break
+            room *= 4
+        return []
 
     def boot_id() -> str | None:
         # Windows records a start as a date, so pid and start already differ
@@ -178,15 +234,17 @@ elif sys.platform == "win32":
         start = _start(pid)
         if start is None:
             return None
+        group = next((first for first in list(_jobs) if pid in group_pids(first)), 0)
         try:
-            proc = psutil.Process(pid)
-            mine = proc.username() == _ME
-            parent = proc.ppid()
+            process = psutil.Process(pid)
+            # GTK starts programs through a helper, which Windows names as the parent.
+            parent = os.getpid() if pid == group else process.ppid()
+            mine = process.username() == _ME
         except psutil.AccessDenied:
             mine, parent = False, 0
         except (psutil.Error, OSError):
             return None
-        return "S", parent, pid, pid, start, os.getuid() if mine else -1
+        return "S", parent, group, group, start, os.getuid() if mine else -1
 
     def pids() -> list[int] | None:
         return psutil.pids()
@@ -198,11 +256,8 @@ elif sys.platform == "win32":
             return []
 
     def has_env(pid: int, entry: str) -> bool | None:
-        name, _, value = entry.partition("=")
-        try:
-            return psutil.Process(pid).environ().get(name) == value
-        except (psutil.Error, OSError):
-            return None
+        """Never needed: nothing gets out of its group."""
+        return None
 
     def program(pid: int) -> Path | None:
         try:
@@ -213,23 +268,6 @@ elif sys.platform == "win32":
     def exists(pid: int) -> bool:
         return psutil.pid_exists(pid)
 
-    def group_pids(group: int) -> list[int] | None:
-        """Windows has no process groups: a group is a process and its descendants."""
-        start = _start(group)
-        leader = {group} if start is not None else set()
-        return sorted(leader | descendants({(group, start or 0)}))
-
     def descendants(roots: Iterable[tuple[int, int]]) -> set[int]:
-        """Everything ``roots`` (pid, start) started. Windows keeps the number of
-        a parent that has exited, and may reuse it: a real child is never older."""
-        tree = psutil._psplatform.ppid_map()  # one snapshot for all of them
-        family, found = dict(roots), set()
-        while more := {pid for pid, parent in tree.items() if parent in family} - found - {0}:
-            for pid in more:
-                start = _start(pid)
-                if start is None or start < family[tree[pid]]:
-                    del tree[pid]
-                else:
-                    found.add(pid)
-                    family.setdefault(pid, start)
-        return found
+        """Never needed: nothing gets out of its group."""
+        return set()

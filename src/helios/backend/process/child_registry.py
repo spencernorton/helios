@@ -309,7 +309,7 @@ def own_session_argv(argv: list[str]) -> tuple[list[str], bool]:
         return [setsid, *argv], True
     if sys.platform == "darwin":
         return [sys.executable, "-ISc", _SETSID, *argv], True
-    return argv, False
+    return argv, sys.platform == "win32"  # wait_for_process_group makes its group
 
 
 def wait_for_process_group(
@@ -326,6 +326,8 @@ def wait_for_process_group(
     if not expected_new_session or not _is_pos_pid(pid):
         return None
     assert isinstance(pid, int)
+    if sys.platform == "win32":
+        return pid if host.adopt(pid) else None
     parent_group = _current_pgrp()
     deadline = time.monotonic() + max(0.0, float(timeout))
     while True:
@@ -1655,6 +1657,9 @@ def register_child(
                 "could not capture live child process identity before registration"
             )
         return None
+
+    if sys.platform == "win32":
+        host.tie(pid)
 
     recorded_pgid: int | None = None
     recorded_own_group = False

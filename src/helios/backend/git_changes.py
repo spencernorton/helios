@@ -13,7 +13,9 @@ import stat
 import subprocess
 import time
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+from helios.desktop import WINDOWS
 
 MAX_FILES = 250
 MAX_OUTPUT = 256 * 1024
@@ -175,6 +177,8 @@ def _new_file(root: str, path: str) -> tuple[bytes, bool]:
     # Resolve each path component without following symlinks. A new symlink
     # should never make the preview read a file outside the selected worktree.
     parts = PurePosixPath(path).parts
+    if WINDOWS:
+        return _new_file_on_windows(Path(root), parts)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in parts[:-1]:
@@ -195,6 +199,20 @@ def _new_file(root: str, path: str) -> tuple[bytes, bool]:
             os.close(file_fd)
     finally:
         os.close(fd)
+
+
+def _new_file_on_windows(place: Path, parts: tuple[str, ...]) -> tuple[bytes, bool]:
+    # Known gap: Windows cannot hold a folder open while it looks inside, so a
+    # link put in place between this check and the read would be followed.
+    for part in parts:
+        place /= part
+        if place.is_symlink() or place.is_junction():
+            return os.fsencode(f"Symbolic link → {os.readlink(place)}"), False
+    if not place.is_file():
+        raise ChangesError("Preview is available only for regular files and symbolic links.")
+    with place.open("rb") as stream:
+        data = stream.read(MAX_OUTPUT + 1)
+    return data[:MAX_OUTPUT], len(data) > MAX_OUTPUT
 
 
 def read_diff(root: str, change: ChangedFile) -> str:
