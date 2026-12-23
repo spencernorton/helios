@@ -15,7 +15,7 @@ from helios.backend.product_brief import (
     StaleBriefRevisionError,
 )
 from helios.backend.projects import Session
-from helios.backend.session_goals import GoalState
+from helios.backend.session_goals import GoalPlanItem, GoalState
 from helios.backend.work_context import CollaborationUpdate, build_packet
 from helios.backend.work_coordinator import WorkCoordinator
 from helios.backend.work_store import SCHEMA_VERSION, WorkStore
@@ -481,7 +481,9 @@ def test_delivery_evidence_caps_stage_when_loaded_process_is_stale_or_shadowed(t
     assert b_clean.criteria[0].readiness_stage == "loaded_normal_launcher"
     assert b_clean.criteria[0].user_accepted is False
 
-    b_accepted = store.record_user_acceptance(work.work_id, "PKG-1", accepted=True)
+    b_accepted = store.update_product_brief(
+        work.work_id, criteria=[b_clean.decided(b_clean.criteria[0], accepted=True)]
+    )
     assert b_accepted.criteria[0].user_accepted is True
     assert b_accepted.criteria[0].readiness_stage == "user_accepted"
 
@@ -600,6 +602,106 @@ def test_gtk_brief_widgets_render_signals_under_xvfb(tmp_path: Path) -> None:
     assert strip._brief_badge.get_visible() is True
     badge_text = strip._brief_badge.get_label()
     assert "Stop held (1)" in badge_text
-    assert "1 open" in badge_text
-    assert "1 ref" in badge_text
-    assert f"Brief r{brief.revision}" in (strip._brief_badge.get_tooltip_text() or "")
+    assert "1 to correct" in badge_text
+    assert "1 reference" in badge_text
+    assert "Remove nested vertical scroller" in (strip._brief_badge.get_tooltip_text() or "")
+
+
+def _checklist(tmp_path: Path, *items: tuple[str, str]):
+    """A Work with this checklist, and a way to save another one."""
+    store = WorkStore(tmp_path / "works.db")
+    work = store.create_work(objective="Tidy the settings", cwd="/workspace/sprout")
+
+    def save(*items: tuple[str, str]):
+        WorkCoordinator(store).record_goal(
+            work_id=work.work_id,
+            provider="anthropic",
+            goal=GoalState(work.objective, items=[GoalPlanItem(*item) for item in items]),
+        )
+        return store.get_product_brief(work.work_id)
+
+    save(*items)
+    return store, work.work_id, save
+
+
+def test_a_tick_accepts_one_item_and_claims_no_check(tmp_path: Path) -> None:
+    _store, _work_id, save = _checklist(tmp_path, ("Labels", "pending"), ("Scrolling", "pending"))
+    brief = save(("Labels", "completed"), ("Scrolling", "pending"))
+    assert [c.text for c in brief.open_criteria()] == ["Scrolling"]
+    assert brief.criteria[0].user_accepted and brief.criteria[0].functional_status == "pending"
+    brief = save(("Labels", "pending"), ("Scrolling", "pending"))
+    assert [c.text for c in brief.open_criteria()] == ["Labels", "Scrolling"]
+    assert brief.criteria[0].readiness_stage == "design_only"
+
+
+def test_an_agents_check_does_not_close_an_item(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("Labels", "pending"))
+    check = {
+        "criterion_id": "goal-1",
+        "functional_status": "verified",
+        "visual_status": "verified",
+        "readiness_stage": "loaded_normal_launcher",
+    }
+    assert store.record_delivery_evidence(work_id, check).open_criteria()
+    assert save(("Labels", "completed")).criteria[0].readiness_stage == "user_accepted"
+    # Taking the tick back leaves what was checked.
+    assert save(("Labels", "pending")).criteria[0].readiness_stage == "loaded_normal_launcher"
+
+
+def test_a_new_item_never_gets_the_id_of_another(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("A", "pending"), ("B", "pending"), ("C", "pending"))
+    store.record_delivery_evidence(work_id, {"criterion_id": "goal-1"})
+    brief = save(("B", "pending"), ("C", "pending"), ("D", "completed"))
+    assert [c.criterion_id for c in brief.criteria] == ["goal-2", "goal-3", "goal-4"]
+    assert [c.text for c in brief.open_criteria()] == ["B", "C"]
+
+
+def test_accepting_or_removing_an_item_settles_what_the_user_said(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("A", "completed"), ("B", "pending"), ("C", "pending"))
+    for criterion_id in ("goal-1", "goal-2", "goal-3"):
+        store.record_user_correction(work_id, f"wrong: {criterion_id}", criterion_ids=[criterion_id])
+    store.record_user_correction(work_id, "The whole page is too wide")
+    brief = store.get_product_brief(work_id)
+    assert not brief.criteria[0].user_accepted
+    assert "wrong: goal-2 [about: goal-2]" in brief.render_essential_context()
+    brief = save(("A", "completed"), ("C", "pending"))
+    assert [c.text for c in brief.open_corrections()] == ["wrong: goal-3", "The whole page is too wide"]
+    assert len({c.correction_id for c in brief.open_corrections()}) == 2
+    history = store.list_product_brief_revisions(work_id)
+    assert any("wrong: goal-1" in c.text for old in history for c in old.unresolved_corrections)
+
+
+def test_twin_items_keep_their_own_words(tmp_path: Path) -> None:
+    twins = (("A", "pending"), ("A", "completed"))
+    store, work_id, save = _checklist(tmp_path, *twins)
+    store.record_user_correction(work_id, "wrong", criterion_ids=["goal-1"])
+    brief = save(*twins)
+    assert [(c.criterion_id, c.user_accepted) for c in brief.criteria] == [("goal-1", False), ("goal-2", True)]
+    assert [c.text for c in brief.open_corrections()] == ["wrong"]
+
+
+def test_items_that_were_given_one_id_are_told_apart(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path)
+    store.update_product_brief(
+        work_id, criteria=[{"criterion_id": "goal-2", "text": "B"}, {"criterion_id": "goal-2", "text": "C"}]
+    )
+    brief = save(("B", "completed"), ("C", "pending"))
+    assert [(c.criterion_id, c.user_accepted) for c in brief.criteria] == [("goal-2", True), ("goal-1", False)]
+
+
+def test_one_save_can_accept_an_item_and_reopen_another(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("A", "pending"), ("B", "completed"))
+    store.record_user_correction(work_id, "They overlap", criterion_ids=["goal-1", "goal-2"])
+    save(("A", "pending"), ("B", "completed"))
+    brief = save(("A", "completed"), ("B", "pending"))
+    assert [c.text for c in brief.open_corrections()] == ["They overlap"]
+
+
+def test_a_cleared_goal_leaves_only_the_stops(tmp_path: Path) -> None:
+    store, work_id, save = _checklist(tmp_path, ("A", "pending"))
+    store.update_product_brief(work_id, explicit_stops=[{"scope": "demo", "reason": "Not yet"}])
+    assert not save().criteria
+    save(("A", "pending"))
+    WorkCoordinator(store).clear_goal(work_id=work_id, provider="anthropic")
+    brief = store.get_product_brief(work_id)
+    assert not brief.outcome and not brief.criteria and len(brief.active_stops()) == 1

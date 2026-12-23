@@ -8,6 +8,7 @@ the provider adapters' delivery contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import count
 from typing import Any
 
 from helios.backend import attachments, codex_context, model_catalog, session_goals
@@ -1010,38 +1011,31 @@ class WorkCoordinator:
         if updates:
             self.store.update_work(work_id, **updates)
         try:
-            current_brief = self.store.get_product_brief(work_id)
-            existing_by_text = {c.text: c for c in current_brief.criteria}
-            synced_criteria: list[BriefCriterion] = []
-            for idx, item in enumerate(safe_goal.items):
-                prior = existing_by_text.get(item.text)
-                if prior is not None:
-                    synced_criteria.append(
-                        replace(
-                            prior,
-                            functional_status=(
-                                "verified"
-                                if item.status == "completed"
-                                else prior.functional_status
-                            ),
-                        )
-                    )
-                else:
-                    synced_criteria.append(
-                        BriefCriterion(
-                            criterion_id=f"goal-{idx + 1}",
-                            text=item.text,
-                            functional_status=(
-                                "verified" if item.status == "completed" else "pending"
-                            ),
-                        )
-                    )
+            brief = self.store.get_product_brief(work_id)
+            known: dict[str, list[BriefCriterion]] = {}
+            for criterion in brief.criteria:
+                known.setdefault(criterion.text, []).append(criterion)
+            # Evidence names its item by id, so the id of a removed item is not free.
+            taken = {c.criterion_id for c in (*brief.criteria, *brief.delivery_evidence)}
+            free = (f"goal-{n}" for n in count(1) if f"goal-{n}" not in taken)
+            criteria: dict[str, BriefCriterion] = {}
+            for item in safe_goal.items:
+                same = known.get(item.text)
+                criterion = same.pop(0) if same else None
+                # Helios used to give two items one id.
+                if criterion is None or criterion.criterion_id in criteria:
+                    criterion = BriefCriterion(next(free), item.text)
+                # Only the user ticks the checklist: a tick is their acceptance.
+                criteria[criterion.criterion_id] = brief.decided(
+                    criterion, accepted=item.status == session_goals.PLAN_COMPLETED
+                )
             self.store.update_product_brief(
                 work_id,
-                expected_revision=current_brief.revision,
+                expected_revision=brief.revision,
                 author_role="user",
                 outcome=safe_goal.objective,
-                criteria=synced_criteria if safe_goal.items else None,
+                criteria=list(criteria.values())
+                or [c for c in brief.criteria if not c.criterion_id.startswith("goal-")],
                 summary="Synchronized from Goal Mode",
             )
         except Exception as exc:
@@ -1076,6 +1070,9 @@ class WorkCoordinator:
             updates["status"] = "active"
         if updates:
             self.store.update_work(work_id, **updates)
+        self.store.update_product_brief(
+            work_id, author_role="user", outcome="", criteria=[], summary="Goal cleared"
+        )
         return self.store.append_event(
             work_id,
             "goal.cleared",

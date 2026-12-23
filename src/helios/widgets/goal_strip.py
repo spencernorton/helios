@@ -162,7 +162,7 @@ class GoalStrip(Gtk.Revealer):
         self.set_reveal_child(True)
 
     def set_brief(self, brief: ProductBrief | None) -> None:
-        """Display compact ProductBrief stop/reference/stage badge on the strip."""
+        """Show what the user holds back, wants corrected and has pinned."""
 
         if self._destroyed:
             return
@@ -180,25 +180,20 @@ class GoalStrip(Gtk.Revealer):
             self._brief_badge.add_css_class("warning")
         else:
             self._brief_badge.remove_css_class("warning")
-        open_corr = brief.open_corrections()
-        if open_corr:
-            parts.append(f"{len(open_corr)} open")
+        corrections = brief.open_corrections()
+        if corrections:
+            parts.append(f"{len(corrections)} to correct")
         if brief.reference_artifacts:
-            parts.append(f"{len(brief.reference_artifacts)} ref")
-        stage = brief.overall_readiness_stage().replace("_", " ")
-        if brief.criteria or brief.delivery_evidence:
-            parts.append(stage)
-        if not parts:
-            self._brief_badge.set_visible(False)
-            return
+            parts.append(_references(brief))
         self._brief_badge.set_label(" · ".join(parts))
-        tip_lines = [f"Brief r{brief.revision} · stage: {stage}"]
-        for s in stops:
-            tip_lines.append(f"Stop [{s.scope}]: {s.reason}")
-        if brief.open_corrections():
-            tip_lines.append(f"Unresolved corrections: {len(brief.open_corrections())}")
-        self._brief_badge.set_tooltip_text("\n".join(tip_lines))
-        self._brief_badge.set_visible(True)
+        self._brief_badge.set_tooltip_text(
+            "\n".join(
+                [f"Stop [{s.scope}]: {s.reason}" for s in stops]
+                + [f"To correct: {c.text}" for c in corrections]
+            )
+            or None
+        )
+        self._brief_badge.set_visible(bool(parts))
 
     def clear_goal(self) -> None:
         self.set_goal(None)
@@ -273,6 +268,8 @@ def present_goal_dialog(
     dialog.set_close_response("cancel")
 
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    # An alert dialog is only as wide as its content insists on.
+    box.set_size_request(max(-1, min(480, parent.get_width() - 96)), -1)
 
     status_row = Adw.ComboRow(title="Status")
     status_row.set_model(Gtk.StringList.new([label for label, _status in _STATUS_CHOICES]))
@@ -298,7 +295,6 @@ def present_goal_dialog(
     objective_view.set_bottom_margin(8)
     objective_view.set_left_margin(8)
     objective_view.set_right_margin(8)
-    objective_view.set_size_request(420, -1)
     objective_view.get_buffer().set_text(existing.objective if existing else "")
 
     scroller = Gtk.ScrolledWindow()
@@ -342,7 +338,6 @@ def present_goal_dialog(
     done_view.set_bottom_margin(8)
     done_view.set_left_margin(8)
     done_view.set_right_margin(8)
-    done_view.set_size_request(420, -1)
     done_view.get_buffer().set_text(existing.definition_of_done if existing else "")
 
     done_scroller = Gtk.ScrolledWindow()
@@ -360,8 +355,8 @@ def present_goal_dialog(
 
     checklist_hint = Gtk.Label(
         label=(
-            "User-owned acceptance items shared with the other model in tandem. "
-            "The agent's execution plan is tracked separately."
+            "What you check before you accept the work. Only you tick an item, "
+            "when you are happy with it. The agent's own plan is separate."
         ),
         xalign=0,
         wrap=True,
@@ -371,9 +366,13 @@ def present_goal_dialog(
     box.append(checklist_hint)
 
     items_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    item_rows: list[tuple[Gtk.CheckButton, Gtk.Entry, str, str]] = []
+    item_rows: list[tuple[Gtk.CheckButton, Gtk.Entry, str, str, Callable[[], str]]] = []
+    to_correct = _corrections_by_item(brief)
 
-    def _add_item_row(text: str = "", status: str = session_goals.PLAN_PENDING) -> None:
+    def _add_item_row(
+        text: str = "", status: str = session_goals.PLAN_PENDING, *, saved: bool = False
+    ) -> None:
+        item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         check = Gtk.CheckButton()
         check.set_active(status == session_goals.PLAN_COMPLETED)
@@ -388,7 +387,9 @@ def present_goal_dialog(
         remove.add_css_class("flat")
         remove.set_valign(Gtk.Align.CENTER)
         remove.set_tooltip_text("Remove subtask")
-        record = (check, entry, status, text)
+        item.append(row)
+        said_wrong = _add_correction(item, row, check, to_correct.get(text, "")) if saved else str
+        record = (check, entry, status, text, said_wrong)
 
         def _reflect(*_a) -> None:
             if check.get_active():
@@ -400,25 +401,20 @@ def present_goal_dialog(
         _reflect()
 
         def _remove(*_a) -> None:
-            items_box.remove(row)
+            items_box.remove(item)
             if record in item_rows:
                 item_rows.remove(record)
 
         remove.connect("clicked", _remove)
         row.append(remove)
-        items_box.append(row)
+        items_box.append(item)
         item_rows.append(record)
 
     if existing is not None:
         for item in existing.items:
-            _add_item_row(item.text, item.status)
+            _add_item_row(item.text, item.status, saved=on_save_brief is not None)
 
-    items_scroller = Gtk.ScrolledWindow()
-    items_scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-    items_scroller.set_max_content_height(180)
-    items_scroller.set_propagate_natural_height(True)
-    items_scroller.set_child(items_box)
-    box.append(items_scroller)
+    box.append(items_box)
 
     add_btn = Gtk.Button(label="Add subtask")
     add_btn.add_css_class("flat")
@@ -457,28 +453,27 @@ def present_goal_dialog(
     new_stop_entry.set_placeholder_text("Add explicit user stop (optional)…")
     brief_box.append(new_stop_entry)
 
-    if brief is not None and (brief.reference_artifacts or brief.criteria):
-        meta_summary = (
-            f"Revision {brief.revision} · Readiness: "
-            f"{brief.overall_readiness_stage().replace('_', ' ')} · "
-            f"Reference artifacts: {len(brief.reference_artifacts)}"
-        )
-        meta_lbl = Gtk.Label(label=meta_summary, xalign=0, wrap=True)
-        meta_lbl.add_css_class("caption")
-        meta_lbl.add_css_class("dim-label")
-        brief_box.append(meta_lbl)
-        if brief.active_stops() or brief.reference_artifacts:
-            brief_expander.set_expanded(True)
+    if brief is not None and brief.reference_artifacts:
+        kept_lbl = Gtk.Label(label=f"{_references(brief)} kept with this goal", xalign=0)
+        kept_lbl.add_css_class("caption")
+        kept_lbl.add_css_class("dim-label")
+        brief_box.append(kept_lbl)
+    if brief is not None and (brief.active_stops() or brief.reference_artifacts):
+        brief_expander.set_expanded(True)
 
     brief_expander.set_child(brief_box)
     box.append(brief_expander)
 
-    def _collect_items() -> list[GoalPlanItem]:
+    def _collect_items() -> tuple[list[GoalPlanItem], list[tuple[int, str]]]:
+        """The checklist, and what the user says is wrong with which item."""
         collected: list[GoalPlanItem] = []
-        for check, entry, orig_status, orig_text in item_rows:
-            text = entry.get_text().strip()
+        corrections: list[tuple[int, str]] = []
+        for check, entry, orig_status, orig_text, said_wrong in item_rows:
+            text = " ".join(entry.get_text().split())
             if not text:
                 continue
+            if said_wrong():
+                corrections.append((len(collected), said_wrong()))
             # Inherit an agent-set in_progress/blocked status only if the
             # row text is unchanged; an edited row is a different task.
             original = (
@@ -488,7 +483,7 @@ def present_goal_dialog(
                 checked=check.get_active(), original=original
             )
             collected.append(GoalPlanItem(text=text, status=status))
-        return collected
+        return collected, corrections
 
     dialog.set_extra_child(box)
 
@@ -524,11 +519,12 @@ def present_goal_dialog(
         definition_of_done = done_buffer.get_text(
             done_buffer.get_start_iter(), done_buffer.get_end_iter(), False
         ).strip()
+        items, corrections = _collect_items()
         saved = GoalState(
             objective=objective,
             definition_of_done=definition_of_done,
             status=status,
-            items=_collect_items(),
+            items=items,
             cwd=existing.cwd if existing is not None else "",
             provider=existing.provider if existing is not None else "",
             created_at=existing.created_at if existing is not None else "",
@@ -568,11 +564,77 @@ def present_goal_dialog(
                     "delivery_target": target_entry.get_text().strip(),
                     "rejected_approaches": rejected_list,
                     "explicit_stops": kept_stops,
+                    "corrections": [(i, items[i].text, words) for i, words in corrections],
                 }
             )
 
     dialog.connect("response", _on_response)
     dialog.present(parent)
+
+
+def _add_correction(
+    item: Gtk.Box, row: Gtk.Box, check: Gtk.CheckButton, last: str
+) -> Callable[[], str]:
+    """Let the user say what is wrong with an item. Returns what they wrote."""
+
+    words = Gtk.Entry(visible=False, margin_start=30)
+    words.set_placeholder_text("What is wrong with it?")
+    toggle = Gtk.ToggleButton(icon_name="chat-message-new-symbolic", valign=Gtk.Align.CENTER)
+    toggle.add_css_class("flat")
+    toggle.set_tooltip_text("Say what is wrong with it")
+    row.append(toggle)
+    if last:
+        note = Gtk.Label(label=f"To correct: {last}", xalign=0, wrap=True, margin_start=30)
+        note.add_css_class("caption")
+        note.add_css_class("dim-label")
+        item.append(note)
+    item.append(words)
+
+    def _focus_once_placed(*_a) -> bool:
+        # The dialog scrolls to what gets the focus, and needs its place for that.
+        placed = words.get_height() > 0
+        if placed:
+            words.grab_focus()
+        return toggle.get_active() and not placed
+
+    def _open(*_a) -> None:
+        words.set_visible(toggle.get_active())
+        if toggle.get_active():
+            words.add_tick_callback(_focus_once_placed)
+
+    # An item cannot be right and wrong at once: what the user did last counts.
+    def _wrong(*_a) -> None:
+        if toggle.get_active() and words.get_text().strip():
+            check.set_active(False)
+
+    def _right(*_a) -> None:
+        if check.get_active():
+            toggle.set_active(False)
+
+    toggle.connect("toggled", _open)
+    toggle.connect("toggled", _wrong)
+    words.connect("changed", _wrong)
+    check.connect("toggled", _right)
+    return lambda: words.get_text().strip() if toggle.get_active() else ""
+
+
+def _corrections_by_item(brief: ProductBrief | None) -> dict[str, str]:
+    """What the user last said is wrong with an item, by the item's text."""
+
+    if brief is None:
+        return {}
+    texts = {crit.criterion_id: crit.text for crit in brief.criteria}
+    return {
+        texts[criterion_id]: correction.text
+        for correction in brief.open_corrections()
+        for criterion_id in correction.criterion_ids
+        if criterion_id in texts
+    }
+
+
+def _references(brief: ProductBrief) -> str:
+    count = len(brief.reference_artifacts)
+    return f"{count} reference{'s' if count != 1 else ''}"
 
 
 def _icon_button(icon_name: str, tooltip: str) -> Gtk.Button:

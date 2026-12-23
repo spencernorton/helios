@@ -897,3 +897,68 @@ def test_emergency_stop_all_uses_codex_safety_abort(monkeypatch):
     assert toasts == [
         "Emergency stop sent to 1 live session. Unsent drafts were preserved."
     ]
+
+
+def test_a_correction_stays_with_its_item_and_goes_out_as_one_message(tmp_path):
+    store = WorkStore(tmp_path / "works.db")
+    work_id = store.create_work(objective="Tidy the settings", cwd="/repo").work_id
+    store.update_product_brief(
+        work_id,
+        criteria=[{"criterion_id": "goal-4", "text": "Labels"}, {"criterion_id": "goal-7", "text": "Scrolling"}],
+    )
+    sent: list[str] = []
+    window = types.SimpleNamespace(
+        _work_coordinator=types.SimpleNamespace(store=store),
+        _current_work_id=lambda: work_id,
+        _refresh_goal_strip=lambda: None,
+        _composer=None,
+        _on_composer_send=lambda _composer, text: sent.append(text),
+    )
+    MainWindow._save_current_product_brief(window, {"corrections": []})
+    assert sent == []
+    MainWindow._save_current_product_brief(
+        window, {"corrections": [(0, "Labels", "Too small"), (1, "Scrolling", "It jumps")]}
+    )
+    assert sent == ['Correction to "Labels": Too small\nCorrection to "Scrolling": It jumps']
+    kept = store.get_product_brief(work_id).open_corrections()
+    assert [(c.criterion_ids, c.text) for c in kept] == [(("goal-4",), "Too small"), (("goal-7",), "It jumps")]
+    # The list has changed meanwhile: the words go out, and not to another item.
+    MainWindow._save_current_product_brief(window, {"corrections": [(0, "Colours", "Too dark")]})
+    assert sent[1] == 'Correction to "Colours": Too dark'
+    assert len(store.get_product_brief(work_id).open_corrections()) == 2
+
+
+def test_a_goal_is_saved_in_its_own_chat_after_a_notification_opened_another(monkeypatch):
+    opened: list = []
+    monkeypatch.setattr(
+        "helios.window_goal.present_goal_dialog", lambda *args, **kwargs: opened.append((args, kwargs))
+    )
+    shown, saved, toasts, found = ["work-a"], [], [], [True]
+
+    def reveal(session_id: str) -> bool:
+        assert session_id == "session-a"
+        shown[0] = "work-a" if found[0] else shown[0]
+        return found[0]
+
+    window = types.SimpleNamespace(
+        _next_chat=types.SimpleNamespace(project=types.SimpleNamespace(read_only=False), resume_id="session-a"),
+        _driver=None,
+        _current_work_id=lambda: shown[0],
+        _visible_goal=lambda: None,
+        _work_coordinator=types.SimpleNamespace(
+            store=types.SimpleNamespace(get_product_brief=lambda _work_id: object())
+        ),
+        _sessions=types.SimpleNamespace(reveal_session=reveal),
+        _toast=toasts.append,
+        _save_current_goal=lambda goal: saved.append((shown[0], goal)),
+        _save_current_product_brief=lambda updates: saved.append((shown[0], updates)),
+    )
+    MainWindow._edit_goal(window)
+    [(args, kwargs)] = opened
+    shown[0] = "work-b"
+    args[2]("goal")
+    kwargs["on_save_brief"]("brief")
+    assert saved == [("work-a", "goal"), ("work-a", "brief")] and toasts == []
+    shown[0], found[0] = "work-b", False
+    args[2]("goal")
+    assert len(saved) == 2 and len(toasts) == 1
