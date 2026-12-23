@@ -3047,20 +3047,6 @@ class WorkStore:
             ).fetchone()
         return _native_binding(row) if row is not None else None
 
-    def list_native_bindings_for_work(self, work_id: str) -> list[NativeBinding]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT b.*
-                FROM native_bindings b
-                JOIN participants p ON p.participant_id = b.participant_id
-                WHERE p.work_id = ?
-                ORDER BY b.created_at, b.binding_id
-                """,
-                (work_id,),
-            ).fetchall()
-        return [_native_binding(r) for r in rows]
-
     def find_binding_for_model(
         self,
         work_id: str,

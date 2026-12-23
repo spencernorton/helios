@@ -11,22 +11,14 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from helios.backend import projects, session_providers, work_store
-from helios.backend.claude_binary import (
-    ClaudeBinaryNotFound,
-    find_claude_binary,
-    supports_max_budget_usd_flag,
-)
-from helios.backend.process.env_scrub import CLAUDE_AUTH_ENV, scrubbed_child_env
 from helios.backend.projects import Session
 from helios.backend.session_state import discover_active_session_ids
-from helios.backend.transcript import parse_transcript
 from helios.log import get_logger
 from helios.paths import bind_state_paths
 
@@ -37,23 +29,6 @@ RETENTION_SECONDS = RETENTION_DAYS * 86400
 ARCHIVE_ROOT: Path
 _self = bind_state_paths(__name__, ARCHIVE_ROOT="session-archive")
 MAX_PER_RUN = 8
-SUMMARY_MAX_BUDGET_USD = 0.25
-
-_SUMMARY_PROMPT = """\
-You are reviewing an old coding-assistant session before archival.
-
-Return NO_MEMORY if the transcript contains no durable project/user knowledge.
-Otherwise write a concise markdown memory note with:
-- what mattered
-- files/systems involved
-- any follow-up or gotcha worth preserving
-
-Do not include chat filler, tool logs, or generic process commentary.
-
------ BEGIN TRANSCRIPT TAIL -----
-{tail}
------ END TRANSCRIPT TAIL -----
-"""
 
 
 @dataclass(slots=True)
@@ -223,85 +198,6 @@ def archive_session(session: Session) -> Path:
 def _no_summary(_session: Session) -> str:
     """Default archiver policy: preserve data without hidden model spend."""
     return ""
-
-
-def summarize_with_haiku(session: Session) -> str:
-    tail = _transcript_tail_for_prompt(session)
-    if not tail:
-        return ""
-    try:
-        binary = find_claude_binary().path
-    except ClaudeBinaryNotFound:
-        return ""
-    if not supports_max_budget_usd_flag():
-        return ""
-    prompt = _SUMMARY_PROMPT.format(tail=tail)
-    try:
-        proc = subprocess.run(
-            [
-                str(binary),
-                "--print",
-                "--model",
-                "haiku",
-                "--max-thinking-tokens",
-                "0",
-                "--max-budget-usd",
-                f"{SUMMARY_MAX_BUDGET_USD:g}",
-                # Scoped down to what summarising a transcript needs, the same
-                # way title generation was before. Measured on a development machine
-                # 2026-08-05: 34,377 prompt tokens with `--setting-sources
-                # user`, 23,965 with these three flags — 10,412 fewer (30%)
-                # for the same job. It also matters for trust: the tail is
-                # untrusted text, and `--setting-sources user` put the global
-                # CLAUDE.md, its memory index and every configured MCP server
-                # in front of a model that is reading it.
-                #
-                # ORDER IS LOAD-BEARING: `--mcp-config` is variadic, so it must
-                # never be the last option before the positional prompt or it
-                # swallows it and the model summarises nothing. Keep a
-                # non-variadic flag between them (see the argv test).
-                "--strict-mcp-config",
-                "--mcp-config",
-                '{"mcpServers":{}}',
-                "--setting-sources",
-                "",
-                "--permission-mode",
-                "dontAsk",
-                "--allowed-tools",
-                "",
-                "--no-session-persistence",
-                prompt,
-            ],
-            cwd=str(Path.home()),
-            text=True,
-            capture_output=True,
-            timeout=25,
-            check=False,
-            # Same scoped policy as the interactive Claude driver.
-            env=scrubbed_child_env(keep=CLAUDE_AUTH_ENV),
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    if proc.returncode != 0:
-        return ""
-    text = proc.stdout.strip()
-    if not text or text.upper().startswith("NO_MEMORY"):
-        return ""
-    return text
-
-
-def _transcript_tail_for_prompt(session: Session, *, max_turns: int = 14) -> str:
-    parts: list[str] = []
-    for turn in parse_transcript(session.path):
-        if turn.role not in ("user", "assistant") or turn.is_meta:
-            continue
-        text = turn.text.strip()
-        if not text:
-            continue
-        if len(text) > 1200:
-            text = text[:1197] + "..."
-        parts.append(f"{turn.role.upper()}: {text}")
-    return "\n\n".join(parts[-max_turns:])
 
 
 def _write_memory_if_useful(session: Session, summary: str) -> Path | None:

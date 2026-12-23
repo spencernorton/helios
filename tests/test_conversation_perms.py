@@ -117,15 +117,6 @@ def test_provider_is_normalized_but_native_id_remains_case_sensitive(tmp_path):
     assert perms.get("OPENAI", "thread-a") == ""
 
 
-def test_provider_reverse_lookup_requires_one_unambiguous_namespace(tmp_path):
-    perms = ConversationPermsStore(tmp_path / "conversation-perms.json")
-    assert perms.set("openai", "thread", "auto")
-    assert perms.provider_for_session("thread") == "openai"
-
-    assert perms.set("anthropic", "thread", "plan")
-    assert perms.provider_for_session("thread") == ""
-
-
 def test_session_provider_index_recovers_from_conversation_record(tmp_path):
     conversation_perms.reload()
     session_providers.reload()

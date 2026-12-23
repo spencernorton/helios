@@ -4383,20 +4383,6 @@ class MainWindow(
         _log.warning("quarantined provider-ambiguous queued prompt")
         return True
 
-    def _preserve_identity_pending_user(self, drv) -> bool:
-        """Move a provisional Claude turn to its in-memory Work draft bucket."""
-
-        text = MainWindow._take_identity_pending_user(self, drv)
-        if text is None:
-            return False
-        drafts = getattr(self, "_native_unsent_drafts", None)
-        if not isinstance(drafts, dict):
-            drafts = {}
-            self._native_unsent_drafts = drafts
-        bucket = drafts.setdefault(self._native_draft_key(drv), [])
-        bucket.append(text)
-        return True
-
     def _return_native_pending_user(self, drv) -> bool:
         """Return a native prompt that failed before acceptance to its author."""
 
@@ -4460,45 +4446,6 @@ class MainWindow(
             return None
         pending_users.pop(id(drv), None)
         return pending[1]
-
-    def _preserve_native_pending_user(self, drv) -> bool:
-        """Move an unaccepted native prompt to the non-UI draft bucket."""
-        state = MainWindow._native_delivery_state(drv)
-        if state == NATIVE_DELIVERY_WIRE:
-            return False
-        text = MainWindow._take_native_pending_user(self, drv)
-        if text is None:
-            return False
-        if WindowPrecautionMixin._consume_failed_continuation(self, drv, text):
-            # OpenAI's continuation request, not the user's draft: a failed
-            # dispatch must never put it in the composer or a draft bucket.
-            return False
-        anchor = MainWindow._take_native_recovery_anchor(self, drv)
-        if state not in (
-            "",
-            NATIVE_DELIVERY_IDLE,
-            NATIVE_DELIVERY_LOCAL,
-            NATIVE_DELIVERY_REJECTED,
-        ):
-            _log.warning(
-                "quarantined native prompt with delivery state %s",
-                state,
-            )
-            return False
-        if anchor is not None and anchor.text == text:
-            return MainWindow._restore_native_recovery_anchor_text(
-                self,
-                drv,
-                anchor,
-                force_background=True,
-            )
-        drafts = getattr(self, "_native_unsent_drafts", None)
-        if not isinstance(drafts, dict):
-            drafts = {}
-            self._native_unsent_drafts = drafts
-        bucket = drafts.setdefault(self._native_draft_key(drv), [])
-        bucket.append(text)
-        return True
 
     @staticmethod
     def _native_delivery_state(drv) -> str:

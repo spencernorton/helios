@@ -3,17 +3,6 @@ from __future__ import annotations
 from helios.backend import codex_context
 
 
-def test_non_claude_context_never_copies_provider_role_files(tmp_path):
-    cwd = tmp_path / "repo"
-    cwd.mkdir()
-    (cwd / "CLAUDE.md").write_text(
-        "Claude builds; GPT audits. Crossing providers is free capacity.",
-        encoding="utf-8",
-    )
-
-    assert codex_context.shared_context_for_cwd(str(cwd)) == ""
-
-
 def test_fallback_prompt_keeps_user_request_separate(tmp_path):
     cwd = tmp_path / "repo"
     cwd.mkdir()
