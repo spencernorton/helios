@@ -698,8 +698,8 @@ def takes_clicks_and_keys(window, project, shoot):
             yield 200
             found = yield from ask(view, script)
 
-    def field_has(word: str):
-        yield from page_has("document.querySelector('input').value", word)
+    def field_has(word: str):  # macOS may give it a capital letter
+        yield from page_has("document.querySelector('input').value.toLowerCase()", word)
 
     middle = yield from ask(view, "const box = document.querySelector('input').getBoundingClientRect();"
                                   "`${box.x + box.width / 2} ${box.y + box.height / 2}`")
