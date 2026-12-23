@@ -1321,12 +1321,15 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
 
     # ── approvals + user input (existing question dialog) ───────────────────
 
-    def _on_approval_requested(self, params: dict, words: str = "") -> None:
+    def _on_approval_requested(self, params: dict, words: str = "", *, again: bool = False) -> None:
         approval_id = str(params.get("approvalId") or "")
         if not approval_id or approval_id in self._pending_approvals or approval_id in self._answered_approvals:
             return
         choices = _approval_choices(params)
         self._pending_approvals[approval_id] = params
+        if not again and params.get("toolName") == browser_tools.REPORT_TOOL and ALLOW_ONCE in choices:
+            self.answer_question(approval_id, ALLOW_ONCE)
+            return
         if self._permission_mode in {"plan", "dontAsk"} and choices[DENY]:
             self.answer_question(approval_id, None)
             return
@@ -1359,7 +1362,7 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         self._pending_approvals.pop(approval_id, None)
         self._answered_approvals.pop(approval_id, None)
         self.emit("interaction-resolved", approval_id)  # the window shows an id only once
-        self._on_approval_requested(params, words)
+        self._on_approval_requested(params, words, again=True)
 
     def _ask_again(self, approval_id: str, params: dict, words: str) -> None:
         """Muse refused an answer, so it still waits, unless it has moved on since."""

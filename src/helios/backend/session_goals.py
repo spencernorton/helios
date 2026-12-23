@@ -53,6 +53,10 @@ _PATH: Path | None = None
 _BEGIN = "--- BEGIN HELIOS GOAL CONTEXT ---"
 _END = "--- END HELIOS GOAL CONTEXT ---"
 _USER_PREFIX = "User request:"
+_REPORT = (
+    "- When you have checked an item, report it with the tool goal_report_check if you have it. "
+    "Only the user ticks an item.\n"
+)
 
 _lock = threading.Lock()
 _cache: dict[str, "GoalState"] | None = None
@@ -224,6 +228,7 @@ def wrap_user_prompt(text: str, goal: GoalState | None) -> str:
         "- Execute all unblocked phases/items in this turn; do not stop after one slice to ask for confirmation unless genuinely blocked or a destructive decision requires user input.\n"
         "- Keep a separate execution plan using TodoWrite/todo_list when useful.\n"
         "- Do not rewrite the user-owned acceptance checklist from that plan.\n"
+        f"{_REPORT if goal.items else ''}"
         f"{closing}"
         f"{_END}\n\n"
         f"{_USER_PREFIX}\n"
@@ -260,6 +265,7 @@ def wrap_goal_supplement(text: str, goal: GoalState | None) -> str:
             "Instructions:",
             "- Treat this as user-owned acceptance state, not as your execution plan.",
             "- Keep a separate native execution plan current while you work.",
+            *([_REPORT.rstrip()] if goal.items else []),
             "- Execute all unblocked phases/items in this turn; do not stop after one slice to ask for confirmation unless genuinely blocked or a destructive decision requires user input.",
         )
     )
