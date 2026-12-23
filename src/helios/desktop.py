@@ -5,6 +5,7 @@ GTK-free, so the backend may use it.
 
 from __future__ import annotations
 
+import os
 import sys
 
 MAC = sys.platform == "darwin"
@@ -27,3 +28,22 @@ def keys(shortcut: str) -> str:
 def accel(accelerator: str) -> str:
     """GTK reads <Primary> as Control everywhere, but a Mac uses Command."""
     return accelerator.replace("<Primary>", "<Meta>") if MAC else accelerator
+
+
+def opened_path(fd: int) -> str:
+    """Where the file behind an open descriptor really is."""
+    if MAC:
+        import fcntl
+
+        return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+    if WINDOWS:
+        import ctypes
+        import msvcrt
+
+        buffer = ctypes.create_unicode_buffer(32768)
+        name = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+        name.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32)
+        if not name(msvcrt.get_osfhandle(fd), buffer, len(buffer), 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return buffer.value.removeprefix("\\\\?\\")
+    return os.readlink(f"/proc/self/fd/{fd}")

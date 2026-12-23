@@ -37,8 +37,9 @@ from helios.backend.browser_target import (  # noqa: E402
 )
 from helios.backend.media import media_path  # noqa: E402
 from helios.backend.transcript import ImageRef  # noqa: E402
-from helios.desktop import keys  # noqa: E402
+from helios.desktop import MAC, WINDOWS, keys, opened_path  # noqa: E402
 from helios.log import get_logger  # noqa: E402
+from helios.webkit import load as _load_webkit  # noqa: E402
 
 _log = get_logger("browser")
 
@@ -151,7 +152,7 @@ def _phantom_enabled() -> bool:
 def _serve_project_file(request) -> None:
     """``helios-file://<root>/<path>``: only files still inside that root.
 
-    The check runs on the file actually opened (its /proc/self/fd link), so a
+    The check runs on the file actually opened, not on the path asked for, so a
     symlink swapped between check and open cannot point it elsewhere. A root
     is served only to the tab showing it: another chat's page that learned the
     key cannot frame or script that project's files.
@@ -164,8 +165,9 @@ def _serve_project_file(request) -> None:
         if root is None or view is None or urlsplit(view.get_uri() or "").hostname != key:
             raise PermissionError("not this tab's project")
         fd = os.open(os.path.join(root, unquote(request.get_path()).lstrip("/")),
-                     os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
-        real = os.readlink(f"/proc/self/fd/{fd}")
+                     os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+        real = opened_path(fd)
         if not browser_target.within(real, root) or not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PermissionError("outside the project")
         with os.fdopen(fd, "rb") as handle:
@@ -227,15 +229,6 @@ def _bounded_png(png: bytes) -> bytes:
                                    GdkPixbuf.InterpType.BILINEAR)
         png = image.save_to_bufferv("png", [], [])[1]
     return png
-
-
-def _load_webkit():
-    try:
-        gi.require_version("WebKit", "6.0")
-        from gi.repository import WebKit
-    except (ImportError, ValueError):
-        return None
-    return WebKit
 
 
 class _BrowserEngine:
@@ -618,7 +611,10 @@ class BrowserPane(Gtk.Box):
         self._agent_pause_btn.connect("toggled", self._on_agent_pause_toggled)
         self._agent_hud.append(self._agent_pause_btn)
 
-        self._view_overlay.add_overlay(self._agent_hud)
+        if MAC or WINDOWS:
+            self.append(self._agent_hud)  # GTK cannot draw above a native web view
+        else:
+            self._view_overlay.add_overlay(self._agent_hud)
         self.append(self._view_overlay)
         self._sync_toolbar()
 

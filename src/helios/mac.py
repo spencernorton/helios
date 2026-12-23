@@ -25,6 +25,17 @@ from AppKit import (  # noqa: E402
 #: The system's text: family, and its size in pixels.
 TEXT = (".AppleSystemUIFont", 13)
 
+#: GTK's editing actions, what AppKit calls them, and their keys. The keys show
+#: in the Edit menu, and a web page gets them from there.
+EDITING = (
+    ("text.undo", "undo:", "<Meta>z"),
+    ("text.redo", "redo:", "<Meta><Shift>z"),
+    ("clipboard.cut", "cut:", "<Meta>x"),
+    ("clipboard.copy", "copy:", "<Meta>c"),
+    ("clipboard.paste", "paste:", "<Meta>v"),
+    ("selection.select-all", "selectAll:", "<Meta>a"),
+)
+
 _MENUS = (
     ("File", (
         (("New Chat", "win.new-chat"), ("New Chat in Folder…", "win.new-chat-folder")),

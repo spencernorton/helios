@@ -34,6 +34,7 @@ from helios.backend.rich_chat import (  # noqa: E402
     inspect_file_item,
     resolve_local_image,
 )
+from helios.webkit import load as _load_webkit  # noqa: E402
 from helios.widgets._clipboard import copy_text_with_feedback, flash_copied  # noqa: E402
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, FAST_MS  # noqa: E402
@@ -41,15 +42,6 @@ from helios.widgets.code_block import CodeBlock  # noqa: E402
 from helios.widgets.rich_media import load_scaled_image  # noqa: E402
 
 BodyRenderer = Callable[[str], Gtk.Widget]
-
-
-def _load_webkit():
-    try:
-        gi.require_version("WebKit", "6.0")
-        from gi.repository import WebKit
-    except (ImportError, ValueError):
-        return None
-    return WebKit
 
 
 def _action_icon(action: ActionItem) -> str:

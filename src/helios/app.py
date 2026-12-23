@@ -100,6 +100,8 @@ class HeliosApplication(Adw.Application):
             window = MainWindow(self)
             if desktop.MAC:
                 self.set_menubar(native.menu_bar(MAIN_MENU))
+                for action, _selector, key in native.EDITING:
+                    self.set_accels_for_action(action, [key])
             if native is not None:
                 window.add_css_class("helios-native")
                 window.connect("realize", native.dress)
