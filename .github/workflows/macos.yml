@@ -41,6 +41,8 @@ jobs:
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv --system-site-packages "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install -q pytest==9.0.3 pyobjc-framework-WebKit==13.1
       - name: Run the complete suite with real GTK
+        env:
+          GSK_RENDERER: cairo # without a graphics chip, OpenGL needs a minute for a window
         run: |
           "$RUNNER_TEMP/python/bin/python" -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 \
             --durations=15 --basetemp=/private/tmp/t
@@ -104,6 +106,7 @@ jobs:
           codesign --verify --deep --strict /Applications/Helios.app
       - name: Open it, use it and photograph it
         env:
+          GSK_RENDERER: cairo
           HELIOS_DEMO_HOME: /Users/alice
         run: |
           sudo install -d -o "$USER" "$HELIOS_DEMO_HOME"

@@ -341,7 +341,7 @@ def open_normally(pictures: Path, app: Path) -> None:
     log = Path.home() / ".helios" / "logs" / "helios.log"
     log.unlink(missing_ok=True)
     if MAC:
-        subprocess.run(["open", str(app)], check=True)
+        subprocess.run(["open", "--env", "GSK_RENDERER=cairo", str(app)], check=True)  # as in macos.yml
         running, leave = ["pgrep", "-x", "Helios"], ["osascript", "-e", 'quit app "Helios"']
     else:
         link = Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs/Helios.lnk")
@@ -360,7 +360,7 @@ def open_normally(pictures: Path, app: Path) -> None:
             time.sleep(0.5)
 
     wait("Helios did not open its window", lambda: "model catalog" in said())
-    time.sleep(25 if MAC else 4)  # GitHub's Macs need 20 seconds to draw a first picture
+    time.sleep(10)  # until the first picture is there
     photograph_screen(pictures / "first-start.png")
     if not MAC:  # macOS itself never opens an app twice
         def start(command: str) -> None:
