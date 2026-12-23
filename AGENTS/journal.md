@@ -1,5 +1,17 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Show what an agent checked for a checklist item
+
+- Add `goal_report_check` to the tools that Helios gives every agent. The agent names one item of the user's checklist, what the check showed, and what it did and saw. The goal dialog shows that under the item, and the goal strip counts what waits for the user: *N to review*.
+- Keep the decision with the user. A report never ticks an item or takes a tick back, and it cannot add an item. What the user says is wrong with an item makes an earlier check void until there is a new one.
+- Name the tool in the goal context of a checklist, so agents use it without being told.
+- Answer Muse and Kimi when they ask to use it. It only adds a note in Helios, and a dialog for each report would be noise. Claude already lets Helios's reading tools through, and Codex does not ask for them.
+- Keep the 48 newest checks of a brief. It kept the oldest.
+- Tell the next model what a check showed. Its record in the shared history was called *Delivery verified*, also for a check that failed.
+- Take reports also for a goal that an older version saved or that came with a fork. The brief did not hold its items until the goal was saved again.
+- Tell two items with one id apart when a brief is read. Older versions could give two items the same id, and a check of one would have shown under both.
+- Checked live in the complete window with Claude Code 2.1.355, Codex 0.179.0, Muse Code 1.4.6 and Kimi Code 2.3.2: each reported a check, no dialog opened for it, and the item stayed open. Claude reported by itself in this small task, the others when the message asked for it.
+
 ## 2026-12-22 — Accept or correct one checklist item
 
 - Connect the product brief to the user's decisions in the goal dialog. A tick is the user's acceptance of that item. The brief recorded it as a verified check, so handoffs and shared context went on listing accepted items as open.

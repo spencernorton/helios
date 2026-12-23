@@ -1111,8 +1111,10 @@ class KimiAcpDriver(JsonRpcDeliveryMixin, GObject.Object):
         if method == "session/request_permission":
             tool, options, kind = _read_permission(params)
             # Plan reviews and questions always reach the user, whatever the mode.
-            if kind == "tool" and self._permission_mode in {"bypassPermissions", "plan", "dontAsk"}:
-                wanted = ("allow_once", "allow_always") if self._permission_mode == "bypassPermissions" \
+            report = tool.get("title") == browser_tools.REPORT_TOOL \
+                and any(row.get("kind") == "allow_once" for row in options)
+            if kind == "tool" and (report or self._permission_mode in {"bypassPermissions", "plan", "dontAsk"}):
+                wanted = ("allow_once", "allow_always") if report or self._permission_mode == "bypassPermissions" \
                     else ("reject_once", "reject_always")
                 chosen = next((row["optionId"] for want in wanted for row in options
                                if row.get("kind") == want), "")

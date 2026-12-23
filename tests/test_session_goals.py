@@ -207,3 +207,10 @@ def test_goal_objective_validation_enforces_native_limit():
     assert sg.objective_validation_error("x" * 4000) == ""
     assert "4,001" in sg.objective_validation_error("x" * 4001)
     assert "4,000" in sg.objective_validation_error("x" * 4001)
+
+
+def test_a_checklist_asks_for_checks_and_an_objective_alone_does_not():
+    goal = sg.GoalState("Tidy the settings", items=[sg.GoalPlanItem("Labels")])
+    for wrap in (sg.wrap_user_prompt, sg.wrap_goal_supplement):
+        assert "goal_report_check" in wrap("Go on", goal)
+        assert "goal_report_check" not in wrap("Go on", sg.GoalState("Tidy", definition_of_done="Tidy"))

@@ -357,7 +357,8 @@ complete it there. Tick a checklist item when you accept it; no agent can do
 that for you. If something is wrong with it, press the button next to it and
 say what. *Save* unticks the item and sends your words to the chat. Helios
 keeps them with the item until you accept it, so a model you switch to or hand
-the work to gets them too. The
+the work to gets them too. An agent can report what it checked for an item, except
+in Gemini. That shows under the item, and the goal strip says *N to review*. The
 model's own plan — Claude's task list, Codex's native plan — is tracked
 separately as *the execution plan* and drives the `X/Y tasks complete` chip,
 which opens its steps; it can never rewrite the goal you accepted.

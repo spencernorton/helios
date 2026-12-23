@@ -373,4 +373,27 @@ class WindowBrowserMixin:
                 )
                 return
 
+            if tool == "goal_report_check":
+                reply(self._report_goal_check(scope, agent, args))
+                return
+
             self._browser.handle_call(scope, tool, args, reply)
+
+    def _report_goal_check(self, scope: object, agent: str, args: dict) -> dict:
+        """Put what an agent checked next to the item in its own chat's goal."""
+        work_id = next(
+            (
+                str(getattr(driver, "_helios_work_id", "") or "")
+                for driver in self._driver_manager.drivers_for_shutdown()
+                if getattr(driver, "_helios_browser_scope", None) is scope
+            ),
+            "",
+        )
+        if not work_id:
+            return {"ok": False, "error": "This chat has no goal."}
+        try:
+            result = self._work_coordinator.report_check(work_id, agent, args)
+        except Exception as exc:  # noqa: BLE001 — the agent gets the reason
+            return {"ok": False, "error": str(exc)}
+        self._refresh_goal_strip()
+        return result

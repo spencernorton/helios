@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import gi
 
@@ -21,6 +21,12 @@ _STATUS_CHOICES = [
     ("Complete", session_goals.GOAL_COMPLETE),
     ("Blocked", session_goals.GOAL_BLOCKED),
 ]
+
+_CHECKED = {
+    "verified": "Checked by {}",
+    "failed": "Does not work yet, says {}",
+    "blocked": "Could not be checked by {}",
+}
 
 _NATIVE_STATUS_TO_HELIOS = {
     "active": session_goals.GOAL_ACTIVE,
@@ -183,6 +189,8 @@ class GoalStrip(Gtk.Revealer):
         corrections = brief.open_corrections()
         if corrections:
             parts.append(f"{len(corrections)} to correct")
+        if brief.to_review():
+            parts.append(f"{len(brief.to_review())} to review")
         if brief.reference_artifacts:
             parts.append(_references(brief))
         self._brief_badge.set_label(" · ".join(parts))
@@ -190,6 +198,7 @@ class GoalStrip(Gtk.Revealer):
             "\n".join(
                 [f"Stop [{s.scope}]: {s.reason}" for s in stops]
                 + [f"To correct: {c.text}" for c in corrections]
+                + [f"To review: {c.text}" for c in brief.to_review()]
             )
             or None
         )
@@ -367,7 +376,7 @@ def present_goal_dialog(
 
     items_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     item_rows: list[tuple[Gtk.CheckButton, Gtk.Entry, str, str, Callable[[], str]]] = []
-    to_correct = _corrections_by_item(brief)
+    notes = _notes_by_item(brief)
 
     def _add_item_row(
         text: str = "", status: str = session_goals.PLAN_PENDING, *, saved: bool = False
@@ -388,7 +397,8 @@ def present_goal_dialog(
         remove.set_valign(Gtk.Align.CENTER)
         remove.set_tooltip_text("Remove subtask")
         item.append(row)
-        said_wrong = _add_correction(item, row, check, to_correct.get(text, "")) if saved else str
+        same = notes.get(text)
+        said_wrong = _add_correction(item, row, check, same.pop(0) if same else ()) if saved else str
         record = (check, entry, status, text, said_wrong)
 
         def _reflect(*_a) -> None:
@@ -573,7 +583,7 @@ def present_goal_dialog(
 
 
 def _add_correction(
-    item: Gtk.Box, row: Gtk.Box, check: Gtk.CheckButton, last: str
+    item: Gtk.Box, row: Gtk.Box, check: Gtk.CheckButton, notes: Iterable[str]
 ) -> Callable[[], str]:
     """Let the user say what is wrong with an item. Returns what they wrote."""
 
@@ -583,8 +593,9 @@ def _add_correction(
     toggle.add_css_class("flat")
     toggle.set_tooltip_text("Say what is wrong with it")
     row.append(toggle)
-    if last:
-        note = Gtk.Label(label=f"To correct: {last}", xalign=0, wrap=True, margin_start=30)
+    for text in notes:
+        note = Gtk.Label(label=text, xalign=0, wrap=True, margin_start=30)
+        note.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         note.add_css_class("caption")
         note.add_css_class("dim-label")
         item.append(note)
@@ -618,18 +629,28 @@ def _add_correction(
     return lambda: words.get_text().strip() if toggle.get_active() else ""
 
 
-def _corrections_by_item(brief: ProductBrief | None) -> dict[str, str]:
-    """What the user last said is wrong with an item, by the item's text."""
+def _notes_by_item(brief: ProductBrief | None) -> dict[str, list[list[str]]]:
+    """What the user last said is wrong with an item, and what an agent checked since.
+
+    Items with the same words keep their order.
+    """
 
     if brief is None:
         return {}
-    texts = {crit.criterion_id: crit.text for crit in brief.criteria}
-    return {
-        texts[criterion_id]: correction.text
+    wrong = {
+        criterion_id: f"To correct: {correction.text}"
         for correction in brief.open_corrections()
         for criterion_id in correction.criterion_ids
-        if criterion_id in texts
     }
+    notes: dict[str, list[list[str]]] = {}
+    for crit in brief.criteria:
+        last = brief.last_check(crit.criterion_id)
+        said = _CHECKED.get(crit.functional_status)
+        lines = [wrong[crit.criterion_id]] if crit.criterion_id in wrong else []
+        if last is not None and said and last.note:
+            lines.append(f"{said.format(last.provider or 'an agent')}: {last.note}")
+        notes.setdefault(crit.text, []).append(lines)
+    return notes
 
 
 def _references(brief: ProductBrief) -> str:

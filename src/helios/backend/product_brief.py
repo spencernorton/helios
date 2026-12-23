@@ -325,6 +325,8 @@ class DeliveryEvidence:
 
     evidence_id: str
     criterion_id: str
+    provider: str = ""
+    note: str = ""
     candidate_sha: str = ""
     installed_artifact: str = ""
     loaded_process: str = ""
@@ -365,6 +367,8 @@ class DeliveryEvidence:
         return {
             "evidence_id": self.evidence_id,
             "criterion_id": self.criterion_id,
+            "provider": self.provider,
+            "note": self.note,
             "candidate_sha": self.candidate_sha,
             "installed_artifact": self.installed_artifact,
             "loaded_process": self.loaded_process,
@@ -396,6 +400,8 @@ class DeliveryEvidence:
         inst = cls(
             evidence_id=_clean_id(raw.get("evidence_id") or raw.get("id"), "evd", index),
             criterion_id=criterion_id,
+            provider=_clean_text(raw.get("provider"), max_len=40),
+            note=_clean_text(raw.get("note"), max_len=400),
             candidate_sha=_clean_text(raw.get("candidate_sha"), max_len=96),
             installed_artifact=_clean_text(raw.get("installed_artifact"), max_len=400),
             loaded_process=_clean_text(raw.get("loaded_process"), max_len=400),
@@ -455,12 +461,27 @@ class ProductBrief:
             criterion, user_accepted=accepted, readiness_stage=stage, updated_at=_utc_now()
         )
 
+    def checklist(self) -> tuple[BriefCriterion, ...]:
+        """The items of the goal dialog. What counts as done is a criterion without a row."""
+        return tuple(c for c in self.criteria if c.criterion_id.startswith("goal-"))
+
+    def last_check(self, criterion_id: str) -> DeliveryEvidence | None:
+        """What an agent last reported for an item, whatever the user says of it."""
+        return next(
+            (e for e in reversed(self.delivery_evidence) if e.criterion_id == criterion_id), None
+        )
+
     def checked_stage(self, criterion_id: str) -> str:
-        """How far the last check of an item got, whatever the user says of it."""
-        for evidence in reversed(self.delivery_evidence):
-            if evidence.criterion_id == criterion_id:
-                return evidence.effective_readiness_stage()
-        return "design_only"
+        check = self.last_check(criterion_id)
+        return check.effective_readiness_stage() if check is not None else "design_only"
+
+    def to_review(self) -> tuple[BriefCriterion, ...]:
+        """What an agent saw work and the user has not accepted yet."""
+        return tuple(
+            crit
+            for crit in self.open_criteria()
+            if crit.functional_status == "verified" and self.last_check(crit.criterion_id)
+        )
 
     def has_material_content(self) -> bool:
         return bool(
@@ -505,10 +526,12 @@ class ProductBrief:
     def from_dict(cls, data: Mapping[str, Any]) -> ProductBrief:
         work_id = _clean_text(data.get("work_id"), max_len=128)
         revision = int(data.get("revision") or 0)
-        criteria = tuple(
-            BriefCriterion.from_any(item, idx + 1)
-            for idx, item in enumerate(list(data.get("criteria") or ())[:_MAX_CRITERIA])
-        )
+        criteria: dict[str, BriefCriterion] = {}
+        for idx, item in enumerate(list(data.get("criteria") or ())[:_MAX_CRITERIA], 1):
+            criterion = BriefCriterion.from_any(item, idx)
+            if criterion.criterion_id in criteria:  # Helios used to give two items one id.
+                criterion = replace(criterion, criterion_id=f"{criterion.criterion_id}-{idx}")
+            criteria[criterion.criterion_id] = criterion
         refs = tuple(
             ReferenceArtifactRef.from_any(item, idx + 1)
             for idx, item in enumerate(
@@ -528,7 +551,7 @@ class ProductBrief:
         evidence = tuple(
             DeliveryEvidence.from_any(item, idx + 1)
             for idx, item in enumerate(
-                list(data.get("delivery_evidence") or ())[:_MAX_EVIDENCE]
+                list(data.get("delivery_evidence") or ())[-_MAX_EVIDENCE:]
             )
         )
         src_msgs = tuple(
@@ -547,7 +570,7 @@ class ProductBrief:
             outcome=_clean_text(data.get("outcome")),
             supersedes=_clean_text(data.get("supersedes")),
             delivery_target=_clean_text(data.get("delivery_target"), max_len=400),
-            criteria=criteria,
+            criteria=tuple(criteria.values()),
             reference_artifacts=refs,
             source_message_ids=src_msgs,
             rejected_approaches=rejected,

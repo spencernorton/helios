@@ -1013,28 +1013,25 @@ class WorkCoordinator:
         try:
             brief = self.store.get_product_brief(work_id)
             known: dict[str, list[BriefCriterion]] = {}
-            for criterion in brief.criteria:
+            for criterion in brief.checklist():
                 known.setdefault(criterion.text, []).append(criterion)
             # Evidence names its item by id, so the id of a removed item is not free.
             taken = {c.criterion_id for c in (*brief.criteria, *brief.delivery_evidence)}
             free = (f"goal-{n}" for n in count(1) if f"goal-{n}" not in taken)
-            criteria: dict[str, BriefCriterion] = {}
+            criteria: list[BriefCriterion] = []
             for item in safe_goal.items:
                 same = known.get(item.text)
-                criterion = same.pop(0) if same else None
-                # Helios used to give two items one id.
-                if criterion is None or criterion.criterion_id in criteria:
-                    criterion = BriefCriterion(next(free), item.text)
+                criterion = same.pop(0) if same else BriefCriterion(next(free), item.text)
                 # Only the user ticks the checklist: a tick is their acceptance.
-                criteria[criterion.criterion_id] = brief.decided(
-                    criterion, accepted=item.status == session_goals.PLAN_COMPLETED
+                criteria.append(
+                    brief.decided(criterion, accepted=item.status == session_goals.PLAN_COMPLETED)
                 )
             self.store.update_product_brief(
                 work_id,
                 expected_revision=brief.revision,
                 author_role="user",
                 outcome=safe_goal.objective,
-                criteria=list(criteria.values())
+                criteria=criteria
                 or [c for c in brief.criteria if not c.criterion_id.startswith("goal-")],
                 summary="Synchronized from Goal Mode",
             )
@@ -1058,6 +1055,41 @@ class WorkCoordinator:
             # turns have that causal guarantee.
             provider=provider,
         )
+
+    def report_check(self, work_id: str, provider: str, check: dict[str, Any]) -> dict[str, Any]:
+        """Keep what an agent says it checked for one item of the user's checklist."""
+
+        brief = self.store.get_product_brief(work_id)
+        goal = session_goals.get_goal(work_id)
+        if goal is not None and goal.items and not brief.checklist():
+            # The goal of a fork, or one last saved before the brief kept its items.
+            self.record_goal(work_id=work_id, provider=provider, goal=goal)
+            brief = self.store.get_product_brief(work_id)
+        rows = brief.checklist()
+        item = " ".join(str(check.get("item") or "").split())
+        named = [c for c in rows if c.text == item] or [c for c in rows if c.criterion_id == item]
+        if not named:
+            items = "; ".join(c.text for c in rows) or "nothing"
+            return {"ok": False, "error": f"The checklist has no such item. It has: {items}"}
+        if check.get("functional_status") not in {"verified", "failed", "blocked"} or not str(
+            check.get("note") or ""
+        ).strip():
+            return {"ok": False, "error": "Give functional_status and a note of what you did and saw."}
+        # Of two items with the same words, the one that is still open.
+        criterion = min(named, key=lambda c: c.user_accepted)
+        self.store.record_delivery_evidence(
+            work_id,
+            {
+                "evidence_id": f"evd-{brief.revision + 1}",
+                "criterion_id": criterion.criterion_id,
+                "provider": provider,
+                **{
+                    key: check.get(key)
+                    for key in ("functional_status", "visual_status", "readiness_stage", "note")
+                },
+            },
+        )
+        return {"ok": True, "shown_to_user": True, "accepted": criterion.user_accepted}
 
     def clear_goal(self, *, work_id: str, provider: str) -> WorkEvent:
         """Clear canonical objective and leave an ordered tombstone for peers."""
