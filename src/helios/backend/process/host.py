@@ -170,6 +170,7 @@ elif sys.platform == "win32":
     _kernel32.CreateJobObjectW.restype = _kernel32.OpenProcess.restype = ctypes.c_void_p
     _ME = psutil.Process().username()
     _jobs: dict[int, ctypes.c_void_p] = {}  # by the pid of the first process
+    _firsts: dict[int, ctypes.c_void_p] = {}  # open, or Windows would give the pid to another one
     _changing = threading.Lock()
     _MORE_DATA = 234
 
@@ -195,9 +196,12 @@ elif sys.platform == "win32":
         with _changing:
             for finished in [first for first in _jobs if not group_pids(first)]:
                 _kernel32.CloseHandle(_jobs.pop(finished))
+                _kernel32.CloseHandle(_firsts.pop(finished))
             if not job or not _put(job, pid):
                 return False
             _jobs[pid] = job
+            # PROCESS_QUERY_LIMITED_INFORMATION
+            _firsts[pid] = ctypes.c_void_p(_kernel32.OpenProcess(0x1000, False, pid))
         try:
             # What it started in the moment before.
             while early := {child.pid for child in psutil.Process(pid).children(recursive=True)} - seen:

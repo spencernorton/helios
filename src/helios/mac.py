@@ -21,6 +21,7 @@ from AppKit import (  # noqa: E402
     NSVisualEffectView,
     NSWindowBelow,
 )
+from Foundation import NSAppleEventManager, NSObject  # noqa: E402
 
 from helios import desktop  # noqa: E402
 
@@ -75,6 +76,21 @@ def menu_bar(chat_rows: tuple[tuple[str, str], ...]) -> Gio.Menu:
     windows.set_attribute_value("gtk-macos-special", GLib.Variant("s", "window-submenu"))
     bar.append_item(windows)
     return bar
+
+
+class _Quit(NSObject):
+    def quit_reply_(self, _event, _reply):
+        Gio.Application.get_default().activate_action("quit", None)
+
+
+_quit = _Quit.alloc().init()
+
+
+def accept_quit() -> None:
+    """Quit when macOS asks, from the Dock or at logout. GTK does so too, but
+    answers that the person cancelled it, and that stops the logout."""
+    NSAppleEventManager.sharedAppleEventManager().setEventHandler_andSelector_forEventClass_andEventID_(
+        _quit, "quit:reply:", *(int.from_bytes(name) for name in (b"aevt", b"quit")))
 
 
 def handle(window: Gtk.Window):

@@ -32,7 +32,7 @@ FLAGS = (
 
 AGENT = """\
 # The stand-in for Claude Code.
-import json, os, subprocess, sys
+import json, os, signal, subprocess, sys
 
 if "--version" in sys.argv:
     sys.exit(print("2.1.300 (Claude Code)"))
@@ -47,9 +47,17 @@ json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]
 def say(**record):
     print(json.dumps(record | {"session_id": SESSION}), flush=True)
 
+
+def interrupted(*_):
+    open("interrupted", "w").close()
+    sys.exit(1)
+
+signal.signal(signal.SIGINT, interrupted)
 for line in sys.stdin:
     asked = json.loads(line)
-    if asked["type"] == "control_request":
+    if asked["type"] == "control_request" and asked["request"]["subtype"] == "interrupt":
+        interrupted()
+    elif asked["type"] == "control_request":
         say(type="control_response", response={
             "subtype": "success", "request_id": asked["request_id"], "response": {}})
     elif asked["type"] == "user":
@@ -64,6 +72,8 @@ for line in sys.stdin:
             {"type": "message_stop"},
         ]:
             say(type="stream_event", event=event)
+        if "take your time" in line:
+            continue
         say(type="result", subtype="success", is_error=False, result=ANSWER, num_turns=1, duration_ms=900,
             total_cost_usd=0, usage={"input_tokens": 9, "output_tokens": 30})
 """
@@ -501,6 +511,18 @@ def runs_an_agent(window, _project, shoot):
     shoot("answer-dark")
 
 
+def stops_an_agent(window, project, _shoot):
+    """The agent has to end its turn by itself, which is when it saves it."""
+    window._composer.set_text("Tidy up, and take your time")
+    window._composer._send_btn.emit("clicked")
+    yield from wait_for("The start of an answer", lambda: shows(window, ANSWER))
+    window._composer._stop_btn.emit("clicked")
+    yield from wait_for("The end of the turn", (project / "interrupted").exists)
+    yield from wait_for("The button to send", lambda: not window._composer._stop_btn.get_visible())
+    yield 500
+    assert not shows(window, "exited with code", window)
+
+
 def keeps_a_draft(window, _project, _shoot):
     window._composer.set_text("Synthetic draft")
     assert window._composer.current_text() == "Synthetic draft"
@@ -766,8 +788,8 @@ def signs_in_from_a_terminal(window, project, shoot):
         press_keys(window, "\r")
 
 
-CHECKS = [shows_a_session, runs_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page, lets_agents_use_the_page,
-          previews_html_in_a_reply, says_what_it_is]
+CHECKS = [shows_a_session, runs_an_agent, stops_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page,
+          lets_agents_use_the_page, previews_html_in_a_reply, says_what_it_is]
 CHECKS += [turns_translucent, runs_a_shell, fills_the_menu_bar] if MAC else []
 ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal]
 

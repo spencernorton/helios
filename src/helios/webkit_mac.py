@@ -314,6 +314,7 @@ class WebView(NativeWebView):
             configuration = related_view.opening or related_view.web.configuration()
         else:
             configuration = WKWebViewConfiguration.alloc().init()
+            configuration.preferences().setJavaScriptCanOpenWindowsAutomatically_(False)  # only for a click
             configuration.setWebsiteDataStore_(
                 WKWebsiteDataStore.defaultDataStore() if network_session is not None
                 else WKWebsiteDataStore.nonPersistentDataStore())
@@ -440,6 +441,8 @@ class WebView(NativeWebView):
         self.web.setFrame_((page[:2], page[2:]))
         if self._box.superview() is not content:
             content.addSubview_(self._box)
+            # Past GTK's view, which swallows the keys a page leaves to the menu bar.
+            self._box.setNextResponder_(content.window())
             _shown.add(self)
             if self.has_focus():
                 self._take_keys(True)

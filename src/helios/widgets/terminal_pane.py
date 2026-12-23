@@ -130,7 +130,7 @@ class TerminalPane(Gtk.Box):
         shell = [env.get("SHELL") or ("/bin/zsh" if MAC else "/bin/bash")]
         if MAC:
             shell.append("-l")  # as Terminal does: Homebrew's PATH is set at login
-        envv = [f"{key}={value}" for key, value in env.items()]
+        envv = [f"{key}={value}" for key, value in env.items() if key != "TERM"]  # VTE sets its own
         # VTE merges envv onto the parent environment unless told not to.
         spawn_flags = GLib.SpawnFlags.DEFAULT | getattr(
             self._vte, "SPAWN_NO_PARENT_ENVV", 0

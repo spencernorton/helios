@@ -2555,6 +2555,10 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         self._closed = True
         self._stop_requested = True
         self._fail_pending_control("the Claude process stopped before acknowledging the change")
+        if interrupt and sys.platform == "win32":
+            # No SIGINT there. Claude ends the turn the same way when it is told to.
+            self._write_stdin_line({
+                "type": "control_request", "request_id": "helios-stop", "request": {"subtype": "interrupt"}})
         try:
             if self._stdin is not None:
                 self._stdin.close(None)
@@ -2599,7 +2603,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         if snap_descendants:
             self._stopped_descendants = snap_descendants
         if interrupt:
-            _safe_kill(pid, signal.SIGINT)
+            if sys.platform != "win32":
+                _safe_kill(pid, signal.SIGINT)
         else:
             _signal_process_tree(process_group_id, pid, signal.SIGTERM)
             if child_identity is not None:
@@ -2821,7 +2826,8 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 "new provider work remains blocked.",
             )
         _dbg(f"EXITED code={code}")
-        self.emit("exited", code)
+        # An end that Helios asked for is no error, though Claude can report one.
+        self.emit("exited", 0 if self._stop_requested else code)
 
     # --- event dispatch ---
 
@@ -3633,7 +3639,9 @@ def _signal_process_tree(
         try:
             os.killpg(process_group_id, sig)
             return
-        except (OSError, ProcessLookupError):
+        except ProcessLookupError:
+            return  # the leader too, and its number may be a stranger's by now
+        except OSError:
             pass
     _safe_kill(pid, sig)
 
@@ -3645,7 +3653,9 @@ def _is_process_tree_alive(process_group_id: int | None, pid: int) -> bool:
         try:
             os.killpg(process_group_id, 0)
             return True
-        except (OSError, ProcessLookupError):
+        except ProcessLookupError:
+            return False  # the leader too, and its number may be a stranger's by now
+        except OSError:
             pass
     try:
         os.kill(pid, 0)

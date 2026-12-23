@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,6 +61,41 @@ def test_open_read_and_refuse(tmp_path, monkeypatch):
     assert _call(pane, "browser_tabs")["tabs"][0]["tab"] == opened["tab"]
     assert not _call(pane, "browser_navigate", tab="99", action="reload")["ok"]
     assert not _call(pane, "browser_nope")["ok"]
+
+
+def test_a_page_opens_a_tab_only_for_a_click(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "other.html").write_text("<title>Other</title>")
+    (project / "100%.js").write_text("window.open('other.html'); document.title = 'Ran'")
+    (project / "report.html").write_text(
+        "<title>Report</title><a href=other.html target=_blank>Other</a><script src='100%.js'></script>")
+    pane = _pane(tmp_path, monkeypatch)
+    opened = _call(pane, "browser_open", url="report.html")
+    _wait_until(lambda: pane._selected_view().get_title() == "Ran")
+    assert len(pane._views) == 1
+    assert _call(pane, "browser_click", tab=opened["tab"], text="Other")["ok"]
+    _wait_until(lambda: len(pane._views) == 2)
+    pane.close_all_tabs()
+
+
+def test_a_closed_page_is_gone_at_once(tmp_path, monkeypatch):
+    """And not when Python next looks for cycles: until then it would play and compute on."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "report.html").write_text("<title>Report</title>")
+    pane = _pane(tmp_path, monkeypatch)
+    window = Gtk.Window(child=pane)
+    window.present()
+    opened, gone = _call(pane, "browser_open", url="report.html"), []
+    _wait_until(pane._selected_view().get_mapped)
+    pane._selected_view().weak_ref(gone.append, True)
+    gc.disable()
+    try:
+        _call(pane, "browser_close_tab", tab=opened["tab"])
+        _wait_until(lambda: gone)
+    finally:
+        gc.enable()
+        window.destroy()
 
 
 def _wait_until(predicate, seconds=10):

@@ -274,7 +274,7 @@ class WebView(NativeWebView):
         self._has_keys = False
         self._waiting: list = []
         self._page = page = _Page()
-        weakref.finalize(self, page.close)
+        weakref.finalize(self, GLib.idle_add, page.close)  # Python may notice in any thread
         me = weakref.ref(self)
         private = not self._folder
 
@@ -419,6 +419,8 @@ class WebView(NativeWebView):
 
     def _on_new_window(self, args: _Com) -> None:
         args(6, 1)
+        if not args.get(8):  # nobody clicked
+            return
         child = self.emit("create", None)
         if child is None:
             return
@@ -532,7 +534,9 @@ class WebView(NativeWebView):
                 _inside(str(result["result"].get("value")), self._schemes), None))
 
         def evaluate(place: dict) -> None:
-            self._ask_page("Runtime.evaluate", {"expression": script, "returnByValue": True, **place}, answered)
+            # The click of an agent counts as one, as it does on Linux and on a Mac.
+            self._ask_page("Runtime.evaluate", {
+                "expression": script, "returnByValue": True, "userGesture": True, **place}, answered)
 
         def in_world(result, error) -> None:
             if error is not None:

@@ -64,7 +64,17 @@ Function un.onInit
 FunctionEnd
 
 Section
+  ; Another program can be called Helios too, and this empties the folder.
+  ReadRegStr $0 HKCU "${REGISTRY}" Publisher
+  StrCmp $0 "NorviTech" ours
+  RMDir "$INSTDIR"  ; if it is empty
+  IfFileExists "$INSTDIR\*.*" 0 ours
+  MessageBox MB_OK|MB_ICONSTOP "Another program is in $INSTDIR, so Helios cannot be installed there." /SD IDOK
+  SetErrorLevel 2
+  Abort "Another program is in $INSTDIR."
+  ours:
   !insertmacro CLOSED
+  WriteRegStr HKCU "${REGISTRY}" Publisher "NorviTech"
   RMDir /r "$INSTDIR"
   SetOutPath "$INSTDIR"
   File /r "..\dist\Helios\*.*"
@@ -73,7 +83,6 @@ Section
   WriteRegStr HKCU "${REGISTRY}" DisplayName "Helios"
   WriteRegStr HKCU "${REGISTRY}" DisplayVersion "${VERSION}"
   WriteRegStr HKCU "${REGISTRY}" DisplayIcon "$INSTDIR\Helios.exe"
-  WriteRegStr HKCU "${REGISTRY}" Publisher "NorviTech"
   WriteRegStr HKCU "${REGISTRY}" URLInfoAbout "https://norvitech.com/helios/"
   WriteRegStr HKCU "${REGISTRY}" InstallLocation "$INSTDIR"
   WriteRegStr HKCU "${REGISTRY}" UninstallString '"$INSTDIR\uninstall.exe"'
@@ -89,5 +98,7 @@ Section Uninstall
   !insertmacro CLOSED
   Delete "$SMPROGRAMS\Helios.lnk"
   RMDir /r "$INSTDIR"
+  ; If something is left there, the next installation has to know that it is ours.
+  IfFileExists "$INSTDIR\*.*" +2
   DeleteRegKey HKCU "${REGISTRY}"
 SectionEnd

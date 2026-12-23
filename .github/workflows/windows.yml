@@ -112,8 +112,14 @@ jobs:
           $installer = Get-Item windows-dist\Helios-*-setup.exe
           $wanted = (Get-Content windows-dist\SHA256SUMS.txt).Split(' ')[0]
           if ((Get-FileHash $installer).Hash -ne $wanted) { throw 'The installer changed on the way here' }
+          $other = New-Item "$env:LOCALAPPDATA\Programs\Helios\Helios.exe" -Force -Value 'another one'
           $done = Start-Process $installer /S -Wait -PassThru
-          if ($done.ExitCode) { throw "The installer ended with $($done.ExitCode)" }
+          if (-not $done.ExitCode -or (Get-Content $other -Raw) -ne 'another one') { throw 'It replaced another program' }
+          Remove-Item $other.Directory -Recurse
+          foreach ($time in 'first', 'second') {
+            $done = Start-Process $installer /S -Wait -PassThru
+            if ($done.ExitCode) { throw "The $time installation ended with $($done.ExitCode)" }
+          }
           Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Helios
       - name: Open it, use it and photograph it
         shell: pwsh

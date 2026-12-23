@@ -3,7 +3,7 @@
 ## 2026-12-22 — Helios for macOS and Windows
 
 - Run the same program on every system. GTK 4 and libadwaita exist for both, so there is one window, one set of drivers and one stylesheet, and a design change reaches all of them. What differs is in few places: `desktop.py`, `mac.py` and `windows.py` for the window, `backend/process/host.py` for processes, `_windows.py` for what Python lacks there.
-- Give each its own manners. The Mac has its window buttons, its menu bar, ⌘ shortcuts and a sidebar that lets the desktop shine through when *Translucent* is on. Windows has its buttons and its text. Both follow the system's colours and text size.
+- Give each its own manners. The Mac has its window buttons, its menu bar, ⌘ shortcuts and a sidebar that lets a little of the desktop through. *Translucent* moves that behind the conversation, as on Linux. Windows has its buttons and its text. Both follow the system's colours and text size.
 - Show web pages with the system's engine: WKWebView on the Mac, WebView2 on Windows. `webkit.py` keeps the small part of WebKitGTK that Helios uses, so the browser pane, the previews and the agents' browser tools are the same code everywhere.
 - Hold an agent and everything it started together. Linux and macOS have sessions and process groups, Windows has job objects. A process is known by its number and its start, on every system: numbers come back, and on a Mac 1 is the system itself.
 - Never ask Windows about a file on another computer because a page or an agent named it. The question alone signs the person in there.

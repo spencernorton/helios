@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import enum
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import gi
 
@@ -122,7 +123,7 @@ class FileRequest:
         return self._uri
 
     def get_path(self) -> str:
-        return GLib.Uri.parse(self._uri, GLib.UriFlags.ENCODED).get_path()
+        return urlsplit(self._uri).path
 
     def get_web_view(self):
         return self._view
@@ -143,7 +144,14 @@ class WebContext:
         return cls()
 
     def register_uri_scheme(self, scheme: str, serve) -> None:
-        self.schemes[scheme] = serve
+        def answer(request: FileRequest) -> None:
+            try:
+                serve(request)
+            except Exception as exc:  # on a Mac it would end the app
+                _log.exception("could not answer a page")
+                request.finish_error(network_error(str(exc)))
+
+        self.schemes[scheme] = answer
 
 
 class NetworkSession:
@@ -199,8 +207,6 @@ class NativeWebView(Gtk.Widget):
         self._clock: tuple | None = None
         self._placed: object = None
         self._still: Gdk.Paintable | None = None
-        self.connect("map", self._on_map)
-        self.connect("unmap", self._on_unmap)
 
     # What the panes read.
 
@@ -244,7 +250,14 @@ class NativeWebView(Gtk.Widget):
 
     # Where the page goes.
 
-    def _on_map(self, *_args) -> None:
+    def _under_dialog(self) -> bool:
+        window = self.get_root()
+        return isinstance(window, Adw.ApplicationWindow) and window.get_visible_dialog() is not None
+
+    # Not signals: connected to itself, a closed page would run on until Python
+    # next looks for cycles.
+    def do_map(self) -> None:
+        Gtk.Widget.do_map(self)
         clock = self.get_frame_clock()
         window = self.get_root()
         self._clock = (clock, clock.connect("after-paint", self._follow))
@@ -254,32 +267,34 @@ class NativeWebView(Gtk.Widget):
         # Not a focus controller: that also reports a page taking the keys as a loss.
         self._focus = window, window.connect(
             "notify::focus-widget", lambda *_: self._take_keys(window.get_focus() is self))
+        self._still = Gdk.Paintable.new_empty(1, 1) if self._under_dialog() else None
         self.queue_draw()
 
-    def _on_unmap(self, *_args) -> None:
+    def do_unmap(self) -> None:
         for source in (self._clock, self._dialogs, self._focus):
             if source is not None:
                 source[0].disconnect(source[1])
         self._clock = self._dialogs = self._focus = self._placed = None
         self._hide()
+        Gtk.Widget.do_unmap(self)
 
-    def _on_dialog(self, window, _pspec) -> None:
-        if window.get_visible_dialog() is None:
-            self._still = None
-            self._placed = None
-            self.queue_draw()
-        else:
+    def _on_dialog(self, *_args) -> None:
+        if self._under_dialog():
             self.get_snapshot(SnapshotRegion.VISIBLE, SnapshotOptions.NONE, None, self._cover)
+            # A page that hangs never sends its picture.
+            GLib.timeout_add(500, self._cover, self, (b"", "too late"))
+        else:
+            self._still = self._placed = None
+            self.queue_draw()
 
     def _cover(self, _view, result) -> None:
         """Stand a picture in for the page while a dialog is over it."""
-        window = self.get_root()
-        if window is None or window.get_visible_dialog() is None:
+        if not self._under_dialog():
             return
         try:
             self._still = self.get_snapshot_finish(result)
         except GLib.Error:
-            self._still = Gdk.Paintable.new_empty(1, 1)
+            self._still = self._still or Gdk.Paintable.new_empty(1, 1)
         self._hide()
         self.queue_draw()
 
