@@ -1,0 +1,32 @@
+# GitHub ends a job that gets no machine within 15 minutes, which happens often with
+# its Macs. This starts such jobs again, so that a release does not wait for a person.
+# A job that had a machine and failed stays failed. Only the GitHub API is touched:
+# nothing is checked out.
+name: Another machine
+on:
+  workflow_run:
+    workflows: [macOS, Release]
+    types: [completed]
+permissions: {}
+jobs:
+  again:
+    # A run that a newer push replaced ends as 'cancelled', not as 'failure'.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+    steps:
+      - name: Start the jobs again that never had a machine
+        run: |
+          failed=$(gh api --paginate "$RUN/jobs" --jq '.jobs[]
+            | select(.conclusion == "failure" or .conclusion == "cancelled")
+            | select(.runner_name // "" | . != "") | .name')
+          if [ -n "$failed" ]; then
+            printf 'Had a machine and failed:\n%s\n' "$failed"
+          else
+            gh api -X POST "$RUN/rerun-failed-jobs"
+          fi

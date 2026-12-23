@@ -606,6 +606,19 @@ def test_claude_stop_targets_captured_process_group(monkeypatch):
     assert [delay for delay, _callback in timers] == [800, 1600]
 
 
+def test_a_group_that_is_gone_is_not_looked_for_by_number(monkeypatch):
+    """Another program can have the number by now."""
+    def gone(*_args):
+        raise ProcessLookupError
+
+    asked = []
+    monkeypatch.setattr(cli_driver_module.os, "killpg", gone)
+    monkeypatch.setattr(cli_driver_module.os, "kill", lambda *args: asked.append(args))
+    assert not cli_driver_module._is_process_tree_alive(4242, 4242)
+    cli_driver_module._signal_process_tree(4242, 4242, cli_driver_module.signal.SIGTERM)
+    assert asked == []
+
+
 def test_process_group_capture_uses_kernel_pgid_not_leader_assumption(monkeypatch):
     monkeypatch.setattr(cli_driver_module.os, "getpgrp", lambda: 10)
     monkeypatch.setattr(cli_driver_module.os, "getpgid", lambda _pid: 777)

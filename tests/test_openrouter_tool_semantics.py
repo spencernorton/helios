@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -121,7 +122,7 @@ class TestGlobSemantics:
         if not expected:
             assert content == "(no files matched)"
             return
-        found = {line.rsplit("/", 1)[-1] for line in content.splitlines()}
+        found = {os.path.basename(line) for line in content.splitlines()}
         assert found == expected
 
     @pytest.mark.parametrize(
@@ -142,7 +143,7 @@ class TestGlobSemantics:
         if not expected:
             assert content == "(no matches)"
             return
-        found = {line.split(":", 1)[0].rsplit("/", 1)[-1] for line in content.splitlines()}
+        found = {Path(line.rsplit(":", 2)[0]).name for line in content.splitlines()}
         assert found == expected
 
 

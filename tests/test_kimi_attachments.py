@@ -15,7 +15,7 @@ def test_kimi_native_image_and_resource_blocks(tmp_path):
     assert blocks[0]["mimeType"] == "image/png"
     assert base64.b64decode(blocks[0]["data"]) == image.read_bytes()
     assert blocks[1] == {"type": "resource", "resource": {
-        "uri": f"file://{note}", "mimeType": "text/plain", "text": "attached context",
+        "uri": note.as_uri(), "mimeType": "text/plain", "text": "attached context",
     }}
 
 

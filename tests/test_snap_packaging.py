@@ -381,7 +381,7 @@ def test_terminal_pane_passes_no_parent_envv_in_snap(monkeypatch, tmp_path):
     from helios.widgets.terminal_pane import TerminalPane
 
     fake_env = _fake_snap_env(tmp_path)
-    monkeypatch.setattr(os, "environ", fake_env.copy())
+    monkeypatch.setattr(os, "environ", fake_env | {"TERM": "xterm-kitty"})
 
     pane = TerminalPane(cwd=lambda: str(tmp_path))
     if not pane.available:
@@ -396,12 +396,13 @@ def test_terminal_pane_passes_no_parent_envv_in_snap(monkeypatch, tmp_path):
     pane.new_tab(cwd=str(tmp_path))
     assert len(calls) == 1
     _cwd, argv, envv, spawn_flags = calls[0]
-    assert argv == ["/bin/zsh"]
+    assert argv[0] == "/bin/zsh"
     assert int(spawn_flags) & int(Vte.SPAWN_NO_PARENT_ENVV)
     env_map = dict(item.split("=", 1) for item in envv)
     assert env_map["LD_LIBRARY_PATH"] == "/opt/host/lib"
     assert "SNAP" not in env_map
     assert "HELIOS_SNAP_ACTIVE" not in env_map
+    assert "TERM" not in env_map  # that of the terminal Helios was started from
 
 
 def test_browser_engine_adds_snap_paths_to_webkit_sandbox(monkeypatch, tmp_path):

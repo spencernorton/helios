@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import time
 from collections.abc import Callable
@@ -133,6 +134,9 @@ def test_approve_button_shells_fake_tandem_binary(monkeypatch, tmp_path, make_pa
         encoding="utf-8",
     )
     fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    if os.name == "nt":
+        fake_bin = tmp_path / "fake-tandem.cmd"
+        fake_bin.write_text(f'@echo %*> "{marker}"\n')
     monkeypatch.setenv("HELIOS_TANDEM_BINARY", str(fake_bin))
 
     resolved = find_tandem_binary()

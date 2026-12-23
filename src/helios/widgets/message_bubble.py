@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import gi
 
@@ -26,6 +27,7 @@ from helios.backend.transcript import (
     Turn,
     activity_items,
 )
+from helios.desktop import on_network
 from helios.widgets._signals import weak_callback
 from helios.widgets._text import reading_view
 from helios.widgets.image_strip import ImageStrip
@@ -408,7 +410,7 @@ class MessageBubble(Gtk.Box):
                 "system": "System",
             }.get(turn.role, turn.role.title()),
             turn.role,
-            dt.strftime("%b %-d, %H:%M") if dt is not None else "",
+            f"{dt:%b} {dt.day}, {dt:%H:%M}" if dt is not None else "",
             lambda: _message_copy_text(turn),
             # A tool-only turn has nothing to copy, but the button still has
             # to hold the row open at the same height as a prose turn's.
@@ -1009,7 +1011,7 @@ def _openable_path(inp: dict) -> str:
         return ""
     for key in ("file_path", "path", "notebook_path"):
         value = inp.get(key)
-        if isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value):
+        if isinstance(value, str) and os.path.isabs(value) and not on_network(value) and os.path.isfile(value):
             return value
     return ""
 
@@ -1100,8 +1102,8 @@ def _card_widget(head: object, results: list[ToolResult], elapsed: dict) -> Gtk.
 
 def _is_own_draft(path: str) -> bool:
     """An agent drafts its plan in its own folder. That is no change to the work."""
-    kimi = os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")
-    return path.startswith((f"{CLAUDE_HOME}/plans/", f"{kimi}/sessions/"))
+    kimi = Path(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"))
+    return any(Path(path).is_relative_to(folder) for folder in (CLAUDE_HOME / "plans", kimi / "sessions"))
 
 
 def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
@@ -1116,7 +1118,7 @@ def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
             paths.append(path)
     if not paths:
         return None
-    text = "Files changed: " + ", ".join(p.rsplit("/", 1)[-1] for p in paths[:6])
+    text = "Files changed: " + ", ".join(os.path.basename(p) for p in paths[:6])
     if len(paths) > 6:
         text += f" +{len(paths) - 6}"
     label = Gtk.Label(label=text, xalign=0)

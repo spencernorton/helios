@@ -25,6 +25,12 @@ CSS = (
 #: the rules.
 RULES = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
 
+#: Classes that may show what is behind the window. The preference adds the
+#: first. app.py adds the second on macOS and Windows only, where the system's
+#: own material is behind the window. A Linux window without the preference has
+#: neither.
+TRANSLUCENT = ("window.helios-glass", "window.helios-mac:not(.helios-glass)")
+
 
 # ── preference coercion (GTK-free) ───────────────────────────────────────
 
@@ -105,7 +111,7 @@ def test_the_default_sidebar_is_still_opaque() -> None:
     assert "@sidebar_bg_color" in body and "alpha(" not in body, body
 
     for m in re.finditer(r"([^{}]*)\{[^{}]*alpha\(@sidebar_bg_color[^{}]*\}", RULES):
-        assert "window.helios-glass" in m.group(1), (
+        assert m.group(1).strip().startswith(TRANSLUCENT), (
             f"sidebar alpha applied outside the opt-in class: {m.group(1).strip()!r}"
         )
 
@@ -120,7 +126,7 @@ def test_every_transparent_background_added_here_is_opt_in() -> None:
         r"([^{}]*\bwindow\b[^{}]*)\{([^{}]*)\}", RULES
     ):
         if "transparent" in m.group(2):
-            assert "window.helios-glass" in m.group(1), (
+            assert all(part.strip().startswith(TRANSLUCENT) for part in m.group(1).split(",")), (
                 f"unscoped transparent window rule: {m.group(1).strip()!r}"
             )
 
@@ -143,10 +149,12 @@ def test_the_alpha_sits_on_exactly_one_node() -> None:
     # leaving the rule count at one. (That mutation passed an earlier version of
     # this assertion.)
     selectors = [s.strip() for r in alpha_rules for s in r.split(",") if s.strip()]
-    assert len(selectors) == 1, (
-        f"exactly one node may carry the glass alpha, found {selectors}"
-    )
-    assert selectors[0] == "window.helios-glass", selectors[0]
+    # Mac and Windows have one of their own, on the column, and only while glass
+    # is off, so no window ever shows both.
+    assert selectors == [
+        "window.helios-glass",
+        "window.helios-mac:not(.helios-glass) .helios-session-column",
+    ], f"exactly one node may carry the glass alpha, found {selectors}"
     # The sidebar is the node most likely to be given a second alpha "so it goes
     # glass when unfocused". It must be CLEARED in :backdrop instead, or it
     # composites 0.72 over the window's 0.72 to 92% against the content's 72%.

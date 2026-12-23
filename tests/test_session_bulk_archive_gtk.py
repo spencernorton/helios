@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
 import pytest
@@ -138,6 +139,6 @@ def test_archiving_a_working_chat_says_it_will_be_stopped(sidebar, monkeypatch):
     assert "1 is still working and will be stopped." in shown[0].get_body()
     assert shown[0].get_default_response() == "cancel"
     # The fixture's folder, not a hardcoded ~/.helios: HELIOS_STATE_DIR moves it.
-    assert "kept in ~/archive." in shown[0].get_body()
+    assert f"kept in {os.path.join('~', 'archive')}." in shown[0].get_body()
     window.set_child(None)
     window.destroy()

@@ -190,6 +190,77 @@ window.helios-glass .helios-session-list list {
     background-color: transparent;
 }
 
+/* ── Mac ──────────────────────────────────────────────────────────
+ * The system's own sidebar material sits behind the window (see dress() in
+ * mac.py). The session column lets it through and the conversation stays
+ * solid. With glass on, the rules above apply unchanged, over that same
+ * material. */
+window.helios-mac:not(.helios-glass) {
+    background-color: transparent;
+}
+
+window.helios-mac:not(.helios-glass) .helios-content-column {
+    background-color: @window_bg_color;
+}
+
+window.helios-mac:not(.helios-glass) .helios-session-column {
+    background-color: alpha(@sidebar_bg_color, 0.4);
+}
+
+window.helios-mac:not(.helios-glass) .helios-session-list,
+window.helios-mac:not(.helios-glass) .helios-session-list list {
+    background-color: transparent;
+}
+
+/* ── Windows ──────────────────────────────────────────────────────
+ * The window buttons fill the corner, as in Windows' own apps. The negative
+ * margins undo the padding libadwaita keeps around them. */
+window.helios-windows {
+    --window-radius: 8px;
+    --monospace-font-family: "Cascadia Mono", Consolas;
+}
+
+window.helios-windows .helios-activity-detail,
+window.helios-windows .helios-tool-chip {
+    font-family: var(--monospace-font-family);
+}
+
+window.helios-windows windowcontrols.end {
+    border-spacing: 0;
+    margin: -6px -6px -6px 6px;
+}
+
+window.helios-windows windowcontrols.end > button {
+    min-width: 46px;
+    min-height: 46px;
+    padding: 0;
+    border-radius: 0;
+}
+
+window.helios-windows windowcontrols.end > button > image {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+}
+
+window.helios-windows windowcontrols.end > button:hover {
+    background-color: alpha(currentColor, 0.09);
+}
+
+window.helios-windows windowcontrols.end > button:active {
+    background-color: alpha(currentColor, 0.05);
+}
+
+window.helios-windows windowcontrols.end > button.close:hover {
+    background-color: #c42b1c;
+    color: #ffffff;
+}
+
+window.helios-windows windowcontrols.end > button.close:active {
+    background-color: #b4271c;
+    color: #ffffff;
+}
+
 .helios-context-preview {
     font-size: 10pt;
     background: transparent;

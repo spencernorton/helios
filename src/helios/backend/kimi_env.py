@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import select
-import shlex
 import subprocess
 import time
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from typing import Any
 from helios.backend.kimi_binary import KimiBinaryNotFound, find_kimi_binary
 from helios.backend.process.env_scrub import scrubbed_child_env
 from helios.backend.sensitive_text import scrub_sensitive
+from helios.desktop import PAUSE, command_line, in_turn
 
 CLIENT_NAME = "helios"
 
@@ -236,8 +236,7 @@ def launch_login() -> tuple[bool, str]:
         path = find_kimi_binary().path
     except KimiBinaryNotFound as exc:
         return False, str(exc)
-    inner = f"{shlex.quote(str(path))} login; echo; read -rp 'Press Enter to close…'"
-    return _launch_in_terminal(inner, "sign-in")
+    return _launch_in_terminal(in_turn(command_line(str(path), "login"), PAUSE), "sign-in")
 
 
 def logout() -> tuple[bool, str]:

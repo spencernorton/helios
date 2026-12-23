@@ -34,8 +34,8 @@ from helios.backend.process.child_registry import (
 )
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != "linux" or not Path("/proc/self/stat").exists(),
-    reason="Linux /proc process identity required",
+    sys.platform != "darwin" and not Path("/proc/self/stat").exists(),
+    reason="Unix process groups and process identity required",
 )
 
 
@@ -758,13 +758,13 @@ def test_lock_timeout_bounds_reap_owned_and_register_without_hanging(tmp_path):
 
 def test_wait_for_process_group_captures_real_setsid_child():
     """Pass 2 Finding 1: wait_for_process_group waits for setsid wrapper."""
-    import shutil
-
-    setsid_path = shutil.which("setsid")
-    if not setsid_path:
+    argv, wrapped = child_registry.own_session_argv(
+        [sys.executable, "-c", "import time; time.sleep(30)"]
+    )
+    if not wrapped:
         pytest.skip("setsid binary not installed")
     proc = subprocess.Popen(
-        [setsid_path, sys.executable, "-c", "import time; time.sleep(30)"],
+        argv,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

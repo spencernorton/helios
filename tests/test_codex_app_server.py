@@ -198,7 +198,7 @@ def test_spawn_scrubs_env_and_handshake_order():
     assert server.running and server.initialized
     assert factory.argv == ["/fake/codex", "app-server"]
     assert factory.kwargs["start_new_session"] is True
-    assert factory.kwargs["cwd"] == "/tmp/project"
+    assert factory.kwargs["cwd"] == str(cas.Path("/tmp/project"))
     assert "OPENAI_API_KEY" not in factory.kwargs["env"]
     assert "CODEX_API_KEY" not in factory.kwargs["env"]
     assert "CODEX_ACCESS_TOKEN" not in factory.kwargs["env"]
@@ -550,8 +550,8 @@ def test_codex_app_server_stop_reaps_surviving_descendant_after_leader_exits(tmp
     from helios.backend.process.child_registry import read_process_identity
     from helios.backend.process.codex_app_server import CodexAppServer
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     monkeypatch.setenv("HELIOS_STATE_DIR", str(tmp_path))
     pid_file = tmp_path / "gc.pid"
@@ -606,8 +606,8 @@ def test_codex_app_server_start_aborts_child_when_registration_fails(tmp_path, m
         CodexAppServerStartError,
     )
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     pid_file = tmp_path / "spawned.pid"
     wrapper = tmp_path / "fake_codex_persist_fail.py"

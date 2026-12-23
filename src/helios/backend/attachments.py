@@ -21,12 +21,13 @@ import re
 import stat
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from helios.backend.product_brief import REFERENCE_ROLES, ReferenceArtifactRef
+from helios.desktop import WINDOWS, on_network
 from helios.log import get_logger
 from helios.paths import state_dir
 
@@ -52,6 +53,29 @@ _CONTINUITY_MEDIA_MAX_FILES = 200
 _MENTION = re.compile(r'@"((?:[^"\\]|\\.)*)"|@([^\s"]+)')
 
 
+def mention(path: str) -> str:
+    """``@path`` as one reference, whatever the file is called."""
+    if WINDOWS:
+        # Both separators work there, and no name has a quote to escape.
+        path = path.replace("\\", "/")
+    # Escape backslashes/quotes so a crafted filename can't terminate the
+    # quote early and inject extra @refs into the prompt.
+    if any(ch.isspace() for ch in path) or '"' in path or "\\" in path:
+        return '@"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"@{path}"
+
+
+def _mentions(text: str) -> Iterator[str]:
+    for quoted, bare in _MENTION.findall(text or ""):
+        # A bare reference ends at whitespace, so prose punctuation sticks to
+        # it ("…in @/a/shot.png?"); a quoted one is exact.
+        path = bare.rstrip(".,;:!?)]}'")
+        if quoted:  # on Windows \ is no escape, it separates the folders
+            path = quoted if WINDOWS else re.sub(r"\\(.)", r"\1", quoted)
+        if not on_network(path):
+            yield path
+
+
 def _sniff_image_media_type(data: bytes) -> str:
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
@@ -68,10 +92,7 @@ def mentioned_images(text: str) -> list[tuple[str, str]]:
     """``(path, media_type)`` for each existing absolute regular image file
     referenced with ``@``, in order, once each."""
     found: list[tuple[str, str]] = []
-    for quoted, bare in _MENTION.findall(text or ""):
-        # A bare reference ends at whitespace, so prose punctuation sticks to
-        # it ("…in @/a/shot.png?"); a quoted one is exact.
-        path = re.sub(r"\\(.)", r"\1", quoted) if quoted else bare.rstrip(".,;:!?)]}'")
+    for path in _mentions(text):
         media = IMAGE_TYPES.get(os.path.splitext(path)[1].lower())
         if (
             not media
@@ -299,8 +320,7 @@ def kimi_blocks(text: str, *, carryover: Sequence[Any] = ()) -> list[dict]:
         data = base64.b64encode(raw).decode("ascii")
         blocks.append({"type": "image", "data": data, "mimeType": media})
     seen: set[str] = set()
-    for quoted, bare in _MENTION.findall(text or ""):
-        path = re.sub(r"\\(.)", r"\1", quoted) if quoted else bare.rstrip(".,;:!?)]}'")
+    for path in _mentions(text):
         if path in seen or path in images or not os.path.isabs(path):
             continue
         seen.add(path)
@@ -315,7 +335,7 @@ def kimi_blocks(text: str, *, carryover: Sequence[Any] = ()) -> list[dict]:
         except UnicodeDecodeError:
             continue
         blocks.append({"type": "resource", "resource": {
-            "uri": f"file://{path}", "mimeType": "text/plain", "text": content,
+            "uri": Path(path).as_uri(), "mimeType": "text/plain", "text": content,
         }})
     return blocks
 
@@ -353,7 +373,7 @@ def google_wire_text(text: str, *, carryover: Sequence[Any] = ()) -> str:
         staged = stage_codex_carryover_snapshot(raw, digest, ext)
         if not staged:
             raise OSError("could not stage carried-over image attachment for Google")
-        staged_refs.append(f"@{staged}")
+        staged_refs.append(mention(str(staged)))
     if not staged_refs:
         return text
     refs_line = "[Carried-over image attachments: " + " ".join(staged_refs) + "]"
@@ -392,12 +412,7 @@ class AttachmentDeliveryReport:
 
 
 def _extract_raw_mentions(text: str) -> list[str]:
-    paths: list[str] = []
-    for quoted, bare in _MENTION.findall(text or ""):
-        raw = re.sub(r"\\(.)", r"\1", quoted) if quoted else bare.rstrip(".,;:!?)]}'")
-        if raw and raw not in paths:
-            paths.append(raw)
-    return paths
+    return list(dict.fromkeys(filter(None, _mentions(text))))
 
 
 def persist_reference_attachment(

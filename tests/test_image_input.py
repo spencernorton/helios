@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
@@ -27,9 +28,13 @@ def images(tmp_path):
 
 def test_mentions_find_existing_absolute_images_once(images):
     plain, spaced, root = images
-    quoted = '@"' + str(spaced) + '"'
+    quoted = attachments.mention(str(spaced))
+    assert quoted.startswith('@"')
     text = f"look at @{plain} and {quoted}, again @{plain}, @{root}/notes.txt, @{root}/gone.png, @rel.png"
-    assert attachments.mentioned_images(text) == [(str(plain), "image/png"), (str(spaced), "image/jpeg")]
+    found = [(Path(path), media) for path, media in attachments.mentioned_images(text)]
+    assert found == [(plain, "image/png"), (spaced, "image/jpeg")]
+    # As a person or an agent writes it.
+    assert attachments.mentioned_images(f'@"{spaced}"') == [(str(spaced), "image/jpeg")]
 
 
 def test_each_provider_gets_its_native_image_shape(images):

@@ -94,8 +94,9 @@ class WindowModelsMixin:
             # so the first send never blocks the GTK main loop on CLI probes
             # (cli_driver reads the cached results during argv construction).
             try:
-                from helios.backend.claude_binary import capability_report
+                from helios.backend.claude_binary import capability_report, find_claude_binary
 
+                find_claude_binary()  # without one there is nothing to report
                 report = capability_report()
                 _log.info(
                     "claude CLI %s; degraded: %s",

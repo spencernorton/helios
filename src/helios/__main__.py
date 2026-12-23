@@ -14,6 +14,14 @@ def main() -> int:
     if not enforce_runtime_versions():
         return 1
 
+    from helios.desktop import WINDOWS, adopt_login_path
+
+    adopt_login_path()
+    if WINDOWS:
+        from helios.windows import join_bus, share_console
+
+        share_console()
+
     # Before any driver spawns: the Claude driver forwards the Infisical
     # machine identity to interactive sessions, but only what this
     # process has. Launch paths that bypass the systemd user environment left
@@ -32,6 +40,8 @@ def main() -> int:
     from helios.app import HeliosApplication
 
     app = HeliosApplication()
+    if WINDOWS:
+        join_bus(app)
     return app.run(sys.argv)
 
 

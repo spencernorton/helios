@@ -65,6 +65,7 @@ from helios.backend.session_state import (
 )
 from helios.backend.process.title_generator import TitleGenerator, store as title_store
 from helios.backend.ui_state import store as ui_state_store
+from helios.desktop import short_path
 from helios.log import get_logger
 from helios.widgets._motion import BASE_MS
 from helios.widgets._signals import weak_callback
@@ -121,7 +122,7 @@ def _archive_location() -> str:
     """The archive folder as shown to people; HELIOS_STATE_DIR can move it."""
     root = session_archiver.ARCHIVE_ROOT
     try:
-        return f"~/{root.relative_to(Path.home())}"
+        return os.path.join("~", root.relative_to(Path.home()))
     except ValueError:
         return str(root)
 
@@ -807,7 +808,7 @@ class SessionList(Gtk.Box):
                 continue
             cwds[cwd] = max(cwds.get(cwd, 0.0), s.mtime)
         for cwd in sorted(cwds, key=lambda c: -cwds[c]):
-            label = names.get(cwd) or _short_cwd(cwd)
+            label = names.get(cwd) or short_path(cwd)
             labels.append(label)
             ids.append(f"cwd:{cwd}")
 
@@ -2436,16 +2437,6 @@ def _provider_chip(resolution) -> Gtk.Label:
     return lbl
 
 
-def _short_cwd(cwd: str) -> str:
-    """`.../parent/leaf` style label for a working directory."""
-    parts = [p for p in cwd.split("/") if p]
-    if not parts:
-        return cwd or "(root)"
-    if len(parts) == 1:
-        return "/" + parts[0]
-    return "/".join(parts[-2:])
-
-
 def _humanize_age(ts: float) -> str:
     if not ts:
         return ""
@@ -2462,7 +2453,8 @@ def _humanize_age(ts: float) -> str:
     if delta < 86400 * 30:
         d = int(delta / 86400)
         return f"{d} day{'s' if d != 1 else ''} ago"
-    return datetime.fromtimestamp(ts).astimezone().strftime("%b %-d, %Y")
+    date = datetime.fromtimestamp(ts)
+    return f"{date:%b} {date.day}, {date:%Y}"
 
 
 def _humanize_size(n: int) -> str:

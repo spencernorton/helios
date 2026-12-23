@@ -34,6 +34,7 @@ from helios.backend.rich_chat import (  # noqa: E402
     inspect_file_item,
     resolve_local_image,
 )
+from helios.webkit import load as _load_webkit  # noqa: E402
 from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, FAST_MS  # noqa: E402
@@ -41,15 +42,6 @@ from helios.widgets.code_block import CodeBlock  # noqa: E402
 from helios.widgets.rich_media import load_scaled_image  # noqa: E402
 
 BodyRenderer = Callable[[str], Gtk.Widget]
-
-
-def _load_webkit():
-    try:
-        gi.require_version("WebKit", "6.0")
-        from gi.repository import WebKit
-    except (ImportError, ValueError):
-        return None
-    return WebKit
 
 
 def _action_icon(action: ActionItem) -> str:
@@ -250,7 +242,7 @@ class BrowserPromptCard(Gtk.Box):
         header.add_css_class("helios-browser-prompt-header")
 
         icon_name = {
-            "local": "text-html-symbolic",
+            "local": "helios-html-symbolic",
             "localhost": "network-server-symbolic",
             "web": "web-browser-symbolic",
         }.get(block.scope_kind, "web-browser-symbolic")
@@ -945,7 +937,7 @@ class HtmlPreviewCard(Gtk.Box):
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         header.add_css_class("helios-rich-header")
 
-        icon = Gtk.Image.new_from_icon_name("text-html-symbolic")
+        icon = Gtk.Image.new_from_icon_name("helios-html-symbolic")
         icon.set_pixel_size(15)
         icon.add_css_class("dim-label")
         header.append(icon)

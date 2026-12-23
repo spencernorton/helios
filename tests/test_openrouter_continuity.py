@@ -1,6 +1,7 @@
 """Real store persistence and zero-inference context survival."""
 
 import json
+import os
 import stat
 from types import SimpleNamespace
 
@@ -126,8 +127,9 @@ def test_archive_is_private_atomic_session_scoped_and_omits_reasoning(tmp_path, 
         replace(source, destination)
     monkeypatch.setattr(continuity.os, "replace", inspect_mode)
     archive.append(original)
-    assert observed_modes == [0o600]
-    assert stat.S_IMODE(archive.path.stat().st_mode) == 0o600
+    private = 0o666 if os.name == "nt" else 0o600  # Windows says nothing about others here
+    assert observed_modes == [private]
+    assert stat.S_IMODE(archive.path.stat().st_mode) == private
     assert "private" not in archive.read({})
     assert json.loads(ContextArchive("second").read({}))["records"] == []
     with pytest.raises(ValueError, match="paths"):

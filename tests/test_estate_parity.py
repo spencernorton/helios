@@ -244,7 +244,7 @@ def test_setup_preserves_user_config_and_credentials_and_is_idempotent(tmp_path)
     assert config.read_bytes().startswith(original)
     assert tomllib.loads(config.read_text())["features"] == {"apps": True}
     assert agents.read_text().startswith("My existing native policy.\n")
-    assert all(os.stat(b).st_mode & 0o077 == 0 for b in backups)
+    assert os.name == "nt" or all(os.stat(b).st_mode & 0o077 == 0 for b in backups)
     manifest = home / ".helios/estate-mcp.json"
     assert load_selected(manifest)[0].env["DISPATCH_KEY"] == "fixture-source-secret"
     assert json.loads(manifest.read_text())["servers"] == {"dispatch": ["DISPATCH_KEY"]}

@@ -480,7 +480,7 @@ class WorkCoordinator:
                 for img in getattr(turn, "images", None) or ():
                     ipath = str(getattr(img, "path", "") or "")
                     if ipath:
-                        for verified in extract_media_paths(f"@{ipath}"):
+                        for verified in extract_media_paths(attachments.mention(ipath)):
                             if verified not in image_paths:
                                 image_paths.append(verified)
                 if not text and not image_paths:

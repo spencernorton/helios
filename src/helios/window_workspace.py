@@ -9,10 +9,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from helios.backend import execution_plan, model_catalog, notifications
 from helios.backend.ui_state import RIGHT_PANE_TAB_KEY, RIGHT_PANE_WIDTH_KEY
+from helios.desktop import WINDOWS, keys
 from helios.log import get_logger
 
 _log = get_logger("window")
@@ -251,12 +252,12 @@ class WindowWorkspaceMixin:
                     btn.add_css_class("helios-has-background")
                     btn.set_tooltip_text(
                         f"Workspace pane — {count} background task"
-                        f"{'s' if count != 1 else ''} running (Ctrl+3)"
+                        f"{'s' if count != 1 else ''} running ({keys('Ctrl+3')})"
                     )
                 else:
                     btn.remove_css_class("helios-has-background")
                     btn.set_tooltip_text(
-                        "Toggle workspace pane — Changes, Terminal, Background (Ctrl+3)"
+                        f"Toggle workspace pane — Changes, Terminal, Background ({keys('Ctrl+3')})"
                     )
 
     def _on_right_stack_child_changed(self, _stack, _pspec) -> None:
@@ -390,6 +391,13 @@ class WindowWorkspaceMixin:
             self._toast("Open a local session to hand off.")
             return
         self._on_handoff_requested(None, session)
+
+    def present(self) -> None:
+        super().present()
+        if WINDOWS:
+            from helios.windows import come_forward
+
+            come_forward(self)
 
     def _on_focus_missions_action(self, _action, _param) -> None:
         self.present()
@@ -543,16 +551,9 @@ class WindowWorkspaceMixin:
             pass
         label = title or f"Session {sid[:8]}"
         provider_label = model_catalog.PROVIDER_LABELS.get(self._driver_provider(drv), "Assistant")
-        note = Gio.Notification.new(f"{provider_label} finished")
-        note.set_body(f"{label} is ready for your next message.")
-        try:
-            note.set_default_action_and_target_value(
-                "app.focus-session", GLib.Variant("s", sid)
-            )
-        except Exception:
-            pass
         nid = notifications.finish_id(sid)
-        app.send_notification(nid, note)
+        app.show_notification(nid, f"{provider_label} finished", f"{label} is ready for your next message.",
+                              "focus-session", GLib.Variant("s", sid))
         ledger = getattr(self, "_notifications", None)
         if ledger is not None:
             ledger.record(nid, kind=notifications.KIND_FINISH, target=sid)
@@ -577,20 +578,9 @@ class WindowWorkspaceMixin:
             pass
         label = title or f"Session {sid[:8]}"
         provider_label = model_catalog.PROVIDER_LABELS.get(self._driver_provider(drv), "Assistant")
-        note = Gio.Notification.new(f"{provider_label} needs your answer")
-        note.set_body(f"{label} asked you a question.")
-        try:
-            note.set_priority(Gio.NotificationPriority.HIGH)
-        except Exception:
-            pass
-        try:
-            note.set_default_action_and_target_value(
-                "app.focus-session", GLib.Variant("s", sid)
-            )
-        except Exception:
-            pass
         nid = notifications.question_id(sid)
-        app.send_notification(nid, note)
+        app.show_notification(nid, f"{provider_label} needs your answer", f"{label} asked you a question.",
+                              "focus-session", GLib.Variant("s", sid), urgent=True)
         self._notified_question_sids.add(sid)
         ledger = getattr(self, "_notifications", None)
         if ledger is not None:

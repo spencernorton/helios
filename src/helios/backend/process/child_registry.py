@@ -32,17 +32,22 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from helios.backend.process import host
+from helios.backend.process.snap_env import packaged_helper
+from helios.desktop import direct
 from helios.paths import bind_state_paths
 
 # Dynamic state-dir path — resolves HELIOS_STATE_DIR at access time unless
@@ -237,6 +242,8 @@ def _prune_live_descendants_for_storage(
 
 def current_boot_id() -> str | None:
     """Return Linux `/proc/sys/kernel/random/boot_id`, or `None` if unavailable."""
+    if host.NATIVE:
+        return host.boot_id()
     try:
         with open(
             "/proc/sys/kernel/random/boot_id", encoding="utf-8", errors="replace"
@@ -251,6 +258,9 @@ def read_process_identity(pid: int) -> ProcessIdentity | None:
     """Read Linux `/proc/<pid>/stat` and UID; returns `None` if unavailable."""
     if not _is_pos_pid(pid):
         return None
+    if host.NATIVE:
+        facts = host.identity(pid)
+        return ProcessIdentity(pid, *facts) if facts else None
     proc_dir = f"/proc/{pid}"
     stat_path = f"{proc_dir}/stat"
     try:
@@ -288,11 +298,28 @@ def read_process_identity(pid: int) -> ProcessIdentity | None:
     )
 
 
+_SETSID = "import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])"
+
+
+def own_session_argv(argv: list[str]) -> tuple[list[str], bool]:
+    """Wrap `argv` so the child leads its own session; says whether it will.
+
+    Linux ships a `setsid` program, and the Mac app carries its own. From source
+    on a Mac, Python makes the system call and then becomes the real program,
+    keeping the pid.
+    """
+    if setsid := packaged_helper("setsid") or shutil.which("setsid"):
+        return [str(setsid), *argv], True
+    if sys.platform == "darwin":
+        return [sys.executable, "-ISc", _SETSID, *argv], True
+    return direct(argv), sys.platform == "win32"  # wait_for_process_group makes its group
+
+
 def wait_for_process_group(
     pid: int | None,
     *,
     expected_new_session: bool,
-    timeout: float = 0.5,
+    timeout: float = 0.5 if sys.platform != "darwin" else 5.0,
 ) -> int | None:
     """Wait boundedly for a `setsid`-wrapped child to form its own session/PGID.
 
@@ -302,6 +329,8 @@ def wait_for_process_group(
     if not expected_new_session or not _is_pos_pid(pid):
         return None
     assert isinstance(pid, int)
+    if sys.platform == "win32":
+        return pid if host.adopt(pid) else None
     parent_group = _current_pgrp()
     deadline = time.monotonic() + max(0.0, float(timeout))
     while True:
@@ -330,6 +359,19 @@ def wait_for_process_group(
         time.sleep(min(0.005, remaining))
 
 
+def _live_identities(pids: Iterable[int]) -> list[ProcessIdentity]:
+    """This user's running processes among `pids`, never Helios itself."""
+    my_pid, my_uid = os.getpid(), _current_uid()
+    return [
+        ident
+        for ident in map(read_process_identity, pids)
+        if ident is not None
+        and ident.pid != my_pid
+        and ident.uid == my_uid
+        and ident.state != "Z"
+    ]
+
+
 def scan_token_members(group_token: str | None) -> list[ProcessIdentity]:
     """Find live same-UID processes carrying exact `HELIOS_CHILD_GROUP` token."""
     if not _is_valid_group_token(group_token):
@@ -337,6 +379,18 @@ def scan_token_members(group_token: str | None) -> list[ProcessIdentity]:
     assert isinstance(group_token, str)
     my_pid = os.getpid()
     my_uid = _current_uid()
+    if host.NATIVE:
+        carriers = _live_identities(
+            pid
+            for pid in host.pids() or ()
+            if pid > 1 and _process_has_group_token(pid, group_token)
+        )
+        if not carriers:
+            return []
+        # macOS hides the environment of its own programs (/bin/zsh, /bin/bash),
+        # so whatever a carrier started counts as carrying the token too.
+        started = host.descendants((c.pid, c.start_ticks) for c in carriers)
+        return carriers + _live_identities(started - {c.pid for c in carriers})
     try:
         names = os.listdir("/proc")
     except OSError:
@@ -387,6 +441,8 @@ def _process_has_group_token(pid: int, group_token: str) -> bool:
     """Check whether `/proc/<pid>/environ` carries exact `HELIOS_CHILD_GROUP`."""
     if not _is_pos_pid(pid) or not _is_valid_group_token(group_token):
         return False
+    if host.NATIVE:
+        return bool(host.has_env(pid, f"{CHILD_GROUP_ENV}={group_token}"))
     needle = f"{CHILD_GROUP_ENV}={group_token}".encode("ascii")
     try:
         fd = os.open(
@@ -440,6 +496,11 @@ def _owner_is_dead(owner_pid: int, owner_start_ticks: int) -> bool:
 
 def _scan_group_members(pgid: int) -> list[ProcessIdentity] | None:
     """List current `/proc` processes whose PGID equals `pgid`."""
+    if host.NATIVE:
+        group = host.group_pids(pgid)
+        if group is None:
+            return None
+        return [ident for pid in group if (ident := read_process_identity(pid)) is not None]
     try:
         names = os.listdir("/proc")
     except OSError:
@@ -532,7 +593,10 @@ def _classify_group_detailed(
     except ProcessLookupError:
         return "dead", ()
     except PermissionError:
-        return "unresolved", ()
+        # macOS says this for a group whose members have all finished, too. The
+        # member checks below tell that apart from somebody else's group.
+        if sys.platform != "darwin":
+            return "unresolved", ()
     except OSError:
         return "unresolved", ()
 
@@ -1125,7 +1189,11 @@ def _abort_unregistered_child_detailed(
                 and ident.pgid != my_pgid
             ):
                 safe_pgid = ident.pgid
-        elif token is None:
+        # macOS hides the token of a new process while one of Apple's shells starts it,
+        # so there only a token that is visibly not ours rules out a direct child.
+        elif token is None or (
+            host.NATIVE and host.has_env(pid, f"{CHILD_GROUP_ENV}={token}") is not False
+        ):
             direct = capture_child_identity(pid, own_group=False)
             if direct is not None and direct.state != "Z":
                 verified_ticks = direct.start_ticks
@@ -1585,11 +1653,16 @@ def register_child(
                     "child exited before registration while descendants remained live",
                     descendants=early_desc,
                 )
-        if require_live and os.name == "posix" and Path("/proc/self/stat").exists():
+        if require_live and (
+            host.NATIVE or (os.name == "posix" and Path("/proc/self/stat").exists())
+        ):
             raise ChildRegistryPersistenceError(
                 "could not capture live child process identity before registration"
             )
         return None
+
+    if sys.platform == "win32":
+        host.tie(pid)
 
     recorded_pgid: int | None = None
     recorded_own_group = False
@@ -1919,6 +1992,16 @@ def _refresh_target_descendants(target: ProcessTreeTarget) -> ProcessTreeTarget:
             snapshot_group_descendants(target.pgid, target.pid, target.start_ticks)
         )
         seen_leaders.add((target.pid, target.start_ticks))
+
+    if host.NATIVE and target.start_ticks is not None:
+        # Finds a child that left the group even when its parent is gone, which
+        # the token alone cannot do for macOS's own programs.
+        known = ((target.pid, target.start_ticks), *target.descendants)
+        extra.extend(
+            (ident.pid, ident.start_ticks)
+            for ident in _live_identities(host.descendants(known))
+            if ident.pid != target.pid
+        )
 
     # Include any already-tracked verified descendants that lead their own group.
     for d_pid, d_ticks in _normalize_descendants(target.descendants):

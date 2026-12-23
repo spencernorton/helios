@@ -218,7 +218,7 @@ def test_local_directory_and_file_inspection(tmp_path):
 
     file_info = rich_chat.inspect_file_item(rich_chat.FileItem(path="reports/index.html"), str(tmp_path))
     assert file_info.exists and not file_info.is_dir and file_info.previewable
-    assert file_info.icon_name == "text-html-symbolic"
+    assert file_info.icon_name == "helios-html-symbolic"
 
     missing = rich_chat.inspect_file_item(rich_chat.FileItem(path="missing.txt"), str(tmp_path))
     assert not missing.exists and missing.meta_label == "Not found on disk"

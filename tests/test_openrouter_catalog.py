@@ -152,8 +152,8 @@ class TestKeyStore:
         with patch.object(ok, "KEY_PATH", key_path):
             ok.save_key("sk-or-" + "x" * 30)
             assert ok.load_key() == "sk-or-" + "x" * 30
-            # File must be owner-only.
-            assert oct(key_path.stat().st_mode & 0o777) == "0o600"
+            if os.name == "posix":  # File must be owner-only.
+                assert oct(key_path.stat().st_mode & 0o777) == "0o600"
 
     def test_delete_silent_when_missing(self, tmp_path):
         with patch.object(ok, "KEY_PATH", tmp_path / "nonexistent.key"):

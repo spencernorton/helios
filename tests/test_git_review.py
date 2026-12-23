@@ -43,6 +43,24 @@ def test_two_distant_edits_are_two_hunks_staged_independently(repo):
     assert _git(repo, "diff", "--cached") == ""
 
 
+def test_a_hunk_keeps_line_endings_and_bytes_that_are_not_utf8(repo):
+    _git(repo, "config", "core.autocrlf", "false")
+    original = ORIGINAL.replace("\n", "\r\n").encode() + b"caf\xe9 @@\x0c@@ -1 +1 @@\r\n"
+    edited = original.replace(b"line 3\r\n", b"line three\r\n").replace(b"caf\xe9", b"th\xe9")
+    (repo / "b.txt").write_bytes(original)
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "b")
+    (repo / "b.txt").write_bytes(edited)
+    change = ChangedFile("b.txt", " M")
+    first, last = git_review.file_hunks(str(repo), change)
+    first.title.encode(), last.title.encode()  # shown on screen
+    git_review.stage_hunk(str(repo), last)
+    git_review.discard_hunk(str(repo), first)
+    assert (repo / "b.txt").read_bytes() == original.replace(b"caf\xe9", b"th\xe9")
+    left = git_review.file_hunks(str(repo), change)
+    assert [(hunk.body, hunk.staged) for hunk in left] == [(last.body, True)]
+
+
 def test_discard_reverts_only_that_hunk(repo):
     hunks = git_review.file_hunks(str(repo), _change(repo))
     git_review.discard_hunk(str(repo), hunks[1])

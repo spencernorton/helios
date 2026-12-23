@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from helios.backend import model_catalog
+from helios.desktop import PAUSE, WINDOWS, command_line, in_turn
 from helios.log import get_logger
 
 _log = get_logger("accounts")
@@ -27,9 +28,6 @@ PROVIDERS = (
 
 # OpenRouter is an API key, not a sign-in: its row points at the key field.
 TERMINAL_PROVIDERS = PROVIDERS[:-1]
-
-_CLOSE = "; echo; read -rp 'Press Enter to close…'"
-
 
 @dataclass(frozen=True, slots=True)
 class Account:
@@ -164,57 +162,60 @@ def _account_command(provider: str, action: str) -> str:
     if provider == model_catalog.PROVIDER_GOOGLE:
         from helios.backend import google_env
 
-        agy = shlex.quote(str(google_env.find_google_binary().path))
+        agy = command_line(str(google_env.find_google_binary().path))
         hint = {
             "sign-in": "Sign in when agy asks, then type /quit.",
             "sign-out": "Type /logout, then /quit.",
             "switch": "Type /logout, then /login and pick the Google account, then /quit.",
         }[action]
         # agy has no login subcommand; its own TUI owns the flow.
-        return f"echo {shlex.quote(hint)}; echo; {agy}"
+        return in_turn(f"echo {hint}" if WINDOWS else f"echo {shlex.quote(hint)}; echo", agy)
     if provider == model_catalog.PROVIDER_KIMI:
         from helios.backend.kimi_binary import find_kimi_binary
 
         if action != "sign-in":
             raise ValueError("Kimi sign-out uses the ACP credential owner directly.")
-        cli = shlex.quote(str(find_kimi_binary().path))
-        return f"{cli} login"
+        return command_line(str(find_kimi_binary().path), "login")
     if provider == model_catalog.PROVIDER_ANTHROPIC:
         from helios.backend import claude_env
 
         path = claude_env._claude_path()
         if path is None:
             raise ValueError("No `claude` binary found.")
-        cli = shlex.quote(str(path))
-        login, logout = f"{cli} auth login --claudeai", f"{cli} auth logout"
+        login = command_line(str(path), "auth", "login", "--claudeai")
+        logout = command_line(str(path), "auth", "logout")
     elif provider == model_catalog.PROVIDER_OPENAI:
         from helios.backend import codex_env
 
-        cli = shlex.quote(str(codex_env.find_codex_binary().path))
-        login, logout = f"{cli} login", f"{cli} logout"
+        cli = str(codex_env.find_codex_binary().path)
+        login, logout = command_line(cli, "login"), command_line(cli, "logout")
     elif provider == model_catalog.PROVIDER_MUSE:
         from helios.backend.muse_binary import find_muse_binary
 
-        cli = shlex.quote(str(find_muse_binary().path))
-        login, logout = f"{cli} login", f"{cli} logout"
+        cli = str(find_muse_binary().path)
+        login, logout = command_line(cli, "login"), command_line(cli, "logout")
     else:
         raise ValueError(f"{provider} has no terminal sign-in")
     return {
         "sign-in": login,
         "sign-out": logout,
-        "switch": f"{logout}; {login}",
+        "switch": in_turn(logout, login),
     }[action]
 
 
 def terminal_command(provider: str, action: str, completion: Path | None = None) -> str:
     """Signal completion before the terminal waits for Enter."""
     command = _account_command(provider, action)
-    if completion is not None:
+    if completion is not None and WINDOWS:
+        # Known gap: closing the window early leaves the row as it was until
+        # the next refresh, because a .cmd file cannot say what to do on exit.
+        command = in_turn(command, f'type nul > "{completion}"')
+    elif completion is not None:
         # An early shell exit also refreshes the row. The dialog may already
         # have removed the private directory, so silence a failed redirect.
         signal = f": 2>/dev/null > {shlex.quote(str(completion))}"
         command = f"trap {shlex.quote(signal)} EXIT; {command}; {signal}; trap - EXIT"
-    return command + _CLOSE
+    return in_turn(command, PAUSE)
 
 
 def launch(

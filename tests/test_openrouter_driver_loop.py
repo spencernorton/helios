@@ -1316,7 +1316,7 @@ class TestGating:
         )
 
         content, is_error = driver._execute_tool_call(
-            _call(arguments=f'{{"path": "{outside}"}}')
+            _call(arguments=json.dumps({"path": str(outside)}))
         )
 
         assert is_error

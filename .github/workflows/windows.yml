@@ -1,0 +1,154 @@
+# Build the Windows app and its installer, then install and open it on clean
+# machines with Windows Server 2025 and Windows 11. No secrets and no third-party
+# actions: GitHub-owned actions pinned by SHA.
+name: Windows
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - 'data/icons/**'
+      - 'packaging/**'
+      - 'pyproject.toml'
+      - 'scripts/**'
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/windows.yml'
+      - '.github/workflows/release.yml'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  # The runner brings MSYS2, the only distribution of GTK 4 for Windows with Python.
+  tests:
+    name: tests (windows) # main requires a check called "tests", the one of ci.yml
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GTK and Python
+        shell: pwsh
+        run: |
+          $msys = 'C:\msys64\usr\bin\bash.exe'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-{gtk4,libadwaita,gtksourceview5,adwaita-icon-theme,webview2-loader,python,python-gobject,python-psutil,python-pytest}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
+      - name: Run the complete suite with real GTK
+        # As in the installed app: text is UTF-8, and paths have the separator of
+        # Windows. MSYS2's Python uses "/" wherever Git Bash started it.
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -c "import os; assert os.sep != '/'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 --basetemp="$env:RUNNER_TEMP\t"
+  build:
+    name: build (windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GTK, Python and the packaging tools
+        shell: pwsh
+        run: |
+          $msys = 'C:\msys64\usr\bin\bash.exe'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-{gtk4,libadwaita,gtksourceview5,adwaita-icon-theme,webview2-loader,python,python-gobject,python-psutil,python-pillow,pyinstaller,nsis}'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
+      - name: Package the app
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
+      - name: Make the installer
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py | tr -d '\r')
+          makensis -V2 "-DVERSION=$version" packaging/windows.nsi
+          mkdir -p windows-dist
+          mv dist/Helios-*-setup.exe windows-dist/
+          cd windows-dist
+          sha256sum -- *.exe > SHA256SUMS.txt
+          ls -lh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helios-windows-candidate
+          path: windows-dist/
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+  open:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helios-windows-candidate
+          path: windows-dist
+      - name: Install the app with its installer
+        shell: pwsh
+        run: |
+          $installer = Get-Item windows-dist\Helios-*-setup.exe
+          $wanted = (Get-Content windows-dist\SHA256SUMS.txt).Split(' ')[0]
+          if ((Get-FileHash $installer).Hash -ne $wanted) { throw 'The installer changed on the way here' }
+          $other = New-Item "$env:LOCALAPPDATA\Programs\Helios\Helios.exe" -Force -Value 'another one'
+          $done = Start-Process $installer /S -Wait -PassThru
+          if (-not $done.ExitCode -or (Get-Content $other -Raw) -ne 'another one') { throw 'It replaced another program' }
+          Remove-Item $other.Directory -Recurse
+          foreach ($time in 'first', 'second') {
+            $done = Start-Process $installer /S -Wait -PassThru
+            if ($done.ExitCode) { throw "The $time installation ended with $($done.ExitCode)" }
+          }
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Helios
+      - name: Open it, use it and photograph it
+        shell: pwsh
+        env:
+          HELIOS_DEMO_HOME: 'C:\Users\alice'
+        run: |
+          Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+          # GitHub's Windows 11 machine starts with the first-use questions of Windows over
+          # everything, and with a window that offers to update Linux.
+          Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker,
+            StartMenuExperienceHost, SearchHost, wsl -ErrorAction Ignore |
+            Stop-Process -Force
+          python tests/smoke_native.py $env:LOCALAPPDATA\Programs\Helios\Helios.exe pictures
+      - name: What Windows recorded about crashes
+        if: failure()
+        shell: pwsh
+        run: Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -MaxEvents 9 -ErrorAction Ignore | Format-List Message
+      - name: Uninstall it
+        if: always()
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Programs\Helios\uninstall.exe" /S -Wait
+          Start-Sleep 5
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Helios") { throw 'Parts of Helios are still there' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: helios-pictures-${{ matrix.os }}
+          path: pictures/
+          retention-days: 14

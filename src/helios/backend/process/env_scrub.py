@@ -363,6 +363,8 @@ def import_workload_identity(
             check=False,
             env=host_env(),
         ).stdout
+    except FileNotFoundError:
+        return ()  # no systemd: a Mac or a Windows PC
     except (OSError, subprocess.SubprocessError) as e:
         _log.warning("could not read the systemd user environment: %s", e)
         return ()

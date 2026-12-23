@@ -8,10 +8,17 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from helios import APP_ID, APP_NAME, __version__
+from helios import APP_ID, APP_NAME, __version__, desktop
 from helios.backend import appearance, ui_state
 from helios.resources.icons import LAUNCH_ICON_NAME
 from helios.widgets import smooth_scroll
+
+if desktop.MAC:
+    from helios import mac as native
+elif desktop.WINDOWS:
+    from helios import windows as native
+else:
+    native = None
 
 
 _COLOR_SCHEMES = {
@@ -37,6 +44,17 @@ def register_app_icons(display) -> bool:
     if path not in theme.get_search_path():
         theme.add_search_path(path)
     return theme.has_icon(LAUNCH_ICON_NAME)
+
+
+def match_system_text(display) -> None:
+    """Show 11pt, the base size helios.css is drawn for, at this system's own size."""
+    family, pixels = native.TEXT
+    settings = Gtk.Settings.get_for_display(display)
+    if desktop.WINDOWS:
+        pixels *= settings.get_property("gtk-xft-dpi") / 1024 / 96  # its text scale
+        settings.set_property("gtk-icon-theme-name", "HeliosWindows")
+    settings.set_property("gtk-font-name", f"{family} 11")
+    settings.set_property("gtk-xft-dpi", round(pixels * 72 / 11 * 1024))
 
 
 def apply_color_scheme(value: str) -> None:
@@ -82,9 +100,20 @@ class HeliosApplication(Adw.Application):
 
         window = self.props.active_window
         if window is None:
-            from helios.main_window import MainWindow
+            from helios.main_window import MAIN_MENU, MainWindow
 
             window = MainWindow(self)
+            if desktop.MAC:
+                native.accept_quit()
+                self.set_menubar(native.menu_bar(MAIN_MENU))
+                for action, _selector, key in native.EDITING:
+                    self.set_accels_for_action(action, [key])
+            if native is not None:
+                window.add_css_class(native.STYLE)
+                window.connect("realize", native.dress)
+            if desktop.WINDOWS and (bus := self.get_dbus_connection()):
+                # A small helper program there: when it ends, Helios and its agents go on.
+                bus.set_exit_on_close(False)
         apply_glass(window, ui_state.store().get(appearance.GLASS_UI_STATE_KEY, False))
         window.present()
         # Belt-and-suspenders: re-assert once after the window is up and the
@@ -114,6 +143,27 @@ class HeliosApplication(Adw.Application):
             lambda *_: self._apply_saved_scheme(),
         )
 
+    # --- notifications ---
+
+    def show_notification(self, nid: str, title: str, body: str, action: str,
+                          target: GLib.Variant | None = None, *, urgent: bool = False) -> None:
+        """Post a desktop notification. A click on it runs one of the app's actions."""
+        if desktop.WINDOWS:
+            native.show_notification(nid, title, body, lambda: self.activate_action(action, target))
+            return
+        note = Gio.Notification.new(title)
+        note.set_body(body)
+        note.set_default_action_and_target(f"app.{action}", target)
+        if urgent:
+            note.set_priority(Gio.NotificationPriority.HIGH)
+        self.send_notification(nid, note)
+
+    def withdraw_notification(self, nid: str) -> None:
+        if desktop.WINDOWS:
+            native.withdraw_notification(nid)
+        else:
+            Gio.Application.withdraw_notification(self, nid)
+
     # --- styling ---
 
     def _apply_style(self) -> None:
@@ -121,6 +171,8 @@ class HeliosApplication(Adw.Application):
         if display is None:
             return
         register_app_icons(display)
+        if native is not None:
+            match_system_text(display)
         provider = Gtk.CssProvider()
         try:
             css = importlib.resources.files("helios.resources.style").joinpath(
@@ -142,11 +194,22 @@ class HeliosApplication(Adw.Application):
         quit_act = Gio.SimpleAction.new("quit", None)
         quit_act.connect("activate", self._on_quit)
         self.add_action(quit_act)
-        self.set_accels_for_action("app.quit", ["<Primary>q"])
+        self.set_accels_for_action("app.quit", [desktop.accel("<Primary>q")])
+
+        # The Mac's application menu looks for this name.
+        prefs_act = Gio.SimpleAction.new("preferences", None)
+        prefs_act.connect("activate", self._on_preferences)
+        self.add_action(prefs_act)
+        self.set_accels_for_action("app.preferences", [desktop.accel("<Primary>comma")])
 
         about_act = Gio.SimpleAction.new("about", None)
         about_act.connect("activate", self._show_about)
         self.add_action(about_act)
+
+    def _on_preferences(self, *_args) -> None:
+        window = self.props.active_window
+        if window is not None:
+            window.activate_action("win.preferences", None)
 
     def _on_quit(self, *_args) -> None:
         for window in list(self.get_windows()):
@@ -166,7 +229,7 @@ class HeliosApplication(Adw.Application):
         about.set_application_icon(APP_ID)
         about.set_developer_name("Spencer Norton")
         about.set_version(__version__)
-        about.set_comments("Native Ubuntu GUI for Claude Code and OpenAI Codex")
+        about.set_comments("A native desktop app for Claude Code and OpenAI Codex")
         about.set_license_type(Gtk.License.MIT_X11)
         about.set_copyright("© 2026 Spencer Norton")
         about.set_website("https://github.com/spencernorton/helios")

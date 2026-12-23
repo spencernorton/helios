@@ -20,6 +20,7 @@ mistaken for the Helios Snap.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -103,9 +104,12 @@ def snap_root(env: Mapping[str, str] | None = None) -> Path | None:
 def packaged_helper(name: str, env: Mapping[str, str] | None = None) -> Path | None:
     """Resolve an executable helper bundled under ``$SNAP/usr/lib/helios``."""
     root = snap_root(env)
-    if root is None:
+    if root is not None:
+        candidate = root / "usr" / "lib" / "helios" / name
+    elif bundle := getattr(sys, "_MEIPASS", ""):
+        candidate = Path(bundle) / name  # the Mac and Windows apps
+    else:
         return None
-    candidate = root / "usr" / "lib" / "helios" / name
     return candidate if candidate.is_file() else None
 
 
@@ -117,7 +121,7 @@ def restore_host_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     source = os.environ if env is None else env
     restored = dict(source)
     if not is_helios_snap(source):
-        return restored
+        return _without_bundle(restored)
 
     snap_prefix = source["SNAP"]
     for var in SNAP_MANAGED_VARS:
@@ -140,6 +144,21 @@ def restore_host_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return restored
 
 
+def _without_bundle(env: dict[str, str]) -> dict[str, str]:
+    """The Mac and Windows apps point GTK at the files they carry. A program
+    that Helios starts must not look for its own there."""
+    bundle = getattr(sys, "_MEIPASS", "")
+    if bundle:
+        env.pop("GDK_PIXBUF_MODULE_FILE", None)  # on the Mac, a temporary copy
+    for name, value in list(env.items()):
+        if bundle and bundle in value:
+            kept = [part for part in value.split(os.pathsep) if part and not part.startswith(bundle)]
+            env.pop(name)
+            if kept:
+                env[name] = os.pathsep.join(kept)
+    return env
+
+
 def host_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     """Host environment suitable for spawning external host tools."""
     return restore_host_env(env)
@@ -150,11 +169,9 @@ def apply_host_env_to_gio_launcher(
 ) -> None:
     """Apply :func:`restore_host_env` to a ``Gio.SubprocessLauncher``.
 
-    No-op outside the Helios Snap.
+    No-op where Helios runs on the system's own libraries.
     """
     source = os.environ if env is None else env
-    if not is_helios_snap(source):
-        return
     restored = restore_host_env(source)
     for key in sorted(set(source) - set(restored)):
         launcher.unsetenv(key)

@@ -21,7 +21,6 @@ in the sidebar and resume through the same Helios flow as Claude chats.
 
 from __future__ import annotations
 
-import shutil
 import signal
 import time
 from collections.abc import Callable
@@ -43,6 +42,7 @@ from helios.backend.process.child_registry import (
     capture_child_identity,
     is_real_subprocess,
     new_group_token,
+    own_session_argv,
     register_child,
     snapshot_group_descendants,
     unregister_if_dead,
@@ -340,10 +340,11 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
             resume_thread_id=self._acc.thread_id,
             effort=self._effort,
         )
-        setsid_path = shutil.which("setsid")
-        using_setsid = bool(setsid_path)
-        if setsid_path:
-            argv = [setsid_path, *argv]
+        try:
+            argv, using_setsid = own_session_argv(argv)
+        except OSError as exc:  # Windows: see desktop.direct
+            self.emit("error", f"Failed to spawn codex: {exc}")
+            return MessageDelivery("rejected")
         self._own_group = False
         self._process_group_id = None
 
@@ -376,7 +377,6 @@ class CodexCliDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object):
         self._process_group_id = wait_for_process_group(
             spawned_pid,
             expected_new_session=using_setsid,
-            timeout=0.5,
         )
         self._own_group = self._process_group_id is not None
         if using_setsid and not self._own_group and is_real_proc:

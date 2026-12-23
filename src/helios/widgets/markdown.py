@@ -58,6 +58,7 @@ from helios.backend.rich_chat import (
     parse_fence_info,
     parse_task_item,
 )
+from helios.desktop import CODE_FONT, WINDOWS
 from helios.widgets.code_block import CodeBlock
 from helios.widgets.rich_cards import (
     ActionsCard,
@@ -433,6 +434,8 @@ def _parse(text: str) -> list[_Block]:
 
 def _selectable_text(label: Gtk.Label, markup: str, *, cwd: str = "") -> None:
     """Selectable by pointer, but a tab stop only when it holds a link."""
+    if WINDOWS and label.get_use_markup():  # where <tt> is Courier New
+        label.set_label(label.get_label().replace("<tt>", f'<span face="{CODE_FONT}">').replace("</tt>", "</span>"))
     label.set_selectable(True)
     has_link = '<a href="' in markup
     label.set_focusable(has_link)

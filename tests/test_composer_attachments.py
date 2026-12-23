@@ -14,6 +14,7 @@ from gi.repository import Gtk  # noqa: E402
 if not Gtk.init_check():
     pytest.skip("no display available", allow_module_level=True)
 
+from helios.desktop import WINDOWS  # noqa: E402
 from helios.widgets.composer import Composer  # noqa: E402
 
 
@@ -36,6 +37,8 @@ def test_add_attachments_escapes_quotes_and_backslashes():
     c = Composer()
     c.add_attachments(['/tmp/a" b.md'])
     assert c.current_text() == '@"/tmp/a\\" b.md" '
+    if WINDOWS:  # a backslash is no part of a name there
+        return
     c2 = Composer()
     c2.add_attachments(["/tmp/back\\slash.md"])
     assert c2.current_text() == '@"/tmp/back\\\\slash.md" '

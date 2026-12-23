@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
+from helios.desktop import WINDOWS
 from helios.paths import state_dir
 
 MAX_INSTRUCTION_BYTES = 32 * 1024
@@ -37,6 +38,8 @@ def _directory_chain(path: Path, stack: ExitStack, *, optional: bool = False) ->
     Do not replace this with resolve()/lstat() followed by an absolute open.
     """
     path = path.absolute()  # Prefix cwd only; do not resolve links or collapse ..
+    if WINDOWS:
+        return _windows_chain(path, optional)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         fd = os.open(path.anchor, flags)
@@ -64,6 +67,25 @@ def _directory_chain(path: Path, stack: ExitStack, *, optional: bool = False) ->
         ) from error
 
 
+def _windows_chain(path: Path, optional: bool) -> list[tuple[Path, int]] | None:
+    """Known gap: Windows cannot hold a folder open while it looks inside, so a
+    link put in place between this check and the read would be followed."""
+    path = Path(os.path.normpath(path))
+    if not path.is_dir():
+        if optional:
+            return None
+        raise InstructionContextError(f"Instruction directory is missing: {path}")
+    chain = [*reversed(path.parents), path]
+    if any(folder.is_symlink() or folder.is_junction() for folder in chain):
+        raise InstructionContextError(f"Instruction directory is unreadable or contains a symlink: {path}")
+    return [(folder, -1) for folder in chain]
+
+
+def _inside(folder: Path, directory_fd: int, name: str) -> dict:
+    """Arguments that name a file in a folder from ``_directory_chain``."""
+    return {"path": folder / name} if WINDOWS else {"path": name, "dir_fd": directory_fd}
+
+
 def compile_instructions(cwd: str, *, provider: str = "openrouter",
                          global_path: Path | None = None,
                          max_bytes: int = MAX_INSTRUCTION_BYTES) -> InstructionBundle:
@@ -82,8 +104,8 @@ def compile_instructions(cwd: str, *, provider: str = "openrouter",
         candidate = folder / name
         try:
             try:
-                fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
-                             dir_fd=directory_fd)
+                fd = os.open(flags=os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                             **_inside(folder, directory_fd, name))
             except FileNotFoundError:
                 return False
             with os.fdopen(fd, "rb") as stream:
@@ -118,7 +140,7 @@ def compile_instructions(cwd: str, *, provider: str = "openrouter",
         root_index = len(directories) - 1
         for index in range(len(directories) - 1, -1, -1):
             try:
-                os.stat(".git", dir_fd=directories[index][1], follow_symlinks=False)
+                os.stat(follow_symlinks=False, **_inside(*directories[index], ".git"))
             except FileNotFoundError:
                 continue
             except OSError as error:

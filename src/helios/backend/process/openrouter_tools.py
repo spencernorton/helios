@@ -52,6 +52,7 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
+from helios.desktop import WINDOWS, on_network
 from helios.log import get_logger
 
 _log = get_logger("openrouter-tools")
@@ -180,6 +181,8 @@ def outside_target(tool_name: str, arguments: dict, cwd: str) -> str:
         raw = arguments.get(key)
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue  # defaults to the working directory
+        if on_network(str(raw)):
+            return str(raw)[:512]
         try:
             target = _resolve(raw, cwd, what=key)
         except Exception:  # noqa: BLE001 — fail closed; see docstring
@@ -405,7 +408,7 @@ class ToolFailed(Exception):
 
 
 def _resolve(raw: object, cwd: str, *, what: str = "path") -> Path:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
         raise ToolFailed(f"missing or invalid {what}")
     path = Path(raw).expanduser()
     if not path.is_absolute():
@@ -610,6 +613,22 @@ def _run_edit(arguments: dict, cwd: str) -> str:
     return f"Edited {path} ({count if replace_all else 1} replacement{'s' if replace_all and count > 1 else ''})"
 
 
+def _bash(env: dict[str, str]) -> str:
+    if not WINDOWS:
+        return "/bin/bash"
+    # The one that comes with Git. Windows' own "bash" starts Linux instead. Git has to
+    # say where it is: the "git" that Scoop puts on the PATH only starts the real one.
+    try:
+        said = subprocess.run(["git", "--exec-path"], env=env, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        said = ""
+    found = (folder / "bin" / "bash.exe" for folder in Path(said.strip()).parents)
+    bash = next((path for path in found if path.is_file()), None)
+    if bash is None:
+        raise ToolFailed("Running commands needs Git for Windows (git-scm.com).")
+    return str(bash)
+
+
 def _run_bash(
     arguments: dict,
     cwd: str,
@@ -626,7 +645,7 @@ def _run_bash(
     if extra_env:
         bash_env.update(extra_env)
     process = subprocess.Popen(
-        ["/bin/bash", "-c", command],
+        [_bash(bash_env), "-c", command],
         cwd=cwd,
         # Same grant as the Claude and Codex sessions: this Bash tool is how an
         # OpenRouter session reaches the optional work-tracker CLI, plus any

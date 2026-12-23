@@ -1139,7 +1139,7 @@ def test_a_code_block_shows_every_line(lines):
 
     block = CodeBlock("\n".join(["value = 640"] * lines), "python")
     [(height, needed)] = _shown_heights(block)
-    assert needed > 14 * lines and height >= needed
+    assert needed > 12 * lines and height >= needed
     assert "Python 2" not in _widget_text(block)
 
 

@@ -7,6 +7,7 @@ import os
 import pytest
 
 from helios.backend.provider_instructions import InstructionContextError, compile_instructions
+from helios.desktop import WINDOWS
 
 
 SECRET = "synthetic-private-key-outside-workspace"
@@ -149,7 +150,7 @@ def test_default_global_directory_has_the_same_no_follow_policy(layout, monkeypa
 
 
 @pytest.mark.parametrize("scope", ["repository", "global", "override"])
-@pytest.mark.parametrize("kind", ["fifo", "directory"])
+@pytest.mark.parametrize("kind", ["fifo", "directory"] if hasattr(os, "mkfifo") else ["directory"])
 def test_special_instruction_sources_are_rejected_before_any_read(layout, monkeypatch, scope, kind):
     source = source_for(layout, scope)
     source.unlink()
@@ -170,7 +171,7 @@ def test_special_instruction_sources_are_rejected_before_any_read(layout, monkey
     monkeypatch.setattr(os, "open", assert_nonblocking)
     with pytest.raises(InstructionContextError, match="regular file|unreadable"):
         compile_layout(layout)
-    assert checked
+    assert checked or WINDOWS  # it opens by path there
 
 
 def test_all_open_directory_and_file_descriptors_close_on_failure(layout, monkeypatch):

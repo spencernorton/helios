@@ -1004,7 +1004,7 @@ def _wait_for_process(proc: Any, timeout: float) -> int | None:
 def _terminate_process_group(proc: Any, sig: signal.Signals) -> None:
     """Signal the isolated process group, falling back to Popen methods."""
     pid = getattr(proc, "pid", None)
-    if os.name == "posix" and isinstance(pid, int) and pid > 0:
+    if isinstance(pid, int) and pid > 0:
         try:
             os.killpg(pid, sig)
             if sig == signal.SIGTERM:

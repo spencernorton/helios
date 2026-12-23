@@ -20,15 +20,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from helios.backend.claude_binary import ClaudeBinaryNotFound, find_claude_binary
 from helios.backend.process.env_scrub import CLAUDE_AUTH_ENV, scrubbed_child_env
+from helios.desktop import MAC, PAUSE, WINDOWS, command_line, in_turn
 
 
 # ── Account ────────────────────────────────────────────────────────────────
@@ -152,12 +153,10 @@ def launch_login(method: str = "claudeai", email: str = "") -> tuple[bool, str]:
     path = _claude_path()
     if path is None:
         return False, "No `claude` binary found."
-    flag = LOGIN_METHODS.get(method, "--claudeai")
-    parts = [shlex.quote(str(path)), "auth", "login", flag]
+    argv = [str(path), "auth", "login", LOGIN_METHODS.get(method, "--claudeai")]
     if email:
-        parts += ["--email", shlex.quote(email)]
-    inner = " ".join(parts) + "; echo; read -rp 'Press Enter to close…'"
-    return _launch_in_terminal(inner, "sign-in")
+        argv += ["--email", email]
+    return _launch_in_terminal(in_turn(command_line(*argv), PAUSE), "sign-in")
 
 
 def launch_logout() -> tuple[bool, str]:
@@ -165,8 +164,7 @@ def launch_logout() -> tuple[bool, str]:
     path = _claude_path()
     if path is None:
         return False, "No `claude` binary found."
-    inner = f"{shlex.quote(str(path))} auth logout; echo; read -rp 'Press Enter to close…'"
-    return _launch_in_terminal(inner, "sign-out")
+    return _launch_in_terminal(in_turn(command_line(str(path), "auth", "logout"), PAUSE), "sign-out")
 
 
 # ── MCP servers ─────────────────────────────────────────────────────────────
@@ -362,17 +360,40 @@ def _terminal_argv(term_path: str, inner_cmd: str) -> list[str]:
     return [term_path, sep, "bash", "-lc", inner_cmd]
 
 
-def _launch_in_terminal(inner_cmd: str, what: str) -> tuple[bool, str]:
+def _terminal_window(inner_cmd: str) -> tuple[list[str], int] | None:
+    """What to start so that a terminal window runs this, and its Popen flags."""
+    if MAC:
+        # Opens in the person's own terminal app, as a login shell. Telling that
+        # app what to do directly would first ask for permission to control it.
+        script = f'#!/bin/bash -l\nrm -- "$0"\n{inner_cmd}\n'
+        return ["/usr/bin/open", _script(".command", script)], 0
+    if WINDOWS:
+        script = f'@echo off\nchcp 65001 >nul\n{inner_cmd}\n(goto) 2>nul & del "%~f0"\n'
+        return ["cmd.exe", "/c", _script(".cmd", script)], subprocess.CREATE_NEW_CONSOLE
     term = available_terminal()
-    if term is None:
-        return False, f"No terminal emulator found to run the {what} flow."
+    return (_terminal_argv(term, inner_cmd), 0) if term else None
+
+
+def _script(suffix: str, text: str) -> str:
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix="helios-")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n" if suffix == ".cmd" else None) as handle:
+        handle.write(text)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _launch_in_terminal(inner_cmd: str, what: str) -> tuple[bool, str]:
     try:
+        window = _terminal_window(inner_cmd)
+        if window is None:
+            return False, f"No terminal emulator found to run the {what} flow."
         # Detach so the terminal outlives this turn and isn't killed with Helios.
         # User-initiated login shell, but still scoped: the auth flow needs
         # Anthropic auth, not the workstation's whole credential set. It is a
         # window the person asked for, so it keeps the desktop display.
         subprocess.Popen(  # noqa: S603 — fixed argv, no shell
-            _terminal_argv(term, inner_cmd),
+            window[0],
+            creationflags=window[1],
             start_new_session=True,
             env=scrubbed_child_env(keep=CLAUDE_AUTH_ENV, desktop=True),
         )

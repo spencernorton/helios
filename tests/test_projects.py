@@ -25,7 +25,7 @@ def test_encode_decode_existing_path(tmp_path):
 
 
 def test_decode_nonexistent_falls_back_to_slashes():
-    assert decode_project_dirname("-home-alice-nope") == "/home/alice/nope"
+    assert Path(decode_project_dirname("-home-alice-nope")) == Path("/home/alice/nope")
 
 
 def test_cwd_from_transcript_reads_field(tmp_path):

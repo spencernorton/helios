@@ -358,8 +358,8 @@ def test_stop_all_wait_timeout_reaps_sigterm_ignoring_live_and_tearing_down_chil
         register_child,
     )
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     def spawn_stubborn():
         return subprocess.Popen(
@@ -440,8 +440,8 @@ def test_stop_all_reaps_forgotten_driver_surviving_descendant(tmp_path):
         unregister_if_dead,
     )
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     reg = tmp_path / "live-children.json"
     token = new_group_token()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -59,6 +61,61 @@ def test_open_read_and_refuse(tmp_path, monkeypatch):
     assert _call(pane, "browser_tabs")["tabs"][0]["tab"] == opened["tab"]
     assert not _call(pane, "browser_navigate", tab="99", action="reload")["ok"]
     assert not _call(pane, "browser_nope")["ok"]
+
+
+def test_a_page_opens_a_tab_only_for_a_click(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "other.html").write_text("<title>Other</title>")
+    (project / "100%.js").write_text("window.open('other.html'); document.title = 'Ran'")
+    (project / "report.html").write_text(
+        "<title>Report</title><a href=other.html target=_blank>Other</a><script src='100%.js'></script>")
+    pane = _pane(tmp_path, monkeypatch)
+    opened = _call(pane, "browser_open", url="report.html")
+    _wait_until(lambda: pane._selected_view().get_title() == "Ran")
+    assert len(pane._views) == 1
+    assert _call(pane, "browser_click", tab=opened["tab"], text="Other")["ok"]
+    _wait_until(lambda: len(pane._views) == 2)
+    pane.close_all_tabs()
+
+
+def test_an_error_in_an_answer_does_not_end_the_app(tmp_path, monkeypatch):
+    """On a Mac it did: an exception that reaches the system there is the end."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "report.html").write_text("<title>Report</title>")
+    pane = _pane(tmp_path, monkeypatch)
+    opened, answered = _call(pane, "browser_open", url="report.html"), []
+    monkeypatch.setattr(sys, "excepthook", lambda *_error: None)  # it gets both, on purpose
+
+    def fails(*_answer):
+        answered.append(True)
+        raise ValueError("on purpose")
+
+    view, webkit = pane._selected_view(), pane._webkit
+    view.evaluate_javascript("1", -1, None, None, None, fails)
+    view.get_snapshot(webkit.SnapshotRegion.VISIBLE, webkit.SnapshotOptions.NONE, None, fails)
+    _wait_until(lambda: len(answered) == 2)
+    assert _call(pane, "browser_read", tab=opened["tab"])["ok"]
+    pane.close_all_tabs()
+
+
+def test_a_closed_page_is_gone_at_once(tmp_path, monkeypatch):
+    """And not when Python next looks for cycles: until then it would play and compute on."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "report.html").write_text("<title>Report</title>")
+    pane = _pane(tmp_path, monkeypatch)
+    window = Gtk.Window(child=pane)
+    window.present()
+    opened, gone = _call(pane, "browser_open", url="report.html"), []
+    _wait_until(pane._selected_view().get_mapped)
+    pane._selected_view().weak_ref(gone.append, True)
+    gc.disable()
+    try:
+        _call(pane, "browser_close_tab", tab=opened["tab"])
+        _wait_until(lambda: gone)
+    finally:
+        gc.enable()
+        window.destroy()
 
 
 def _wait_until(predicate, seconds=10):
@@ -156,7 +213,12 @@ def test_retry_after_renderer_failure_and_closing_related_tab(tmp_path, monkeypa
     assert _call(pane, "browser_read", tab=first["tab"])["text"] == "Ready"
     assert not crashed
 
-    parent.terminate_web_process()
+    if sys.platform == "win32":
+        parent._ask_page("Page.crash", {}, lambda *_: None)
+    elif sys.platform == "darwin":
+        parent.web._killWebContentProcessAndResetState()
+    else:
+        parent.terminate_web_process()
     _wait_until(lambda: crashed)
     result = _call(pane, "browser_tabs")["tabs"][0]
     assert not result["ok"] and result["url"] == report.as_uri()
@@ -471,6 +533,18 @@ def test_a_project_root_is_served_only_to_its_own_tab_and_only_inside(tmp_path):
         request = _Request(uri, view_uri)
         _serve_project_file(request)
         assert request.result[0] == "error", uri
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only WebView2 shows a project under another address")
+def test_only_a_projects_own_address_is_taken_for_it():
+    from helios.webkit_windows import _inside
+
+    inside = lambda text: _inside(text, {"helios-file": None})  # noqa: E731
+    assert inside("http://a1.helios-file.localhost/x.html#y") == "helios-file://a1/x.html#y"
+    assert inside('{"url": "http://a1.helios-file.localhost/"}') == '{"url": "helios-file://a1/"}'
+    for other in ("http://a1.helios-file.localhost:8080/", "http://a1.helios-file.localhost.example.com/",
+                  "https://a1.helios-file.localhost/", "http://localhost/a1.helios-file.localhost"):
+        assert inside(other) == other
 
 
 def test_text_without_a_known_type_is_shown_as_text():

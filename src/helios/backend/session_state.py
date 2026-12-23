@@ -15,7 +15,7 @@ from typing import Protocol
 
 from helios.backend import session_providers
 from helios.backend.execution_activity import ExecutionView, read_views
-from helios.backend.process import child_registry
+from helios.backend.process import child_registry, host
 from helios.backend.process.message_queue import QUIET_TURN_NOTICE_SECONDS
 from helios.backend.projects import Session
 from helios.backend.transcript import TranscriptRevision, transcript_revision
@@ -133,10 +133,8 @@ class ActiveSessionProbe(Protocol):
     """Detects which session ids are currently bound to a running `claude`
     process.
 
-    Linux-on-the-host is the only implementation today (via /proc), but
-    Phase 5+ work (Flatpak sandboxing, macOS/Windows ports) will need
-    different strategies. Implementations can be passed into
-    `discover_active_session_ids()` to override the default."""
+    Linux reads /proc; macOS and Windows ask `process.host`. Implementations
+    can be passed into `discover_active_session_ids()` to override the default."""
 
     def detect(self) -> set[str]:
         ...
@@ -170,9 +168,7 @@ class LinuxProcActiveSessionProbe:
                     continue
                 with open(f"/proc/{pid}/cmdline", "rb") as f:
                     raw = f.read(16384)
-                exe = Path(os.readlink(f"/proc/{pid}/exe"))
-                standalone = exe.parent.name == "versions" and exe.parent.parent.name == "claude"
-                if exe.name != "claude" and not standalone:
+                if not _is_claude(Path(os.readlink(f"/proc/{pid}/exe"))):
                     continue
                 check = child_registry.read_process_identity(int(pid))
                 if not check or check.start_ticks != ident.start_ticks:
@@ -180,18 +176,45 @@ class LinuxProcActiveSessionProbe:
             except OSError:
                 continue
             argv = [a for a in raw.split(b"\x00") if a]
-            argv_s = [a.decode("utf-8", errors="replace") for a in argv]
-            for i, a in enumerate(argv_s):
-                if a in ("--resume", "--session-id") and i + 1 < len(argv_s):
-                    ids.add(argv_s[i + 1])
-                elif a.startswith("--resume=") or a.startswith("--session-id="):
-                    ids.add(a.split("=", 1)[1])
+            ids |= _session_ids_in([a.decode("utf-8", errors="replace") for a in argv])
         return ids
+
+
+class NativeActiveSessionProbe:
+    """The same answer on macOS and Windows, which have no /proc."""
+
+    def detect(self) -> set[str]:
+        ids: set[str] = set()
+        for pid in host.pids() or ():
+            exe = host.program(pid)
+            if exe is None or not _is_claude(exe):
+                continue
+            ident = child_registry.read_process_identity(pid)
+            if ident and ident.uid == os.getuid() and ident.state != "Z":
+                ids |= _session_ids_in(host.argv(pid))
+        return ids
+
+
+def _is_claude(exe: Path) -> bool:
+    standalone = exe.parent.name == "versions" and exe.parent.parent.name == "claude"
+    return standalone or exe.name in ("claude", "claude.exe")
+
+
+def _session_ids_in(argv: list[str]) -> set[str]:
+    ids: set[str] = set()
+    for i, a in enumerate(argv):
+        if a in ("--resume", "--session-id") and i + 1 < len(argv):
+            ids.add(argv[i + 1])
+        elif a.startswith("--resume=") or a.startswith("--session-id="):
+            ids.add(a.split("=", 1)[1])
+    return ids
 
 
 # Process-wide default probe — substitute via dependency injection for
 # tests, sandboxed builds, or alternate platforms.
-DEFAULT_ACTIVE_PROBE: ActiveSessionProbe = LinuxProcActiveSessionProbe()
+DEFAULT_ACTIVE_PROBE: ActiveSessionProbe = (
+    NativeActiveSessionProbe() if host.NATIVE else LinuxProcActiveSessionProbe()
+)
 
 
 def discover_active_session_ids(

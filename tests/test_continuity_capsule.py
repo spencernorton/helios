@@ -125,7 +125,7 @@ def test_schema_v11_to_v12_migration_creates_verified_backup_and_preserves_data(
         backups = sorted(backups_dir.glob("work-pre-v12-*.db"))
         assert len(backups) == 1
         backup_file = backups[0]
-        assert stat.S_IMODE(backup_file.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(backup_file.stat().st_mode) == 0o600
         bconn = sqlite3.connect(backup_file)
         try:
             assert bconn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
@@ -650,7 +650,7 @@ def test_carryover_images_symlink_rejection_magic_sniffing_dedup_and_codex_stagi
     staged_path = Path(local_imgs[0]["path"])
     assert staged_path.is_file()
     assert staged_path.parent == state_dir() / "continuity-media"
-    assert stat.S_IMODE(staged_path.stat().st_mode) == 0o400
+    assert stat.S_IMODE(staged_path.stat().st_mode) == (0o444 if os.name == "nt" else 0o400)
 
 
 def test_composite_transcript_slicing_across_cross_provider_reused_session_and_same_session(tmp_path):
@@ -1047,7 +1047,7 @@ def test_google_wire_text_stages_carryover_images_and_composite_b_a_b_honors_sta
 
     g_wire = attachments.google_wire_text("Inspect UI alignment", carryover=loaded)
     assert "Carried-over image attachments:" in g_wire
-    assert str(state_dir() / "continuity-media") in g_wire
+    assert (state_dir() / "continuity-media").as_posix() in g_wire
 
     # B -> A -> B in one same-session transcript without timestamps must honor started_turn_index=4!
     bab_path = tmp_path / "projects" / "-repo" / "same-bab.jsonl"

@@ -15,6 +15,7 @@ from typing import Any
 
 from helios.backend.sensitive_text import redact_arguments
 from helios.backend.tool_diff import EDIT_TOOLS, edit_diff, edit_path
+from helios.desktop import on_network
 
 ALLOW_ONCE = "Allow once"
 ALLOW_SESSION = "Allow for this session"
@@ -134,5 +135,5 @@ def _notes(tool: str, arguments: dict, cwd: str, cwd_label: str) -> list[str]:
         ("Runs outside the sandbox.", arguments.get("dangerouslyDisableSandbox")),
         ("Changes every match in the file.", tool == "Edit" and arguments.get("replace_all")),
         ("Replaces the existing file." if overwrites else "Adds to the end of the existing file.",
-         tool == "Write" and path and os.path.isfile(os.path.join(cwd, path))),
+         tool == "Write" and path and not on_network(path) and os.path.isfile(os.path.join(cwd, path))),
     ) if applies]

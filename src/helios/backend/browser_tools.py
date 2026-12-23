@@ -10,11 +10,13 @@ headless tests) :func:`server_entry` returns ``None`` and nothing is injected.
 from __future__ import annotations
 
 import secrets
+import sys
 import threading
 from pathlib import Path
 
 from helios import APP_ID
 from helios.backend.process.snap_env import packaged_helper
+from helios.desktop import MAC, WINDOWS
 
 MCP_SERVER_NAME = "helios_browser"
 #: An agent notes a check for the user with this tool. That needs no approval.
@@ -46,9 +48,10 @@ INSTRUCTIONS = (
     "marks), browser_console, browser_network, and browser_close_tab to clean "
     "up temporary verification tabs. "
     "For external web browsers (Brave/Chrome/Chromium over local CDP), use "
-    "external_browser_* tools. For native desktop apps (when enabled in "
-    "Settings -> Tools -> Desktop OS navigation), use desktop_* tools. "
-    "Files in your working folder and localhost are immediately available; "
+    "external_browser_* tools. "
+    + ("" if MAC or WINDOWS else "For native desktop apps (when enabled in "
+       "Settings -> Tools -> Desktop OS navigation), use desktop_* tools. ")
+    + "Files in your working folder and localhost are immediately available; "
     "remote sites, files outside the workspace, and desktop OS control ask "
     "the user for approval first. "
     "Within chat replies, Helios also natively renders inline local images "
@@ -579,6 +582,10 @@ TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
 ]
+if MAC or WINDOWS:
+    # Known gap: Helios drives other apps through Linux's accessibility bus only.
+    TOOLS = [tool for tool in TOOLS if not tool["name"].startswith("desktop_")]
+
 TOOL_NAMES = frozenset(tool["name"] for tool in TOOLS)
 
 _bus_address = ""
@@ -614,9 +621,13 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
     Bind both the session's folder and its browser scope to the token. Tool
     callers cannot choose either by editing their arguments.
     """
-    launcher = launcher_path()
-    if not launcher.is_file():
-        return None
+    if MAC or WINDOWS:
+        # This same Python; in the packaged app, Helios stands in for it.
+        command, *args = sys.executable, "-m", "helios.browser_mcp"
+    else:
+        command, args = str(launcher_path()), []
+        if not Path(command).is_file():
+            return None
     with _registry_lock:
         if not _bus_address:
             return None
@@ -625,7 +636,7 @@ def server_entry(cwd: str, agent: str, *, scope: object | None = None) -> dict |
         _sessions[token] = (cwd or "", agent, scope)
         while len(_sessions) > _MAX_SESSIONS:
             _sessions.pop(next(iter(_sessions)))
-        return {"command": str(launcher), "args": ["--bus", _bus_address, "--token", token]}
+        return {"command": command, "args": [*args, "--bus", _bus_address, "--token", token]}
 
 
 def revoke_entry(entry: dict) -> None:

@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, GObject, Gio, Gtk  # noqa: E402
 
 from helios.backend import (
     browser_tools,
@@ -119,6 +119,7 @@ from helios.backend.workflow_modes import (
     DEFAULT_WORKFLOW_MODE,
     canonical_workflow_mode,
 )
+from helios.desktop import GLOBE_ICON, MAC, accel, keys
 from helios.desktop_idle import DesktopIdleMonitor
 from helios.log import get_logger
 
@@ -262,6 +263,18 @@ class ContextFillRequest(NamedTuple):
     model: str
 
 
+#: The main menu, before Settings. A Mac shows these rows in its menu bar.
+MAIN_MENU = (
+    ("Set a goal…", "win.goal"),
+    ("Project memory…", "win.project-memory"),
+    ("Hand off session…", "win.handoff"),
+    ("Emergency stop all sessions", "win.stop-all"),
+    ("Clear budget block", "win.clear-budget-block"),
+    ("Reconcile stuck turn…", "win.reconcile-stuck-turn"),
+    ("Rewind files…", "win.rewind"),
+)
+
+
 def build_brand_lockup() -> Gtk.Box:
     """The globe and name at the top of the session column."""
     lockup = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
@@ -269,9 +282,8 @@ def build_brand_lockup() -> Gtk.Box:
     lockup.set_halign(Gtk.Align.START)
     lockup.set_valign(Gtk.Align.CENTER)
     lockup.set_margin_start(6)
-    # Deliberately not the app logo. Yaru draws this symbolic name as a plain
-    # globe in the text colour (white on dark); other icon themes may differ.
-    icon = Gtk.Image.new_from_icon_name("network-workgroup-symbolic")
+    # Deliberately not the app logo: a plain globe in the text colour.
+    icon = Gtk.Image.new_from_icon_name(GLOBE_ICON)
     icon.set_pixel_size(18)
     icon.set_valign(Gtk.Align.CENTER)
     lockup.append(icon)
@@ -834,7 +846,6 @@ class MainWindow(
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        header.set_show_start_title_buttons(False)
         # show-title stays on: the title slot hosts the provider toggle.
 
         title_widget = build_brand_lockup()
@@ -847,7 +858,7 @@ class MainWindow(
         self._sessions.set_visible(show_sessions)
         self._sessions_btn = Gtk.ToggleButton()
         self._sessions_btn.set_icon_name("view-list-symbolic")
-        self._sessions_btn.set_tooltip_text("Toggle sessions panel (Ctrl+1)")
+        self._sessions_btn.set_tooltip_text(f"Toggle sessions panel ({keys('Ctrl+1')})")
         self._sessions_btn.set_active(show_sessions)
         # Hides the whole column (header included); hiding just the list would
         # leave its header bar behind as an empty strip.
@@ -856,7 +867,7 @@ class MainWindow(
         )
         header.pack_start(self._sessions_btn)
         self._compact_new_chat = Gtk.Button.new_from_icon_name("list-add-symbolic")
-        self._compact_new_chat.set_tooltip_text("New chat (Ctrl+N)")
+        self._compact_new_chat.set_tooltip_text(f"New chat ({keys('Ctrl+N')})")
         self._compact_new_chat.connect("clicked", lambda *_: self._start_new_chat())
         self._compact_new_chat.set_visible(not show_sessions)
         header.pack_start(self._compact_new_chat)
@@ -889,19 +900,19 @@ class MainWindow(
 
         # Right side.
         search_btn = Gtk.Button.new_from_icon_name("system-search-symbolic")
-        search_btn.set_tooltip_text("Search all sessions (Ctrl+F)")
+        search_btn.set_tooltip_text(f"Search all sessions ({keys('Ctrl+F')})")
         search_btn.connect("clicked", lambda *_: self._open_search())
         sidebar_header.pack_end(search_btn)
 
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_btn.set_tooltip_text("Reload sessions (Ctrl+R)")
+        refresh_btn.set_tooltip_text(f"Reload sessions ({keys('Ctrl+R')})")
         refresh_btn.connect("clicked", lambda *_: self._reload())
         header.pack_end(refresh_btn)
 
         self._context_btn = Gtk.ToggleButton()
         self._context_btn.set_icon_name("sidebar-show-right-symbolic")
         self._context_btn.set_tooltip_text(
-            "Toggle workspace pane — Changes, Terminal, Background (Ctrl+3)"
+            f"Toggle workspace pane — Changes, Terminal, Background ({keys('Ctrl+3')})"
         )
         self._context_btn.set_active(self._show_context)
         self._context_btn.connect("toggled", self._on_context_toggle)
@@ -910,7 +921,7 @@ class MainWindow(
 
         self._browser_btn = Gtk.ToggleButton()
         self._browser_btn.set_icon_name("web-browser-symbolic")
-        self._browser_btn.set_tooltip_text("Toggle browser pane (Ctrl+Shift+B)")
+        self._browser_btn.set_tooltip_text(f"Toggle browser pane ({keys('Ctrl+Shift+B')})")
         self._browser_btn.connect("toggled", self._on_browser_toggle)
         header.pack_end(self._browser_btn)
         self._register_browser_bus()
@@ -924,17 +935,13 @@ class MainWindow(
         menu_btn = Gtk.MenuButton()
         menu_btn.set_icon_name("open-menu-symbolic")
         menu = Gio.Menu()
-        menu.append("Set a goal…", "win.goal")
-        menu.append("Project memory…", "win.project-memory")
-        menu.append("Hand off session…", "win.handoff")
-        menu.append("Emergency stop all sessions", "win.stop-all")
-        menu.append("Clear budget block", "win.clear-budget-block")
-        menu.append("Reconcile stuck turn…", "win.reconcile-stuck-turn")
-        menu.append("Rewind files…", "win.rewind")
+        for label, action in MAIN_MENU:
+            menu.append(label, action)
         menu.append("Settings", "win.preferences")
         menu.append("About Helios", "app.about")
         menu.append("Quit", "app.quit")
         menu_btn.set_menu_model(menu)
+        menu_btn.set_visible(not MAC)
         header.pack_end(menu_btn)
 
         # The session column: its own header above the list, so the column is one
@@ -945,10 +952,17 @@ class MainWindow(
         self._sessions_column.add_top_bar(sidebar_header)
         self._sessions_column.set_content(self._sessions)
         self._sessions_column.set_visible(self._sessions.get_visible())
+        # Window buttons on the left sit in the session column, so they move to
+        # the main header while that column is hidden.
+        self._sessions_column.bind_property(
+            "visible", header, "show-start-title-buttons",
+            GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN,
+        )
 
         # The content column: main header spanning the chat AND the right pane,
         # so the window buttons stay on the window's right edge rather than
         # landing mid-window whenever the context pane opens.
+        toolbar.add_css_class("helios-content-column")
         toolbar.add_top_bar(header)
         toolbar.set_content(self._outer)
 
@@ -1218,7 +1232,7 @@ class MainWindow(
             act = Gio.SimpleAction.new(name, None)
             act.connect("activate", cb)
             self.add_action(act)
-            application.set_accels_for_action(f"win.{name}", accels)
+            application.set_accels_for_action(f"win.{name}", [accel(a) for a in accels])
         # Replies, image thumbnails, rich cards and tool cards can trigger
         # browser/file/composer actions without callback plumbing.
         media = Gio.SimpleAction.new("open-media", GLib.VariantType.new("s"))
@@ -1508,7 +1522,7 @@ class MainWindow(
 
         new_chat_btn = Gtk.Button.new_from_icon_name("document-edit-symbolic")
         new_chat_btn.set_tooltip_text(
-            "New chat with the default model (Ctrl+N)"
+            f"New chat with the default model ({keys('Ctrl+N')})"
         )
         new_chat_btn.add_css_class("suggested-action")
         new_chat_btn.connect("clicked", lambda *_: self._start_new_chat())
@@ -1625,7 +1639,7 @@ class MainWindow(
         folder_btn.set_child(
             self._new_chat_row(
                 "Chat in Folder...",
-                "Choose a working directory first (Ctrl+Shift+N)",
+                f"Choose a working directory first ({keys('Ctrl+Shift+N')})",
                 "folder-open-symbolic",
             )
         )
@@ -6206,7 +6220,7 @@ class MainWindow(
         if provider != model_catalog.PROVIDER_ANTHROPIC:
             self._toast(
                 "Forking from a message works for Claude chats. GPT chats can "
-                "fork at the end from the command palette (Ctrl+Shift+P)."
+                f"fork at the end from the command palette ({keys('Ctrl+Shift+P')})."
             )
             return
         try:
@@ -7406,6 +7420,9 @@ class MainWindow(
         terminal = getattr(self, "_terminal", None)
         if terminal is not None and callable(getattr(terminal, "shutdown", None)):
             terminal.shutdown()
+        if getattr(self, "_browser_server", None) is not None:
+            browser_tools.publish("")
+            self._browser_server.stop()
         if getattr(self, "_browser_bus_id", 0):
             browser_tools.publish("")
             self._browser_bus.unregister_object(self._browser_bus_id)

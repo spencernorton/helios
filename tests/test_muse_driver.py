@@ -178,7 +178,7 @@ def test_an_approval_shows_the_whole_action(tmp_path):
     driver._agents["row"] = {"task_id": "child-1", "name": "scout"}
     payload = _muse_ask(driver, _muse_approval(
         approvalId="edit", toolName="edit_file", protectedWrite=True, subagentOrigin={"subagentId": "child-1"},
-        rawArgs=json.dumps({"path": "/srv/maple/a.py", "find": "x = 1", "replace": "x = 2"})))
+        rawArgs=json.dumps({"path": str(tmp_path / "a.py"), "find": "x = 1", "replace": "x = 2"})))
     assert payload["questions"][0]["question"] == "Allow Muse to edit a.py?"
     assert payload["caption"] == "Asked by subagent: scout.\nWrites to a file that Muse protects."
     assert "-x = 1\n+x = 2" in payload["detail"]["text"]

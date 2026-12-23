@@ -12,6 +12,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from helios.desktop import keys  # noqa: E402
+
 
 def _gtk_or_skip() -> None:
     if not Gtk.init_check() or Gdk.Display.get_default() is None:
@@ -50,7 +52,7 @@ def test_composer_uses_packaged_launch_icon_independent_of_host_theme() -> None:
 
     composer = Composer()
     assert composer._send_btn.get_icon_name() == LAUNCH_ICON_NAME
-    assert composer._send_btn.get_tooltip_text() == "Send message (Ctrl+Enter)"
+    assert composer._send_btn.get_tooltip_text() == f"Send message ({keys('Ctrl+Enter')})"
 
 
 def test_composer_command_button_emits_and_respects_read_only() -> None:

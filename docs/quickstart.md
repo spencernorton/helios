@@ -1,10 +1,13 @@
-# Helios quickstart: your first coding-agent session on Linux
+# Helios quickstart: your first coding-agent session
 
 Helios brings coding agents, project conversations, a browser, terminal and
-Git review into one native Linux window. This guide gets you from a fresh
+Git review into one native window. This guide gets you from a fresh
 installation to a small task whose result you can check.
 
 ## 1. Install Helios
+
+On macOS or Windows, follow the [README](../README.md#macos-15-or-later-apple-silicon)
+and continue with [step 2](#2-connect-one-provider). On Linux:
 
 The packaged build is tested on **Ubuntu 26.04**. The APT service supports
 **amd64**; other distributions and architectures should use the

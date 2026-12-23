@@ -113,9 +113,9 @@ def test_untracked_binary_large_and_symlink_previews(repo, tmp_path):
 def test_removed_and_special_files_return_clear_errors(repo):
     with pytest.raises(changes.ChangesError, match="moved or was removed"):
         changes.read_diff(str(repo), changes.ChangedFile("gone", "??"))
-    os.mkfifo(repo / "fifo")
+    os.mkfifo(repo / "special") if os.name == "posix" else (repo / "special").mkdir()
     with pytest.raises(changes.ChangesError, match="regular files"):
-        changes.read_diff(str(repo), changes.ChangedFile("fifo", "??"))
+        changes.read_diff(str(repo), changes.ChangedFile("special", "??"))
 
 
 def test_status_limit_and_partial_rename_are_explicit(monkeypatch):

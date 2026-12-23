@@ -7,6 +7,10 @@ desktop app. Only read-only (pooled remote) sessions disable typing."""
 
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -18,9 +22,11 @@ from helios.backend.slash_commands import (
     completion_text,
     match_commands,
 )
-from helios.backend.attachments import mentioned_images
+from helios.backend.attachments import mention, mentioned_images
 from helios.backend.media import media_path
+from helios.backend.process.env_scrub import scrub_helios_env
 from helios.backend.transcript import ImageRef
+from helios.desktop import MAC, WINDOWS, keys
 from helios.resources.icons import LAUNCH_ICON_NAME
 from helios.widgets.image_strip import ImageStrip
 from helios.widgets.slash_popover import SlashPopover
@@ -149,7 +155,7 @@ class Composer(Gtk.Box):
         # The launch glyph is packaged and registered by HeliosApplication,
         # so its silhouette never changes with the host icon theme.
         self._send_btn = Gtk.Button.new_from_icon_name(LAUNCH_ICON_NAME)
-        self._send_btn.set_tooltip_text("Send message (Ctrl+Enter)")
+        self._send_btn.set_tooltip_text(f"Send message ({keys('Ctrl+Enter')})")
         self._send_btn.add_css_class("suggested-action")
         self._send_btn.add_css_class("circular")
         self._send_btn.add_css_class("helios-send-button")
@@ -218,7 +224,7 @@ class Composer(Gtk.Box):
         # Commands open a capability-driven launcher; they never insert pretend
         # protocol commands into the user's prompt.
         self._commands_btn = Gtk.Button.new_from_icon_name("system-run-symbolic")
-        self._commands_btn.set_tooltip_text("Agent commands (Ctrl+Shift+P)")
+        self._commands_btn.set_tooltip_text(f"Agent commands ({keys('Ctrl+Shift+P')})")
         self._commands_btn.add_css_class("flat")
         self._commands_btn.add_css_class("circular")
         self._commands_btn.set_size_request(36, 36)
@@ -381,25 +387,13 @@ class Composer(Gtk.Box):
         self._close_slash()
         self._slash.unparent()
 
-    @staticmethod
-    def _attach_token(path: str) -> str:
-        # Quote paths with whitespace so the whole path stays ONE @-token
-        # (common dirs like "My Project"/"Screenshots" would otherwise split).
-        # Escape backslashes/quotes first so a crafted filename can't terminate
-        # the quote early and inject extra @refs into the prompt.
-        needs_quote = any(ch.isspace() for ch in path) or '"' in path or "\\" in path
-        if not needs_quote:
-            return f"@{path}"
-        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
-        return f'@"{escaped}"'
-
     def add_attachments(self, paths: list[str]) -> None:
         """Insert `@<abspath>` references for the given files into the input.
         Image references also go to the model as real images (Claude, GPT and
         Muse; see backend/attachments.py); everything stays editable text."""
         if self._read_only:
             return
-        tokens = [self._attach_token(p) for p in paths if p]
+        tokens = [mention(p) for p in paths if p]
         if not tokens:
             return
         buf = self._textview.get_buffer()
@@ -450,7 +444,7 @@ class Composer(Gtk.Box):
     def _refresh_placeholder(self) -> None:
         if self._busy:
             self._placeholder.set_label(
-                f"{self._assistant_label} is working - type to queue your next message (Ctrl+Enter)"
+                f"{self._assistant_label} is working - type to queue your next message ({keys('Ctrl+Enter')})"
             )
         else:
             self._placeholder.set_label(self._default_placeholder_text())
@@ -458,7 +452,7 @@ class Composer(Gtk.Box):
     def _default_placeholder_text(self) -> str:
         return (
             f"Send a message to {self._assistant_label}...  "
-            "(Ctrl+Enter to send, Enter for newline)"
+            f"({keys('Ctrl+Enter')} to send, Enter for newline)"
         )
 
     def _on_buffer_changed(self, buf: Gtk.TextBuffer) -> None:
@@ -498,8 +492,10 @@ class Composer(Gtk.Box):
             texture = clipboard.read_texture_finish(result)
         except GLib.Error:
             return
-        if texture is None:
-            return
+        if texture is not None:
+            self._attach_texture(texture)
+
+    def _attach_texture(self, texture: Gdk.Texture) -> None:
         png = texture.save_to_png_bytes().get_data()
         import base64
 
@@ -508,6 +504,10 @@ class Composer(Gtk.Box):
             self.add_attachments([str(path)])
 
     def _on_screenshot_clicked(self, *_) -> None:
+        if MAC:
+            return self._pick_on_mac()
+        if WINDOWS:
+            return self._pick_on_windows()
         try:
             gi.require_version("Xdp", "1.0")
             gi.require_version("XdpGtk4", "1.0")
@@ -528,6 +528,38 @@ class Composer(Gtk.Box):
         path = Gio.File.new_for_uri(uri).get_path() if uri else None
         if path:
             self.add_attachments([path])
+
+    def _pick_on_mac(self) -> None:
+        """The system's own picker: drag over an area, or press Space for a window."""
+        folder = tempfile.mkdtemp(prefix="helios-")
+        picture = f"{folder}/screenshot.png"
+
+        def picked(*_) -> None:
+            if os.path.exists(picture):  # not when it was cancelled
+                self._attach_texture(Gdk.Texture.new_from_filename(picture))
+            shutil.rmtree(folder, ignore_errors=True)
+
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+        scrub_helios_env(launcher)
+        launcher.spawnv(["/usr/sbin/screencapture", "-i", picture]).wait_async(None, picked)
+
+    def _pick_on_windows(self) -> None:
+        """Windows' own picker leaves its picture on the clipboard."""
+        clipboard = self.get_clipboard()
+
+        def changed(*_) -> None:
+            if clipboard.get_formats().contain_gtype(Gdk.Texture.__gtype__):
+                stop()
+                clipboard.read_texture_async(None, self._on_texture_read)
+
+        def stop() -> bool:
+            if watching:
+                clipboard.disconnect(watching.pop())
+            return False
+
+        watching = [clipboard.connect("changed", changed)]
+        GLib.timeout_add_seconds(60, stop)  # cancelled, which Windows does not report
+        os.startfile("ms-screenclip:")
 
     # --- slash completion ---
 
@@ -591,9 +623,7 @@ class Composer(Gtk.Box):
             not self._busy or has_text or bool(self._send_acceptance_ack_id)
         )
         self._send_btn.set_tooltip_text(
-            "Queue message (Ctrl+Enter)"
-            if self._busy
-            else "Send message (Ctrl+Enter)"
+            f"{'Queue' if self._busy else 'Send'} message ({keys('Ctrl+Enter')})"
         )
         _set_send_accessibility(self._send_btn, queued=self._busy)
 

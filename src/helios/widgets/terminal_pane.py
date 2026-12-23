@@ -8,6 +8,7 @@ with *Send selection to chat*. Shells start only when the pane is first shown.
 from __future__ import annotations
 
 import os
+import subprocess
 from typing import Callable
 
 import gi
@@ -17,6 +18,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from helios.backend import run_configs  # noqa: E402
+from helios.desktop import MAC, WINDOWS  # noqa: E402
 
 
 def _load_vte():
@@ -26,6 +28,9 @@ def _load_vte():
     except (ImportError, ValueError):
         return None
     return Vte
+
+
+_GET_VTE = "Run “brew install vte3”" if MAC else "On Ubuntu, install gir1.2-vte-3.91"
 
 
 class TerminalPane(Gtk.Box):
@@ -43,12 +48,12 @@ class TerminalPane(Gtk.Box):
         self._destroyed = False
         self._poll_timers: set[int] = set()
         self._vte = _load_vte()
-        self.available = self._vte is not None
+        self.available = self._vte is not None or WINDOWS
         if not self.available:
             page = Adw.StatusPage(
                 icon_name="utilities-terminal-symbolic",
                 title="Terminal unavailable",
-                description="Install gir1.2-vte-3.91 and restart Helios.",
+                description=f"VTE is missing. {_GET_VTE} and restart Helios.",
             )
             page.set_vexpand(True)
             self.append(page)
@@ -67,6 +72,16 @@ class TerminalPane(Gtk.Box):
         popover.connect("show", lambda *_: self._fill_run_menu())
         self._run_menu.set_popover(popover)
         bar.append(self._run_menu)
+        if WINDOWS:
+            self.append(bar)
+            open_window = Gtk.Button(label="Open Terminal", halign=Gtk.Align.CENTER)
+            open_window.add_css_class("pill")
+            open_window.connect("clicked", lambda *_: self.new_tab())
+            self.append(Adw.StatusPage(
+                icon_name="utilities-terminal-symbolic", title="Terminal", vexpand=True, child=open_window,
+                description="Opens in its own window, in this chat's folder.",
+            ))
+            return
         send = Gtk.Button(label="Send to chat")
         send.add_css_class("flat")
         send.set_tooltip_text("Put the selected terminal text in the message box")
@@ -96,6 +111,14 @@ class TerminalPane(Gtk.Box):
         cwd = cwd or self._cwd() or os.path.expanduser("~")
         if not os.path.isdir(cwd):
             cwd = os.path.expanduser("~")
+        from helios.backend.process.snap_env import host_env
+
+        env = host_env()
+        if WINDOWS:
+            # Known gap: GTK has no terminal to embed on Windows.
+            shell = ["powershell.exe", "-NoLogo", "-NoExit", *(["-Command", command] if command else [])]
+            subprocess.Popen(shell, cwd=cwd, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            return None
         term = self._vte.Terminal()
         term.set_scrollback_lines(10000)
         # VTE asks for 80x24 by default, which pushed the workspace pane past
@@ -104,20 +127,14 @@ class TerminalPane(Gtk.Box):
         term.set_vexpand(True)
         term.set_hexpand(True)
         term._helios_cwd = cwd  # for the title
-        from helios.backend.process.snap_env import host_env, is_helios_snap
-
-        if is_helios_snap():
-            clean_env = host_env()
-            shell = clean_env.get("SHELL") or "/bin/bash"
-            envv = [f"{key}={value}" for key, value in clean_env.items()]
-            # VTE merges envv onto the parent environment unless told not to.
-            spawn_flags = GLib.SpawnFlags.DEFAULT | getattr(
-                self._vte, "SPAWN_NO_PARENT_ENVV", 0
-            )
-        else:
-            shell = os.environ.get("SHELL") or "/bin/bash"
-            envv = []
-            spawn_flags = GLib.SpawnFlags.DEFAULT
+        shell = [env.get("SHELL") or ("/bin/zsh" if MAC else "/bin/bash")]
+        if MAC:
+            shell.append("-l")  # as Terminal does: Homebrew's PATH is set at login
+        envv = [f"{key}={value}" for key, value in env.items() if key != "TERM"]  # VTE sets its own
+        # VTE merges envv onto the parent environment unless told not to.
+        spawn_flags = GLib.SpawnFlags.DEFAULT | getattr(
+            self._vte, "SPAWN_NO_PARENT_ENVV", 0
+        )
 
         def spawned(_term, pid, error, *_args) -> None:
             if error is None and command:
@@ -127,7 +144,7 @@ class TerminalPane(Gtk.Box):
         # cancellable, callback): the introspected docstring omits setup data,
         # but PyGObject rejects the call without it (measured, VTE 0.84).
         term.spawn_async(
-            self._vte.PtyFlags.DEFAULT, cwd, [shell], envv,
+            self._vte.PtyFlags.DEFAULT, cwd, shell, envv,
             spawn_flags, None, None, -1, None, spawned,
         )
         term.connect("child-exited", lambda t, _status: self._close_tab(t))

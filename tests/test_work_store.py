@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -2817,7 +2818,7 @@ def test_artifacts_are_content_addressed_immutable_and_private(store):
     assert same == first
     assert first.artifact_id.startswith("sha256:")
     assert first.path.read_bytes() == b"test output"
-    assert first.path.stat().st_mode & 0o777 == 0o600
+    assert os.name == "nt" or first.path.stat().st_mode & 0o777 == 0o600
     assert store.list_artifacts(work.work_id) == [first]
     with pytest.raises(WorkStoreError, match="different metadata"):
         store.publish_artifact(

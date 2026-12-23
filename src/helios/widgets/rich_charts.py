@@ -21,6 +21,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Adw, Gtk, Pango, PangoCairo  # noqa: E402
 
 from helios.backend.rich_chat import ChartBlock, MermaidDiagram, MermaidNode  # noqa: E402
+from helios.desktop import TEXT_FONT  # noqa: E402
 from helios.widgets._clipboard import copy_text_with_feedback  # noqa: E402
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import BASE_MS, SLOW_MS  # noqa: E402
@@ -167,7 +168,7 @@ def _pango_layout(
 ) -> Pango.Layout:
     layout = PangoCairo.create_layout(cr)
     desc = Pango.FontDescription.from_string(
-        f"Sans {'Bold ' if bold else ''}{size_pt:.1f}"
+        f"{TEXT_FONT} {'Bold ' if bold else ''}{size_pt:.1f}"
     )
     layout.set_font_description(desc)
     layout.set_alignment(align)

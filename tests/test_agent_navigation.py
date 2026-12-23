@@ -14,6 +14,7 @@ from helios.backend import (
     os_navigator,
     ui_state,
 )
+from helios.desktop import MAC, WINDOWS
 
 
 def test_browser_tools_advertise_full_navigation_and_os_contract() -> None:
@@ -50,8 +51,12 @@ def test_browser_tools_advertise_full_navigation_and_os_contract() -> None:
         "desktop_open_app",
         "desktop_screenshot",
     }
+    if MAC or WINDOWS:  # Helios drives other apps on Linux only
+        expected = {name for name in expected if not name.startswith("desktop_")}
+        assert not any(name.startswith("desktop_") for name in browser_tools.TOOL_NAMES)
+        assert "desktop_*" not in browser_tools.INSTRUCTIONS
     assert expected <= browser_tools.TOOL_NAMES
-    assert browser_tools.READ_ONLY_TOOLS <= browser_tools.TOOL_NAMES
+    assert browser_tools.READ_ONLY_TOOLS & expected <= browser_tools.TOOL_NAMES
 
 
 def test_browser_tools_unregister_scope_evicts_tokens() -> None:

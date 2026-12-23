@@ -461,16 +461,17 @@ class ChangesPane(Gtk.Box):
     def _on_create_pr(self, *_) -> None:
         if self._snapshot is None:
             return
-        from shlex import quote
-
         from helios.backend.claude_env import _launch_in_terminal
+        from helios.desktop import PAUSE, WINDOWS, command_line, in_turn
 
         try:
             command = git_review.pr_command(self._snapshot.root)
         except ChangesError as exc:
             self._status.set_label(display_text(str(exc)))
             return
-        inner = f"cd {quote(self._snapshot.root)} && {command}; echo; read -rp 'Press Enter to close…'"
+        # Only cmd's own "cd /d" changes drives, and it is no program to "call".
+        go = f'cd /d "{self._snapshot.root}"' if WINDOWS else command_line("cd", self._snapshot.root)
+        inner = in_turn(f"{go} && {command}", PAUSE)
         ok, message = _launch_in_terminal(inner, "pull request")
         self._status.set_label(message)
 

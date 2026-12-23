@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("gi")
 
 from helios import main_window as mw  # noqa: E402
-from helios.backend import model_catalog  # noqa: E402
+from helios.backend import claude_binary, model_catalog  # noqa: E402
 from helios.backend.session_router import ChatTarget  # noqa: E402
 from helios.main_window import MainWindow  # noqa: E402
 
@@ -296,6 +296,22 @@ def test_chatgpt_fallback_rows_are_not_published_by_catalog_worker(monkeypatch, 
     callback(*args)
 
     assert delivered == [([claude.id], False, ("default",))]
+
+
+def test_without_claude_nothing_is_said_about_what_it_cannot_do(monkeypatch, isolated_worker_catalogs):
+    def missing():
+        raise claude_binary.ClaudeBinaryNotFound
+
+    later: list[object] = []
+    monkeypatch.setattr(claude_binary, "find_claude_binary", missing)
+    monkeypatch.setattr(model_catalog, "openai_entries", lambda **_kwargs: ([], "test-empty"))
+    monkeypatch.setattr(mw.threading, "Thread", lambda *, target, **_kwargs: types.SimpleNamespace(start=target))
+    monkeypatch.setattr(mw.GLib, "idle_add", lambda callback, *_args: later.append(callback))
+
+    MainWindow._refresh_model_catalog(types.SimpleNamespace(
+        _catalog_refresh_running=False, _report_cli_degradation="a notice", _apply_model_catalog="the models"))
+
+    assert later == ["the models"]
 
 
 def test_non_authoritative_fallback_cannot_enable_or_authorize_gpt():

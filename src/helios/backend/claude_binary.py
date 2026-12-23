@@ -23,12 +23,25 @@ skew between installs is visible instead of silent.
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from helios.backend.process.env_scrub import scrubbed_child_env
+from helios.desktop import MAC, WINDOWS
+
+
+_NAME = "claude.exe" if WINDOWS else "claude"
+_BUILD = ("darwin" if MAC else "win32" if WINDOWS else "linux") + (
+    "-arm64" if platform.machine().lower() in ("arm64", "aarch64") else "-x64"
+)
+_JETBRAINS = (
+    "Library/Application Support/JetBrains" if MAC
+    else "AppData/Roaming/JetBrains" if WINDOWS
+    else ".local/share/JetBrains"
+)
 
 
 class ClaudeBinaryNotFound(RuntimeError):
@@ -61,7 +74,7 @@ def find_claude_binary() -> ClaudeBinary:
 
     # 3. ~/.local/bin/claude — present but not on PATH in GUI sessions.
     #    `_is_runnable` follows the symlink, so a dangling link is skipped.
-    local_bin = Path.home() / ".local" / "bin" / "claude"
+    local_bin = Path.home() / ".local" / "bin" / _NAME
     if _is_runnable(local_bin):
         return ClaudeBinary(path=local_bin.resolve(), source="local-bin")
 
@@ -78,18 +91,18 @@ def find_claude_binary() -> ClaudeBinary:
 
     # 5. VSCode extension bundle
     vscode_dirs = sorted(
-        Path.home().glob(".vscode*/extensions/anthropic.claude-code-*-linux-x64"),
+        Path.home().glob(".vscode*/extensions/anthropic.claude-code-*-" + _BUILD),
         key=lambda p: _version_key(p.name),
         reverse=True,
     )
     for d in vscode_dirs:
-        cand = d / "resources" / "native-binary" / "claude"
+        cand = d / "resources" / "native-binary" / _NAME
         if _is_runnable(cand):
             return ClaudeBinary(path=cand, source="vscode-ext")
 
     # 6. JetBrains plugin bundle (best-effort path; structure may vary)
     jb_dirs = sorted(
-        Path.home().glob(".local/share/JetBrains/*/claude-code/*linux-x64/resources/native-binary/claude"),
+        Path.home().glob(f"{_JETBRAINS}/*/claude-code/*{_BUILD}/resources/native-binary/{_NAME}"),
         reverse=True,
     )
     for cand in jb_dirs:
@@ -97,8 +110,8 @@ def find_claude_binary() -> ClaudeBinary:
             return ClaudeBinary(path=cand, source="jetbrains-plugin")
 
     raise ClaudeBinaryNotFound(
-        "Could not find a working `claude` binary. Set $HELIOS_CLAUDE_BINARY "
-        "or fix your `claude` install."
+        "Could not find a working `claude` binary. Install Claude Code, "
+        "or set $HELIOS_CLAUDE_BINARY."
     )
 
 

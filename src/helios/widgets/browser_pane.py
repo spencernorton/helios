@@ -37,10 +37,17 @@ from helios.backend.browser_target import (  # noqa: E402
 )
 from helios.backend.media import media_path  # noqa: E402
 from helios.backend.transcript import ImageRef  # noqa: E402
+from helios.desktop import MAC, WINDOWS, keys, opened_path  # noqa: E402
 from helios.log import get_logger  # noqa: E402
+from helios.webkit import load as _load_webkit  # noqa: E402
 
 _log = get_logger("browser")
 
+MISSING_ENGINE = (
+    "The browser pane needs Microsoft's WebView2 Runtime. Install it and restart Helios." if WINDOWS
+    else "The browser pane could not start." if MAC
+    else "The browser pane needs gir1.2-webkit-6.0. Install it and restart Helios."
+)
 ALLOWED_HOSTS_KEY = "browser_allowed_hosts"
 _LOAD_TIMEOUT_MS = 20_000
 # Below the MCP server's own timeout, so a wedged page still gets an answer.
@@ -150,7 +157,7 @@ def _phantom_enabled() -> bool:
 def _serve_project_file(request) -> None:
     """``helios-file://<root>/<path>``: only files still inside that root.
 
-    The check runs on the file actually opened (its /proc/self/fd link), so a
+    The check runs on the file actually opened, not on the path asked for, so a
     symlink swapped between check and open cannot point it elsewhere. A root
     is served only to the tab showing it: another chat's page that learned the
     key cannot frame or script that project's files.
@@ -162,9 +169,13 @@ def _serve_project_file(request) -> None:
     try:
         if root is None or view is None or urlsplit(view.get_uri() or "").hostname != key:
             raise PermissionError("not this tab's project")
-        fd = os.open(os.path.join(root, unquote(request.get_path()).lstrip("/")),
-                     os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
-        real = os.readlink(f"/proc/self/fd/{fd}")
+        name = unquote(request.get_path()).lstrip("/")
+        if WINDOWS and ("\\" in name or ":" in name):
+            raise PermissionError("not a name in the project")  # another drive or computer
+        fd = os.open(os.path.join(root, name),
+                     os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+        real = opened_path(fd)
         if not browser_target.within(real, root) or not stat.S_ISREG(os.fstat(fd).st_mode):
             raise PermissionError("outside the project")
         with os.fdopen(fd, "rb") as handle:
@@ -186,7 +197,7 @@ def _serve_project_file(request) -> None:
 def _mime(path: str, data: bytes) -> str:
     """WebKit refuses to show octet-stream, which is what logs, READMEs and
     most source files guess as; readable text is shown as text."""
-    guess = mimetypes.guess_type(path)[0] or ""
+    guess = _TYPES.guess_type(path)[0] or ""
     if guess.startswith(("text/", "image/", "audio/", "video/", "font/")) or guess in _SHOWN_TYPES:
         return guess
     head = data[:8192]
@@ -199,6 +210,9 @@ def _mime(path: str, data: bytes) -> str:
         return "text/plain; charset=utf-8"
     return guess or "application/octet-stream"
 
+
+# On a Mac and on Windows, other programs can change what the shared table says.
+_TYPES = mimetypes.MimeTypes() if MAC or WINDOWS else mimetypes
 
 _SHOWN_TYPES = frozenset({
     "application/pdf", "application/json", "application/xml", "application/javascript",
@@ -226,15 +240,6 @@ def _bounded_png(png: bytes) -> bytes:
                                    GdkPixbuf.InterpType.BILINEAR)
         png = image.save_to_bufferv("png", [], [])[1]
     return png
-
-
-def _load_webkit():
-    try:
-        gi.require_version("WebKit", "6.0")
-        from gi.repository import WebKit
-    except (ImportError, ValueError):
-        return None
-    return WebKit
 
 
 class _BrowserEngine:
@@ -536,7 +541,7 @@ class BrowserPane(Gtk.Box):
             page = Adw.StatusPage(
                 icon_name="web-browser-symbolic",
                 title="Browser unavailable",
-                description="Install gir1.2-webkit-6.0 and restart Helios.",
+                description=MISSING_ENGINE,
             )
             page.set_vexpand(True)
             self.append(page)
@@ -558,7 +563,7 @@ class BrowserPane(Gtk.Box):
         self._button(bar, "tab-new-symbolic", "New tab", self._new_blank_tab)
         self._button(bar, "camera-photo-symbolic", "Add a screenshot of this page to the chat", self._attach_snapshot)
         self._external = self._button(bar, "external-link-symbolic", "Open in your browser", self._open_external)
-        self._button(bar, "window-close-symbolic", "Hide browser (Ctrl+Shift+B)", on_close)
+        self._button(bar, "window-close-symbolic", f"Hide browser ({keys('Ctrl+Shift+B')})", on_close)
         self.append(bar)
 
         self._banner = Adw.Banner(button_label="Retry")
@@ -617,7 +622,10 @@ class BrowserPane(Gtk.Box):
         self._agent_pause_btn.connect("toggled", self._on_agent_pause_toggled)
         self._agent_hud.append(self._agent_pause_btn)
 
-        self._view_overlay.add_overlay(self._agent_hud)
+        if MAC or WINDOWS:
+            self.append(self._agent_hud)  # GTK cannot draw above a native web view
+        else:
+            self._view_overlay.add_overlay(self._agent_hud)
         self.append(self._view_overlay)
         self._sync_toolbar()
 
@@ -717,7 +725,7 @@ class BrowserPane(Gtk.Box):
     def handle_call(self, tool: str, args: dict, reply: Reply) -> None:
         """One agent tool call. Always replies exactly once."""
         if not self.available:
-            _once(reply)({"ok": False, "error": "The Helios browser pane needs gir1.2-webkit-6.0."})
+            _once(reply)({"ok": False, "error": MISSING_ENGINE})
             return
         if self._agent_paused and tool not in {"browser_tabs", "browser_read", "browser_console", "browser_network"}:
             _once(reply)({"ok": False, "error": "Agent browser control is paused by the user. Resume in the browser pane HUD to continue."})
@@ -1232,7 +1240,7 @@ class BrowserPane(Gtk.Box):
             heading = f"Let {agent} {verb} {scope}?"
             body = ("It can load this site and see its text and screenshots, including "
                     "anything you are signed in to in the Helios browser.")
-        elif scope.startswith("/"):
+        elif os.path.isabs(scope):
             heading = f"Let {agent} {verb} {'files in another folder' if os.path.isdir(scope) else 'a file outside its folder'}?"
             body = scope
         else:

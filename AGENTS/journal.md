@@ -1,5 +1,33 @@
 # Helios — Session Journal
 
+## 2026-12-22 — Helios for macOS and Windows
+
+- Run the same program on every system. GTK 4 and libadwaita exist for both, so there is one window, one set of drivers and one stylesheet, and a design change reaches all of them. What differs is in few places: `desktop.py`, `mac.py` and `windows.py` for the window, `backend/process/host.py` for processes, `_windows.py` for what Python lacks there.
+- Give each its own manners. The Mac has its window buttons, its menu bar, ⌘ shortcuts and a sidebar that lets a little of the desktop through. *Translucent* moves that behind the conversation, as on Linux. Windows has its buttons and its text. Both follow the system's colours and text size.
+- Show web pages with the system's engine: WKWebView on the Mac, WebView2 on Windows. `webkit.py` keeps the small part of WebKitGTK that Helios uses, so the browser pane, the previews and the agents' browser tools are the same code everywhere.
+- Hold an agent and everything it started together. Linux and macOS have sessions and process groups, Windows has job objects. A process is known by its number and its start, on every system: numbers come back, and on a Mac 1 is the system itself.
+- Never ask Windows about a file on another computer because a page or an agent named it. The question alone signs the person in there.
+- Take `@C:\…` for what it is. A quoted reference lost its backslashes, and the space that keeps an agent from attaching files was only put before paths with a `/`.
+- Start the program behind an npm command, not its `.cmd` file. `cmd.exe` reads the arguments a second time: it drops everything after a line break and runs what follows an `&`. A file Helios cannot read gets no such text. Windows also has no `exec`, so the estate proxy stays and ends with its server.
+- Let Claude end its turn by itself when someone presses *Stop*, on Windows too, because that is when it saves the answer so far. There is no SIGINT there, so Helios sends Claude's own interrupt message and closes its input.
+- Answer macOS when it asks to quit. GTK does not, and macOS then cancels the logout.
+- Close a page the moment its tab closes. Its signals were connected to itself, so it played and computed on until Python next looked for cycles.
+- Expect C on Windows to end the app without a word when it gets a date format or a file number it does not know. `%-d` in three date labels did that to every session with a dated message. `_windows.py` turns such a call into an error, as on Linux.
+- Name the fonts on Windows. What Pango calls *monospace* there is Courier New, and *Sans* is Tahoma.
+- Show notifications on Windows through Windows itself. GLib shows them too, but a click on one of its own does nothing, so *Claude finished* would not lead to the session.
+- Open the session when someone clicks *Claude finished*, on Linux too. The call had a name that Python does not know, and the error was swallowed, so the click only brought the window.
+- Give Windows' message bus five seconds. All GTK programs of a person share one there, and when another of them started it with a different home folder, GLib waits for an answer for ever. Helios then opens without it and does not notice a second start.
+- Name Helios's own icons `helios-…`. GTK prefers a coloured icon of the system's theme over an app's own with the same name, on Linux too.
+- Package both with PyInstaller: a disk image for Apple silicon, an installer for one person on Windows. Neither is signed yet.
+- Test the installed apps on clean machines. `tests/smoke_native.py` opens them the way a new owner does, then runs each check in an app of its own: an agent turn with a stand-in, the browser pane, real clicks and keys, the folder picker, a notification. Its pictures are attached to every run.
+- Give simulated input on a Mac what real input has: a pointer that moves before it clicks, and keys at different times. GTK takes a click at the place the pointer was last, and tells keys apart by the millisecond, so *tree* typed at once arrived as *tttt*.
+- Say nothing at the start when Claude Code is not installed, on Linux too. Helios listed what the missing program *cannot do*, which is the first thing someone reads on a new computer. The message on sending now names the remedy.
+- Checked live on a Mac, without a window: Kimi Code 2.7.2 and Muse Code 1.4.6 each answered through Helios's driver, and a stopped answer of Kimi's ended at once and left no process.
+- Release all four together. One tag builds Debian, Snap, macOS and Windows, and publishes nothing if one of them fails.
+- Start a job again that never got a machine. GitHub is short of Macs and gives up after 15 minutes, so a release would often have waited for a person. A job that had a machine and failed stays failed.
+- Call only one job *tests*. `main` requires the check of that name, and GitHub takes any job called so for it: a Windows run could stand in for the tests on Linux, and a missing Mac could hold up every merge.
+- Known gaps: no terminal inside the window on Windows, desktop control stays on Linux, and the installed apps do not update themselves.
+
 ## 2026-12-22 — Remove functions that nothing calls
 
 - Remove 17 functions and methods that no shipped code calls, found by searching the whole tree for each name and checked by hand. Names that are built at run time, such as the browser pane's `_tool_*` methods, were left alone.

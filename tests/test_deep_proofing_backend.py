@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sqlite3
 import stat
 from pathlib import Path
@@ -236,7 +237,7 @@ def test_v11_sqlite_migration_roundtrip_gemini_to_gpt_to_gemini_zero_duplicate_h
     try:
         backups = sorted((tmp_path / "state" / "backups").glob("work-pre-v11-*.db"))
         assert len(backups) == 1
-        assert stat.S_IMODE(backups[0].stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(backups[0].stat().st_mode) == 0o600
         with sqlite3.connect(db_path) as check_conn:
             assert check_conn.execute("PRAGMA user_version").fetchone()[0] == 13
             assert check_conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -496,7 +497,7 @@ def test_adversarial_capsule_forgery_secret_scrubbing_and_attachment_safety(
         codex_imgs = attachments.codex_inputs("", carryover=prep.carryover_images)
         local_imgs = [i for i in codex_imgs if i.get("type") == "localImage"]
         assert len(local_imgs) == 1
-        assert stat.S_IMODE(Path(local_imgs[0]["path"]).stat().st_mode) == 0o400
+        assert stat.S_IMODE(Path(local_imgs[0]["path"]).stat().st_mode) == (0o444 if os.name == "nt" else 0o400)
 
         claude_imgs = attachments.anthropic_blocks("", carryover=prep.carryover_images)
         assert any(i.get("type") == "image" for i in claude_imgs)

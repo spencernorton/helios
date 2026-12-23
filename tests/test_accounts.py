@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from helios.backend import accounts, google_env, model_catalog
+from helios.desktop import command_line, in_turn
 
 
 def _write_agy_token(home: Path, email: str) -> None:
@@ -32,9 +33,9 @@ def test_switch_signs_out_then_in_with_each_providers_own_cli(monkeypatch):
     monkeypatch.setattr(codex_env, "find_codex_binary", lambda: SimpleNamespace(path="/x/codex"))
     monkeypatch.setattr(muse_binary, "find_muse_binary", lambda: SimpleNamespace(path="/x/muse"))
     openai = accounts.terminal_command(model_catalog.PROVIDER_OPENAI, "switch")
-    assert openai.startswith("/x/codex logout; /x/codex login;")
+    assert openai.startswith(in_turn(command_line("/x/codex", "logout"), command_line("/x/codex", "login"), ""))
     muse = accounts.terminal_command(model_catalog.PROVIDER_MUSE, "sign-in")
-    assert muse.startswith("/x/muse login;")
+    assert muse.startswith(in_turn(command_line("/x/muse", "login"), ""))
 
 
 def test_openrouter_is_a_key_not_a_terminal_sign_in():

@@ -1,8 +1,16 @@
 # Helios contributor guidance
 
-Helios is a native GTK4/libadwaita Linux coding desktop. Follow CONTRIBUTING.md
+Helios is a native GTK4/libadwaita coding desktop. Follow CONTRIBUTING.md
 for development dependencies and the required backend, native GTK and installed
 package acceptance checks. Keep changes on a branch and preserve existing work.
+
+Helios ships in four versions from this one source: the Debian package, the Snap,
+the Mac app and the Windows app. Every build or design change goes to all four.
+Write it once, in the shared code; only what a system really does differently
+belongs in `desktop.py`, `mac.py`, `windows.py` and the modules they name. Before
+a merge, the macOS, Windows and Snap checks must pass along with `tests`, and a
+visible change needs a look at the pictures that the macOS and Windows checks
+attach. One `vX.Y.Z` tag publishes all four together, or nothing.
 
 Document shipped behaviour from the current source. Provider models, reasoning,
 permissions, native commands, quotas and image support differ; a roadmap or a

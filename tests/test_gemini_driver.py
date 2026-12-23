@@ -279,7 +279,7 @@ def test_gemini_driver_initial_state(tmp_path):
 def test_start_uses_persistent_agy_flags_and_sandbox(driver_factory):
     driver = driver_factory(ready=False)
     command = driver._test_process.command
-    assert command[0] == "/test-bin/agy"
+    assert command[0] == str(Path("/test-bin/agy"))
     assert command[command.index("--input-format") + 1] == "stream-json"
     assert command[command.index("--output-format") + 1] == "stream-json"
     assert command[command.index("--model") + 1] == MODEL

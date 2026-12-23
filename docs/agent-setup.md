@@ -38,6 +38,7 @@ installed version before expecting the current feature set.
 | Condition | Path |
 |---|---|
 | Ubuntu 26.04 on `amd64` | Procedure A — current GitHub release package, or the deliberately older stable APT channel |
+| macOS 15+ on Apple silicon, or Windows 11 | Not covered here; the user installs the disk image or installer as the [README](../README.md#install) describes |
 | Anything else (Ubuntu 24.04, other distributions, other architectures) | Procedure B — run from a source checkout |
 
 ```bash
@@ -223,7 +224,7 @@ How Helios finds `claude`. It never runs a bare `claude` through a shell. It res
 5. The newest `~/.vscode*/extensions/anthropic.claude-code-*-linux-x64/resources/native-binary/claude`.
 6. `~/.local/share/JetBrains/*/claude-code/*linux-x64/resources/native-binary/claude`.
 
-Otherwise `ClaudeBinaryNotFound`: `Could not find a working `claude` binary. Set $HELIOS_CLAUDE_BINARY or fix your `claude` install.` Settings shows `Not found — set $HELIOS_CLAUDE_BINARY` in the Claude binary row. The window still opens without a binary; the message appears as a toast on the first send.
+Otherwise `ClaudeBinaryNotFound`: `Could not find a working `claude` binary. Install Claude Code, or set $HELIOS_CLAUDE_BINARY.` Settings shows `Not found — set $HELIOS_CLAUDE_BINARY` in the Claude binary row. The window still opens without a binary; the message appears as a toast on the first send.
 
 Installing the CLI. Helios neither packages nor installs `claude`; on a fresh machine nothing below finds it. The commands here are Anthropic's, not Helios's — confirm them against the current Claude Code install page if they fail. Native installer (Anthropic's recommended path): run it as the person, not with `sudo` (the installer refuses `sudo`). It installs under `$HOME` with the launcher at `~/.local/bin/claude`, a symlink into `~/.local/share/claude/versions/` — search steps 3 and 4 above, so a `.desktop` launch finds it with no PATH work — and it auto-updates:
 
@@ -748,7 +749,7 @@ The interactive Claude session additionally receives `CLAUDE_CODE_ENABLE_TODO_TO
 |---|---|---|
 | `Unknown option --version` (or any flag), exit 1 | Helios registers no command-line options; GLib rejects unknown ones | Read the version as in 7.3. Launch with no arguments |
 | `GLib-GIO-CRITICAL **: ... This application can not open files.`, exit 1 | A positional argument was passed; the app has no file-open handler | Launch with no arguments; set the working directory with `default_cwd` |
-| Window opens; sending toasts `Could not find a working `claude` binary. Set $HELIOS_CLAUDE_BINARY or fix your `claude` install.` | No runnable `claude` in the six search locations; a desktop launch has a short `PATH` | Symlink the binary into `~/.local/bin/claude`, or set `HELIOS_CLAUDE_BINARY` on the `.desktop` `Exec` line (5.1). Startup never fails on this; only a send does |
+| Window opens; sending toasts `Could not find a working `claude` binary. Install Claude Code, or set $HELIOS_CLAUDE_BINARY.` | No runnable `claude` in the six search locations; a desktop launch has a short `PATH` | Symlink the binary into `~/.local/bin/claude`, or set `HELIOS_CLAUDE_BINARY` on the `.desktop` `Exec` line (5.1). Startup never fails on this; only a send does |
 | Toast `Claude's required process-family budget breaker is unavailable. Helios requires Claude Code 2.1.217+ with --max-budget-usd; ...` | Per-token billing applies and the CLI is older than 2.1.217 or lacks `--max-budget-usd` | Update Claude Code, or sign the person in to a claude.ai subscription (no cap, no floor) |
 | Toast `Claude CLI <version> cannot do: ...` once per run | `claude --help` lacks `--effort`, `--max-budget-usd` or `--forward-subagent-text`; or it has `--max-budget-usd` but is older than 2.1.217, which adds `budget enforcement across Claude's subagents (needs 2.1.217+)` | Update Claude Code; the log line `claude CLI <version>; degraded: ...` lists the same |
 | Every chat opens in `$HOME` although `default_cwd` is set; log warning `default cwd <path> is not a directory; ignoring` (or `default cwd <path> is unreachable: ...`) | The configured path does not exist, is not a directory, or its parent cannot be read; the heuristic in 6.3 then applies | Create the directory or fix the path in `ui-state.json` while Helios is closed |
