@@ -169,7 +169,6 @@ def test_spawn_sites_are_discovered():
         "backend/claude_env.py",
         "backend/claude_binary.py",
         "backend/model_catalog.py",
-        "widgets/mission_pane.py",
     ):
         assert expected in mods, f"{expected} not detected as a spawn site"
 
@@ -200,8 +199,8 @@ def test_every_spawn_call_applies_env_scrub_policy():
 
 def test_exec_only_codex_key_has_one_runtime_consumer():
     """CODEX_API_KEY may reach the real ``codex exec`` fallback and no other
-    runtime module. Native App Server/discovery and non-model tandem approval
-    must not grow an accidental keep exception."""
+    runtime module. Native App Server/discovery must not grow an accidental
+    keep exception."""
     consumers = []
     for py in _SRC.rglob("*.py"):
         if py.name == "env_scrub.py":

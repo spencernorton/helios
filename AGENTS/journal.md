@@ -1,5 +1,11 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Remove the Missions window
+
+- Remove the window for the missions of an external `tandem` program. Only its own notification opened it, and only the open window could send that notification, so nobody could get there any more.
+- Remove what belonged to it alone: the reader for the mission files, the notification kind, the styles, and the setting `notify_on_mission_gate`, which had already lost its switch in Settings. `HELIOS_TANDEM_BINARY` and `TANDEM_STATE_DIR` have no effect any more.
+- Withdraw a notification that an older version left behind at the next start, whatever kind it was. That already worked; a test covers it now.
+
 ## 2026-12-22 — Helios for macOS and Windows
 
 - Run the same program on every system. GTK 4 and libadwaita exist for both, so there is one window, one set of drivers and one stylesheet, and a design change reaches all of them. What differs is in few places: `desktop.py`, `mac.py` and `windows.py` for the window, `backend/process/host.py` for processes, `_windows.py` for what Python lacks there.

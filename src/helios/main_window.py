@@ -746,7 +746,7 @@ class MainWindow(
 
         # Right workspace drawer: Changes (git review), Terminal, Background.
         # Focused strictly on everyday developer/agent utility tools; the
-        # execution plan, missions and project memory open on demand.
+        # execution plan and project memory open on demand.
         self._right_stack = Adw.ViewStack()
         self._right_stack.set_vexpand(True)
         self._right_stack.add_titled_with_icon(
@@ -1014,12 +1014,6 @@ class MainWindow(
         focus_act = Gio.SimpleAction.new("focus-session", GLib.VariantType.new("s"))
         focus_act.connect("activate", self._on_focus_session_action)
         application.add_action(focus_act)
-
-        # Same pattern for the mission-gate notification's default action —
-        # bring the window forward and switch the right sidebar to Missions.
-        focus_missions_act = Gio.SimpleAction.new("focus-missions", None)
-        focus_missions_act.connect("activate", self._on_focus_missions_action)
-        application.add_action(focus_missions_act)
 
         # --- Keyboard shortcuts (win.* actions + app accelerators) ---
         self._install_shortcuts(application)

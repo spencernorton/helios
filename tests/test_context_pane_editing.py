@@ -1,9 +1,8 @@
 """Real-GTK contracts for ContextPane's editable CLAUDE.md/MEMORY.md and its
 memory-directory watcher (parity plan Phase 2C).
 
-Needs real GTK + a display like the other widget suites (test_mission_pane.py
-is the closest prior art: a pane owning a debounced Gio.FileMonitor), so this
-is skipped on the GTK-free CI image and any headless box.
+Needs real GTK + a display like the other widget suites, so this is skipped on
+the GTK-free CI image and any headless box.
 """
 
 from __future__ import annotations

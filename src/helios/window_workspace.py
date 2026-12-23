@@ -399,29 +399,6 @@ class WindowWorkspaceMixin:
 
             come_forward(self)
 
-    def _on_focus_missions_action(self, _action, _param) -> None:
-        self.present()
-        if getattr(self, "_destroyed", False):
-            return
-        from helios.widgets.mission_pane import MissionPane
-
-        pane = MissionPane()
-        dlg = Adw.Dialog(title="Missions", content_width=560, content_height=560)
-        toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(Adw.HeaderBar())
-        toolbar.set_content(pane)
-        dlg.set_child(toolbar)
-
-        def _on_closed(_dlg) -> None:
-            try:
-                pane.shutdown(join=False)
-            except Exception:
-                pass
-
-        dlg.connect("closed", _on_closed)
-        dlg.present(self)
-        pane.on_tab_visible()
-
     # --- desktop notifications lifecycle ---
 
     def _reconcile_startup_notifications(self) -> bool:
@@ -438,7 +415,7 @@ class WindowWorkspaceMixin:
             return False
         ledger.withdraw_all(app.withdraw_notification)
         try:
-            from helios.backend import mission_store, title_store
+            from helios.backend import title_store
 
             sids = set(title_store.store().keys())
             sessions = getattr(self, "_sessions", None)
@@ -447,16 +424,7 @@ class WindowWorkspaceMixin:
                     sid = getattr(sess, "session_id", "")
                     if sid:
                         sids.add(sid)
-            slugs: list[str] = []
-            try:
-                slugs = [m.slug for m in mission_store.load_missions()]
-            except Exception:
-                pass
-            ledger.sweep_legacy_once(
-                app.withdraw_notification,
-                session_ids=sids,
-                mission_slugs=slugs,
-            )
+            ledger.sweep_legacy_once(app.withdraw_notification, session_ids=sids)
         except Exception as exc:
             _log.debug("legacy notification sweep skipped: %s", exc)
         return False

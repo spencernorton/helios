@@ -21,7 +21,6 @@ LEGACY_SWEEP_SETTING = "notification_legacy_sweep_v1"
 
 KIND_FINISH = "finish"
 KIND_QUESTION = "question"
-KIND_MISSION_GATE = "mission_gate"
 
 
 def finish_id(session_id: str) -> str:
@@ -30,10 +29,6 @@ def finish_id(session_id: str) -> str:
 
 def question_id(session_id: str) -> str:
     return f"helios-question-{session_id}"
-
-
-def mission_gate_id(slug: str) -> str:
-    return f"helios-mission-gate-{slug}"
 
 
 def _read_entries(store: ui_state.UiStateStore) -> dict[str, dict[str, str]]:
@@ -149,17 +144,6 @@ class NotificationLedger:
             ids.append(question_id(session_id))
         return self.withdraw(withdraw_fn, ids)
 
-    def withdraw_for_mission(
-        self,
-        withdraw_fn: Callable[[str], Any],
-        slug: str,
-    ) -> list[str]:
-        if not slug:
-            return []
-        ids = self.active_ids(kinds=(KIND_MISSION_GATE,), target=slug)
-        ids.append(mission_gate_id(slug))
-        return self.withdraw(withdraw_fn, ids)
-
     def withdraw_all(
         self,
         withdraw_fn: Callable[[str], Any],
@@ -173,13 +157,12 @@ class NotificationLedger:
         withdraw_fn: Callable[[str], Any],
         *,
         session_ids: Iterable[str],
-        mission_slugs: Iterable[str] = (),
     ) -> list[str]:
         """One-time cleanup of untracked notifications left by earlier releases.
 
-        Earlier Helios releases sent `helios-finish-<sid>` and
-        `helios-mission-gate-<slug>` without ever withdrawing them, leaving
-        stale cards in the desktop notification tray that inflated dock badges.
+        Earlier Helios releases sent `helios-finish-<sid>` without ever
+        withdrawing it, leaving stale cards in the desktop notification tray
+        that inflated dock badges.
         Withdrawing an unknown ID is a silent no-op on org.gtk.Notifications.
         """
         store = self._state()
@@ -191,9 +174,6 @@ class NotificationLedger:
                 ids.append(finish_id(sid))
                 ids.append(question_id(sid))
                 ids.append(f"helios-review-{sid}")
-        for slug in mission_slugs:
-            if slug:
-                ids.append(mission_gate_id(slug))
         withdrawn = self.withdraw(withdraw_fn, ids)
         store.set(LEGACY_SWEEP_SETTING, True)
         return withdrawn

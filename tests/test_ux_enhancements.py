@@ -177,15 +177,11 @@ def test_header_handoff_uses_the_viewed_session() -> None:
     assert requested == [session]
 
 
-def test_main_window_does_not_mount_retired_right_panes() -> None:
+def test_main_window_mounts_only_the_everyday_right_panes() -> None:
     """The drawer holds Changes, Terminal and Background; the rest opens on demand."""
     from pathlib import Path
 
     src = Path(__file__).resolve().parent.parent / "src" / "helios" / "main_window.py"
     text = src.read_text(encoding="utf-8")
-    for retired in (
-        "self._missions = MissionPane()",
-        "self._context = ContextPane()",
-    ):
-        assert retired not in text, f"Retired pane should not be constructed in MainWindow: {retired}"
+    assert "self._context = ContextPane()" not in text, "Context opens on demand"
     assert 'self._right_pages = ("changes", "terminal", "background")' in text

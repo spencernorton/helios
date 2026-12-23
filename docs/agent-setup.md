@@ -20,7 +20,7 @@ installed version before expecting the current feature set.
 | Icons | `icons/hicolor/{16,24,32,48,64,128,256,512}x<N>/apps/dev.norvi.Helios.png` under `/usr/share` (APT) or `~/.local/share` (source) |
 | State directory | `~/.helios` by default, created on first use. `HELIOS_STATE_DIR` selects the app-owned state root; private directories and files use the permissions described below |
 | Files that honour `HELIOS_STATE_DIR` | App-owned settings, keys/catalogues, title/project caches, archives, backups, logs, media, browser state, managed worktrees, local title models, checkpoints, goals, provider mirrors and Work data |
-| Data outside that root | Native provider credential/history stores, Claude projects and memory, optional tandem state and `~/.cache/helios/titlegen/`; other explicit provider-home overrides also need separate handling |
+| Data outside that root | Native provider credential/history stores, Claude projects and memory, and `~/.cache/helios/titlegen/`; other explicit provider-home overrides also need separate handling |
 | Demo/test isolation | Use a disposable HOME and XDG directories, and review explicit provider-home overrides. `HELIOS_STATE_DIR` alone does not isolate provider histories or credentials |
 | Log file | `<state dir>/logs/helios.log`, rotating at 1,000,000 bytes with 3 backups (`helios.log.1`..`3`), directory 0700; the same lines also go to stderr |
 | Settings file | `~/.helios/ui-state.json` (flat JSON object, 0600, written atomically via `ui-state.json.tmp`) |
@@ -410,7 +410,6 @@ The file is written atomically (`ui-state.json.tmp` then rename) with `indent=2,
 | `ollama_url` | string | `"http://localhost:11434"` | `http://` or `https://` URL with a host, no credentials, query or fragment | Ollama server (or `/v1` OpenAI-compatible server) for titles |
 | `ollama_title_model` | string | `"qwen2.5-coder:14b"` | non-empty tag, at most 256 characters, no whitespace | Ollama model for titles |
 | `notify_on_finish` | boolean | `true` | `true`, `false` | Desktop notification when a background session finishes or asks a question |
-| `notify_on_mission_gate` | boolean | `true` | `true`, `false` | Notification when a mission in the optional Missions pane is gated |
 | `show_pool_sessions` | boolean | `false` | `true`, `false` | Show sessions from an optional shared session pool (`HELIOS_SESSION_POOL`); inert without one |
 | `openrouter_picker_models` | list of strings | `[]` | OpenRouter model ids | OpenRouter's list in the model picker. Empty or absent lists none up front; the catalog stays under *More* and in search |
 | `hidden_models` | list of strings | `[]` | model ids | Default picker models the user moved to *More*; also left out of the Settings default-model list unless selected |
@@ -654,7 +653,6 @@ Helios itself persists none of them.
 | `HELIOS_SESSION_POOL` | Optional read-only cross-machine session pool (default `$XDG_DATA_HOME/helios/session-pool`); inert unless the path exists and `show_pool_sessions` is `true` |
 | `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY` | Endpoint (default `http://127.0.0.1:9101`) and optional API key of the scratchpad service that *Hand off* can write to; used for nothing else |
 | `HELIOS_TITLE_API_KEY`, `HELIOS_TITLE_API_KEY_HEADER` | Optional API key and HTTP header name (default `Authorization` bearer; else e.g. `X-API-Key`) for authenticated local `/v1` title servers; may also be placed in `0600` `$HELIOS_STATE_DIR/title-auth.json` (`{"api_key": "...", "header": "..."}`) |
-| `HELIOS_TANDEM_BINARY`, `TANDEM_STATE_DIR` | Optional Missions-pane integration with an external engine; inert unless used |
 | `CLAUDE_HOME` | Claude Code's home (default `~/.claude`); read once at import |
 | `XDG_DATA_HOME` | Parent of the `helios/` snapshot files (default `~/.local/share`) |
 | `XDG_CONFIG_HOME` | Parent of the optional `helios/system-prompt.d/` directory (default `~/.config`): every `*.md` file there, in name order, is appended to the instructions of every Claude, GPT and OpenRouter session; refreshed dynamically when preparing prompts |
@@ -687,7 +685,7 @@ Helios itself persists none of them.
 | `estate-mcp.json` | R (optional) | Extra MCP servers for supported Codex/OpenRouter/Kimi sessions; absent means none. Optional, inert unless configured |
 | `project-perms.json` | R (legacy) | Retired per-directory map; never written. Do not create |
 
-Elsewhere: `$XDG_DATA_HOME/helios/tool_snapshot.json` and `codex_mcp_snapshot.json` (default `~/.local/share/helios/`; the last Claude session's tool list and the last Codex MCP inventory, shown in Settings → Tools), `~/.cache/helios/titlegen/` (working directory for `claude`-backed title generation, excluded from project discovery), and `~/.tandem` (read-only, optional Missions pane; absent means no missions).
+Elsewhere: `$XDG_DATA_HOME/helios/tool_snapshot.json` and `codex_mcp_snapshot.json` (default `~/.local/share/helios/`; the last Claude session's tool list and the last Codex MCP inventory, shown in Settings → Tools), and `~/.cache/helios/titlegen/` (working directory for `claude`-backed title generation, excluded from project discovery).
 
 ### 9.2 Under `~/.claude` (`$CLAUDE_HOME`, default `~/.claude`)
 
@@ -727,7 +725,7 @@ Network activity depends on the active provider, catalogue/account checks, brows
 
 Every CLI child (Claude session, title generation, archival, `claude auth status`, `claude mcp list`, Codex App Server, `codex login status`, OpenRouter Bash tool) gets a copy of Helios's environment (restored to the host environment first when launched from the classic Snap) with:
 
-1. `HELIOS_INTERNAL_ENV` removed: `HELIOS_DEBUG`, `HELIOS_LOG_LEVEL`, `HELIOS_CLAUDE_BINARY`, `HELIOS_CODEX_BINARY`, `HELIOS_CODEX_TRANSPORT`, `HELIOS_TANDEM_BINARY`, `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY`, `HELIOS_TITLE_API_KEY` and `HELIOS_TITLE_API_KEY_HEADER` (full list in `src/helios/backend/process/env_scrub.py`). `GPG_AGENT_INFO` is dropped. `HELIOS_STATE_DIR` and `HELIOS_SESSION_POOL` pass through.
+1. `HELIOS_INTERNAL_ENV` removed: `HELIOS_DEBUG`, `HELIOS_LOG_LEVEL`, `HELIOS_CLAUDE_BINARY`, `HELIOS_CODEX_BINARY`, `HELIOS_CODEX_TRANSPORT`, `HELIOS_SCRATCHPAD_URL`, `HELIOS_SCRATCHPAD_KEY`, `HELIOS_TITLE_API_KEY` and `HELIOS_TITLE_API_KEY_HEADER` (full list in `src/helios/backend/process/env_scrub.py`). `GPG_AGENT_INFO` is dropped. `HELIOS_STATE_DIR` and `HELIOS_SESSION_POOL` pass through.
 2. Every variable whose upper-cased name contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `_PASS`, `CREDENTIAL`, `APIKEY`, `_KEY`, `_PWD`, `_PAT`, `JWT`, `AUTH_CONFIG`, `ASKPASS` or `KEYRING` removed unless it is in that spawn's keep set. Benign names such as `TOKENIZERS_PARALLELISM` are dropped too; names without a marker (for example `DATABASE_URL`) survive.
 3. `SSH_AUTH_SOCK` always kept (`POLICY_KEEP`), so agents can `ssh` and push as the person.
 4. The desktop display blocked: `DISPLAY`, `XAUTHORITY` and `WAYLAND_SOCKET` removed and `WAYLAND_DISPLAY` set to `helios-no-desktop`, a socket that does not exist. A window that an agent's build, test or preview opens then fails to find a display instead of appearing on the desktop; removing `WAYLAND_DISPLAY` alone would not do this, because libwayland falls back to `wayland-0`. Headless displays (`xvfb-run`, a headless compositor) still work. Launches through the session bus or `systemd-run --user` are not covered. Only the sign-in terminal keeps the display.
