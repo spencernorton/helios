@@ -75,6 +75,15 @@ def test_skips_recent_and_live_sessions(monkeypatch, tmp_path):
     assert path.exists()
 
 
+def test_automatic_archival_writes_no_summary(monkeypatch, tmp_path):
+    _redirect(monkeypatch, tmp_path)
+    now, path = _session(tmp_path)
+    report = session_archiver.archive_old_sessions(now=now)
+    assert len(report.archived) == 1
+    assert report.archived[0].memory_path is None
+    assert not path.exists()
+
+
 def test_no_memory_written_when_summary_empty(monkeypatch, tmp_path):
     _redirect(monkeypatch, tmp_path)
     now, path = _session(tmp_path)
@@ -82,80 +91,3 @@ def test_no_memory_written_when_summary_empty(monkeypatch, tmp_path):
     assert len(report.archived) == 1
     assert report.archived[0].memory_path is None
     assert not path.exists()
-
-
-def test_automatic_archival_never_starts_hidden_cloud_summary(
-    monkeypatch, tmp_path
-):
-    _redirect(monkeypatch, tmp_path)
-    now, path = _session(tmp_path)
-    monkeypatch.setattr(
-        session_archiver,
-        "summarize_with_haiku",
-        lambda _session: (_ for _ in ()).throw(
-            AssertionError("automatic archive called Claude")
-        ),
-    )
-
-    report = session_archiver.archive_old_sessions(now=now)
-
-    assert len(report.archived) == 1
-    assert report.archived[0].memory_path is None
-    assert not path.exists()
-
-
-def _capture_summary_argv(monkeypatch, tmp_path):
-    """Run summarize_with_haiku against a stub subprocess and return its argv."""
-
-    seen: list[list[str]] = []
-
-    class _Proc:
-        returncode = 0
-        stdout = "durable note"
-        stderr = ""
-
-    monkeypatch.setattr(
-        session_archiver, "find_claude_binary", lambda: type("B", (), {"path": "/c"})()
-    )
-    monkeypatch.setattr(session_archiver, "supports_max_budget_usd_flag", lambda: True)
-    monkeypatch.setattr(
-        session_archiver.subprocess,
-        "run",
-        lambda argv, **kw: (seen.append(list(argv)), _Proc())[1],
-    )
-    _redirect(monkeypatch, tmp_path)
-    _now, path = _session(tmp_path)
-    session = P.Session(
-        project=None, session_id="sid12345", path=path, mtime=0.0, size=path.stat().st_size
-    )
-    assert session_archiver.summarize_with_haiku(session) == "durable note"
-    return seen[0]
-
-
-def test_summary_spawn_carries_no_user_context(monkeypatch, tmp_path):
-    """The transcript tail is untrusted text and naming what it contains needs
-    no CLAUDE.md, no memory index and no MCP servers. Measured on the workstation
-    2026-08-05: 34,377 prompt tokens before, 23,965 after."""
-
-    argv = _capture_summary_argv(monkeypatch, tmp_path)
-
-    assert "--strict-mcp-config" in argv
-    assert argv[argv.index("--mcp-config") + 1] == '{"mcpServers":{}}'
-    assert argv[argv.index("--setting-sources") + 1] == ""
-    # Still a no-tools, budget-capped, non-persisted call.
-    assert argv[argv.index("--allowed-tools") + 1] == ""
-    assert "--no-session-persistence" in argv
-
-
-def test_summary_prompt_survives_the_variadic_options(monkeypatch, tmp_path):
-    """`--mcp-config` and `--allowed-tools` are variadic: if either is the last
-    option before the positional prompt, the CLI eats the prompt as another
-    value and the model summarises nothing. Only the exit code would look
-    fine, so pin the ordering."""
-
-    argv = _capture_summary_argv(monkeypatch, tmp_path)
-
-    assert argv[-1].startswith("You are reviewing an old coding-assistant session")
-    for variadic in ("--mcp-config", "--allowed-tools"):
-        follower = argv[argv.index(variadic) + 2]
-        assert follower.startswith("--"), f"{variadic} value must be followed by a flag"

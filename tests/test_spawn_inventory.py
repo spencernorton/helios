@@ -169,7 +169,6 @@ def test_spawn_sites_are_discovered():
         "backend/claude_env.py",
         "backend/claude_binary.py",
         "backend/model_catalog.py",
-        "backend/session_archiver.py",
         "widgets/mission_pane.py",
     ):
         assert expected in mods, f"{expected} not detected as a spawn site"

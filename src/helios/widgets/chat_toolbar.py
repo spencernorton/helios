@@ -455,9 +455,6 @@ class ChatToolbar(Gtk.Box):
             self._refresh_permission_rows()
             self._refresh_execution_summary()
 
-    def get_model(self) -> str:
-        return self._model_alias
-
     def get_effort(self) -> str:
         """The committed level — which is not always where the handle is.
 

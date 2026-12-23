@@ -136,22 +136,6 @@ def _split_frontmatter(text: str) -> tuple[list[str] | None, str]:
     return fm_lines, "\n".join(body_lines)
 
 
-def parse_text(text: str) -> tuple[dict[str, Any], str]:
-    """Split a markdown-with-frontmatter blob into (frontmatter, body).
-
-    Returns `({}, text)` if the file has no frontmatter (i.e. doesn't begin
-    with a `---` line). The frontmatter parser is intentionally simple:
-    supports flat `key: value` pairs and one level of `metadata:` nesting
-    with `  key: value` indented children. That covers everything claude
-    writes; we don't pull in PyYAML. Anything beyond that slice is flagged
-    by `_detect_lossy` and preserved verbatim through `MemoryFile.lossy`.
-    """
-    fm_lines, body = _split_frontmatter(text)
-    if fm_lines is None:
-        return {}, body
-    return _parse_frontmatter(fm_lines), body
-
-
 def _detect_lossy(fm_lines: list[str]) -> bool:
     """True when the frontmatter holds anything `_parse_frontmatter` would
     drop or misread on a dict round-trip: list items, nesting deeper than

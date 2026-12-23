@@ -300,18 +300,6 @@ class ConversationPermsStore:
             return canonical_workflow_mode(default)
         return settings.workflow_mode
 
-    def provider_for_session(self, native_session_id: str) -> str:
-        """Recover a provider when exactly one namespace owns ``session_id``.
-
-        The normal routing index is a separate atomic file.  This reverse
-        lookup gives it a durable recovery source if that write failed while
-        this conversation record succeeded.  An actual cross-provider id
-        collision is intentionally ambiguous and returns an empty string.
-        """
-
-        matches = self.providers_for_session(native_session_id)
-        return next(iter(matches)) if len(matches) == 1 else ""
-
     def providers_for_session(self, native_session_id: str) -> frozenset[str]:
         """Return every provider namespace claiming ``native_session_id``."""
 

@@ -83,9 +83,6 @@ class DriverManager:
     def bind_current(self, driver: Driver | None) -> None:
         self.current = driver
 
-    def unbind_current(self) -> None:
-        self.current = None
-
     def add_starting(self, driver: Driver, handlers: list[int]) -> None:
         self.current = driver
         self.starting = driver

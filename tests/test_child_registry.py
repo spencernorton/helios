@@ -29,7 +29,6 @@ from helios.backend.process.child_registry import (
     reap_process_trees,
     register_child,
     signal_process_tree,
-    unregister_child,
     unregister_if_dead,
     wake_if_stopped,
 )
@@ -100,7 +99,7 @@ def test_register_ignores_fake_or_non_child_pids(tmp_path):
     assert not reg.exists()
 
 
-def test_register_and_unregister_real_child_sets_0600_mode(tmp_path):
+def test_register_real_child_sets_0600_mode(tmp_path):
     reg = tmp_path / "live-children.json"
     proc, _ = _spawn_sleeper()
     try:
@@ -114,10 +113,6 @@ def test_register_and_unregister_real_child_sets_0600_mode(tmp_path):
         assert len(data["children"]) == 1
         assert data["children"][0]["child_pid"] == proc.pid
         assert data["children"][0]["own_group"] is True
-
-        unregister_child(proc.pid, start_ticks=ident.start_ticks, registry_path=reg)
-        data = json.loads(reg.read_text(encoding="utf-8"))
-        assert data["children"] == []
     finally:
         _cleanup_proc(proc)
 

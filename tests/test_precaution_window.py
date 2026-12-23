@@ -423,13 +423,9 @@ def test_a_later_turn_resolves_the_card():
     assert win._misalignment_card is None
 
 
-@pytest.mark.parametrize(
-    "recover",
-    ["_return_native_pending_user", "_preserve_native_pending_user"],
-)
-def test_asynchronously_failed_continuation_never_becomes_a_draft(monkeypatch, recover):
-    # turn/start returned "pending" and its future rejected later: every
-    # recovery path that hands a failed native prompt back must drop the steer.
+def test_asynchronously_failed_continuation_never_becomes_a_draft(monkeypatch):
+    # turn/start returned "pending" and its future rejected later: handing the
+    # failed native prompt back must drop the steer.
     block = _block(findings=True)
     drv = _Driver(block)
     win = _window(drv)
@@ -442,7 +438,7 @@ def test_asynchronously_failed_continuation_never_becomes_a_draft(monkeypatch, r
 
     # The stand-in window has no composer or draft-bucket plumbing: reaching
     # it would raise, so a clean False proves the text was discarded first.
-    assert getattr(MainWindow, recover)(win, drv) is False
+    assert MainWindow._return_native_pending_user(win, drv) is False
 
     assert win._native_pending_user == {}
     assert win._misalignment_continuations == {}

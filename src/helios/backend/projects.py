@@ -294,10 +294,6 @@ class Project:
         self.sessions = sessions
         return sessions
 
-    def invalidate_sessions(self) -> None:
-        """Drop the cached session list. Next `load_sessions()` re-reads disk."""
-        self.sessions = None
-
 
 def _cwd_from_transcript(path: Path) -> str:
     """Read the authoritative working directory from a transcript.

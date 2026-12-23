@@ -651,14 +651,6 @@ class SessionList(Gtk.Box):
             self._render(preserve_selection=True)
         return True
 
-    def clear_pending_session(self, session_id: str) -> bool:
-        """Drop one optimistic row (its session ended before landing)."""
-        if self._pending_sessions.pop(str(session_id or ""), None) is None:
-            return False
-        if not self._destroyed:
-            self._render(preserve_selection=True)
-        return True
-
     def set_live_session_ids(self, ids: set[str]) -> None:
         """Tell the list which session ids belong to drivers Helios itself is
         currently running, so dots flip to "active" without waiting for /proc
@@ -788,11 +780,6 @@ class SessionList(Gtk.Box):
         if pending is not None and getattr(pending, "path", None):
             return str(pending.path)
         return ""
-
-    def invalidate_session_project(self, session: Session) -> None:
-        """Drop the cached transcript list for one session's project, so the
-        next reload re-reads it from disk."""
-        session.project.invalidate_sessions()
 
     # ── Filter ───────────────────────────────────────────────────────
 

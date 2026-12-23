@@ -563,38 +563,6 @@ class UserMessageQueueMixin:
         self._execution_contribution_persistence_failed = False
         return True
 
-    def _finish_execution_from_result(self, result: object) -> bool:
-        payload = result if isinstance(result, dict) else {}
-        subtype = str(payload.get("subtype", "") or "").strip()
-        normalized = subtype.lower()
-        if normalized == "success":
-            status = "completed"
-        elif normalized in {"aborted", "interrupted", "cancelled", "canceled"}:
-            status = "aborted"
-        elif normalized in {"budgetlimited", "error_max_budget_usd"}:
-            status = "budgetLimited"
-        else:
-            status = "failed"
-        reason_code = {
-            "completed": "provider_result.success",
-            "aborted": "provider_result.aborted",
-            "budgetLimited": "provider_result.budget_limited",
-            "failed": "provider_result.failed",
-        }[status]
-        return self._finish_execution_with_evidence(
-            ExecutionTerminalEvidence(
-                evidence_type="provider_terminal",
-                status=status,
-                reason_code=reason_code,
-                provider_status=subtype or "unknown",
-                request_id=self.execution_attempt_id,
-                native_id=self._confirmed_execution_native_id(),
-                queue_disposition=(
-                    "restored" if status == "budgetLimited" else "released"
-                ),
-            )
-        )
-
     def _confirmed_execution_native_id(self) -> str:
         """Return only a provider identity that the UI already verified."""
 

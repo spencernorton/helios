@@ -18,6 +18,13 @@
 - Release all four together. One tag builds Debian, Snap, macOS and Windows, and publishes nothing if one of them fails.
 - Known gaps: no terminal inside the window on Windows, desktop control stays on Linux, and the installed apps do not update themselves.
 
+## 2026-12-22 — Remove functions that nothing calls
+
+- Remove 17 functions and methods that no shipped code calls, found by searching the whole tree for each name and checked by hand. Names that are built at run time, such as the browser pane's `_tool_*` methods, were left alone.
+- Remove the old Haiku session summary with them. Automatic archiving stopped using it, and nothing else ever passed it in. Archiving still accepts a summarizer from its caller.
+- Remove only tests of those functions. Functions that tests use to look at other behaviour stay.
+- No behaviour changes.
+
 ## 2026-12-22 — Show what an agent checked for a checklist item
 
 - Add `goal_report_check` to the tools that Helios gives every agent. The agent names one item of the user's checklist, what the check showed, and what it did and saw. The goal dialog shows that under the item, and the goal strip counts what waits for the user: *N to review*.
