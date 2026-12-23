@@ -5,8 +5,8 @@
 <h1 align="center">Helios</h1>
 
 <p align="center">
-  <strong>A native Linux desktop for AI coding agents.</strong><br>
-  A native Linux GUI for Claude Code, OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter, built with GTK4/libadwaita.
+  <strong>A native desktop for AI coding agents.</strong><br>
+  A native GUI for Claude Code, OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter on Linux, macOS and Windows, built with GTK4/libadwaita.
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@ spend controls, described in the [user guide](docs/user-guide.md#budgets).
 
 **Use the shortcuts you already know.** Type `/` for agent commands and,
 in Claude chats, discovered commands and skills; open the command palette
-with `Ctrl+Shift+P`. Helios follows your desktop's light/dark theme and accent
+with `Ctrl+Shift+P` (`⇧⌘P` on a Mac). Helios follows your desktop's light/dark theme and accent
 colour, with an optional translucent sidebar.
 
 <details>
@@ -90,6 +90,25 @@ package, install it with APT and start your first chat. Packages are built
 and tested on Ubuntu 26.04. The APT service currently supports amd64. Other
 distributions and architectures can use the source route.
 
+### macOS 15 or later (Apple silicon)
+
+Download `Helios-VERSION-arm64.dmg` from the
+[latest GitHub release](https://github.com/spencernorton/helios/releases/latest),
+open it and drag Helios to Applications. The app is not notarized by Apple, so
+macOS stops the first start: open System Settings → Privacy & Security and choose
+*Open Anyway*.
+
+### Windows 11
+
+Download `Helios-VERSION-x64-setup.exe` from the
+[latest GitHub release](https://github.com/spencernorton/helios/releases/latest)
+and run it. It installs for your account only and needs no administrator. It is
+not signed, so Windows asks first: choose *More info*, then *Run anyway*.
+
+On both systems, install a new version over the old one; settings and
+conversations stay. The [user guide](docs/user-guide.md#macos-and-windows) lists
+what differs from Linux.
+
 ### Other distributions — run from source
 
 Requirements: Python 3.11+, GTK 4.10+, libadwaita 1.5+, GtkSourceView 5 and
@@ -107,7 +126,7 @@ cd helios
 Install equivalent system packages on other distributions. Pillow is needed
 by the desktop-entry installer; desktop portal support enables screenshots.
 Check `python3 --version` before launching: the source launcher does not
-check the Python version. Helios has no macOS or Windows build.
+check the Python version.
 
 ### Ubuntu 26.04 — stable APT updates
 

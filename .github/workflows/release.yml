@@ -1,7 +1,8 @@
-# On a vX.Y.Z tag: run CI, build the .deb on Ubuntu 26.04 and the classic
-# core26 .snap, and publish a GitHub Release with both packages, the exact
-# tagged source (git archive) and SHA256SUMS.txt. No secrets beyond the job
-# token; GitHub-owned actions pinned by commit.
+# On a vX.Y.Z tag: run CI, then build all four versions and open each on a clean
+# machine: the .deb on Ubuntu 26.04, the classic core26 .snap, the Mac disk image
+# and the Windows installer. Only when all of them work, publish one GitHub Release
+# with the four, the exact tagged source (git archive) and SHA256SUMS.txt. No
+# secrets beyond the job token; GitHub-owned actions pinned by commit.
 name: Release
 on:
   push:
@@ -66,8 +67,18 @@ jobs:
     uses: ./.github/workflows/snap.yml
     permissions:
       contents: read
+  macos:
+    needs: checks
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+  windows:
+    needs: checks
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
   publish:
-    needs: [build, snap]
+    needs: [build, snap, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -80,25 +91,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Create release asset directory
-        run: mkdir -p release-assets snap-dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: helios-debian-candidate
-          path: release-assets
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: helios-snap-candidate
-          path: snap-dist
-      - name: Verify the exact Snap tested by cross-distro CI
+          pattern: helios-*-candidate
+          path: candidates
+      - name: Verify the exact packages tested above
         run: |
-          (cd snap-dist && sha256sum --check SHA256SUMS.txt)
-          expected="snap-dist/helios_${RELEASE_TAG#v}_amd64.snap"
-          test -f "$expected"
-          cp "$expected" release-assets/
+          mkdir release-assets
+          version=${RELEASE_TAG#v}
+          for package in "debian-candidate/helios_${version}_all.deb" "snap-candidate/helios_${version}_amd64.snap" \
+            "macos-candidate/Helios-$version-arm64.dmg" "windows-candidate/Helios-$version-x64-setup.exe"; do
+            (cd "candidates/helios-${package%/*}" && sha256sum --check SHA256SUMS.txt)
+            cp "candidates/helios-$package" release-assets/
+          done
       - name: Package the exact public source and checksum everything
         run: |
-          rm release-assets/SHA256SUMS.txt
           git archive --format=tar.gz --prefix=source/ HEAD > release-assets/source.tar.gz
           cd release-assets
           sha256sum -- * > SHA256SUMS.txt

@@ -8,8 +8,10 @@ the process is deliberately light — but a few things are fixed.
 Development happens in this repository. Pull requests target `main`; once
 CI passes and a maintainer has reviewed it, an accepted pull request is
 squash-merged, so it lands as one commit credited to you. A release is a
-`vX.Y.Z` tag on `main`: the Release workflow builds the `.deb` and publishes
-it with the tagged source, and [CHANGELOG.md](CHANGELOG.md) says what changed.
+`vX.Y.Z` tag on `main`: the Release workflow builds the `.deb`, the Snap, the
+Mac app and the Windows app, opens each on a clean machine, and publishes them
+together with the tagged source. If one of them fails, none is published.
+[CHANGELOG.md](CHANGELOG.md) says what changed.
 
 - Keep a pull request to one change, and rebase it onto `main` only.
 
@@ -121,8 +123,33 @@ libadwaita's portal lookups; drop it if it is absent. When the run is
 genuine, adding `-rs` to the `xvfb-run` command above lists no `gtk hidden`
 and no display-unavailable skips.
 
+### macOS and Windows
+
+The Mac and Windows apps are the same source, packaged by `packaging/helios.spec`.
+CI builds both, installs them on clean machines and uses them there
+(`tests/smoke_native.py`); the pictures it takes are attached to the run as
+`helios-pictures-<system>`. Look at them when your change is visible.
+
+To run from the checkout on a Mac:
+
+```bash
+brew install gtk4 libadwaita gtksourceview5 vte3 adwaita-icon-theme pygobject3 python@3.14
+"$(brew --prefix python@3.14)/bin/python3.14" -m venv --system-site-packages venv
+venv/bin/pip install pyobjc-framework-WebKit==13.1
+PYTHONPATH=src venv/bin/python -m helios
+```
+
+On Windows, install the packages that `.github/workflows/windows.yml` names in an
+[MSYS2](https://www.msys2.org) UCRT64 shell, then run `PYTHONPATH=src python -m helios`.
+
+`tests/smoke_native.py` moves the mouse, types and photographs the screen, so
+leave it to CI or a spare machine. The backend tests run on both systems as they
+do on Linux; on Windows add `PYTHONUTF8=1`.
+
 ### Rules
 
+- A change works on Linux, macOS and Windows. Ask `helios.desktop` which system it
+  is, and keep what differs in as few places as possible.
 - Modules under `src/helios/backend/` must not import `gi`, except the
   drivers in `src/helios/backend/process/` (`cli_driver.py`,
   `codex_driver.py`, `codex_app_driver.py`, `openrouter_driver.py`,

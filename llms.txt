@@ -1,10 +1,10 @@
 # Helios
 
-> A free, open-source GTK4/libadwaita Linux desktop app for Claude Code, OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter coding agents.
+> A free, open-source GTK4/libadwaita desktop app for Linux, macOS and Windows, for Claude Code, OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter coding agents.
 
 Helios keeps provider-backed conversations, model and permission controls, goals, a browser, a terminal and Git review together. Native CLIs retain their own sign-in and authoritative session context; OpenRouter uses Helios's own agent loop and optional key file. Capabilities, approval behaviour and usage reporting vary by provider. Helios sends no telemetry; the chosen providers receive prompts, context and tool results.
 
-Packaged releases target Ubuntu 26.04. Source builds require Python 3.11+, GTK 4.10+, libadwaita 1.5+, GtkSourceView 5 and PyGObject/cairo, plus WebKitGTK 6.0 for the browser and VTE 3.91 for the terminal. Stable APT may lag behind GitHub releases; consult the installation guide before promising latest features from the default APT commands.
+Packaged releases target Ubuntu 26.04, macOS 15+ on Apple silicon and Windows 11. Source builds require Python 3.11+, GTK 4.10+, libadwaita 1.5+, GtkSourceView 5 and PyGObject/cairo, plus WebKitGTK 6.0 for the browser and VTE 3.91 for the terminal. Stable APT may lag behind GitHub releases; consult the installation guide before promising latest features from the default APT commands.
 
 This index describes source release 0.131.0. Check the installation guide for the version available from each update channel.
 

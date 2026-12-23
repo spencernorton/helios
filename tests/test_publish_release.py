@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,9 @@ REPO = "example/helios"
 TAG = "v1.2.3"
 COMMIT = "a" * 40
 ENDPOINT = f"repos/{REPO}/releases"
+VERSIONS = (
+    "helios_1.2.3_all.deb", "helios_1.2.3_amd64.snap", "Helios-1.2.3-arm64.dmg", "Helios-1.2.3-x64-setup.exe",
+)
 
 
 class ReleaseAPI:
@@ -38,7 +42,7 @@ class ReleaseAPI:
                             "draft": True, "assets": [], "html_url": f"https://example.com/{TAG}"}
         elif endpoint == f"{ENDPOINT}/17":
             assert "draft=false" in args
-            assert len(self.release["assets"]) == 4
+            assert len(self.release["assets"]) == 6
             self.release["draft"] = False
         else:
             assert endpoint.startswith(f"https://uploads.github.com/{ENDPOINT}/17/assets?name=")
@@ -58,9 +62,22 @@ class ReleaseAPI:
 def assets(tmp_path):
     directory = tmp_path / "release-assets"
     directory.mkdir()
-    for name in ("SHA256SUMS.txt", "helios_1.2.3_all.deb", "helios_1.2.3_amd64.snap", "source.tar.gz"):
+    for name in ("SHA256SUMS.txt", "source.tar.gz", *VERSIONS):
         (directory / name).write_text(name)
     return directory
+
+
+def test_a_release_has_all_four_versions_or_does_not_happen(assets):
+    workflow = (_SCRIPT.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert re.search(r"^  publish:\n    needs: \[build, snap, macos, windows\]$", workflow, re.MULTILINE)
+    for name in VERSIONS:
+        api, package = ReleaseAPI(), assets / name
+        content = package.read_bytes()
+        package.unlink()
+        with pytest.raises(RuntimeError, match="expected assets"):
+            publisher.publish(api, REPO, TAG, COMMIT, assets, "Release notes")
+        assert not api.writes
+        package.write_bytes(content)
 
 
 def test_recovers_when_github_commits_writes_but_returns_http_500(assets):
@@ -69,11 +86,11 @@ def test_recovers_when_github_commits_writes_but_returns_http_500(assets):
     assert not api.release["draft"]
     assert api.writes[0] == ENDPOINT
     assert api.writes[-1] == f"{ENDPOINT}/17"
-    assert len(api.writes) == 6
-    assert len(set(api.writes)) == 6
+    assert len(api.writes) == 8
+    assert len(set(api.writes)) == 8
 
     publisher.publish(api, REPO, TAG, COMMIT, assets, "Release notes")
-    assert len(api.writes) == 6
+    assert len(api.writes) == 8
 
 
 def test_resumes_partial_draft_and_checks_existing_asset(assets):

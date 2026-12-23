@@ -38,6 +38,7 @@ installed version before expecting the current feature set.
 | Condition | Path |
 |---|---|
 | Ubuntu 26.04 on `amd64` | Procedure A — current GitHub release package, or the deliberately older stable APT channel |
+| macOS 15+ on Apple silicon, or Windows 11 | Not covered here; the user installs the disk image or installer as the [README](../README.md#install) describes |
 | Anything else (Ubuntu 24.04, other distributions, other architectures) | Procedure B — run from a source checkout |
 
 ```bash

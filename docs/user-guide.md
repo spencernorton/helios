@@ -1,7 +1,9 @@
 # Helios user guide
 
-Helios is a Linux desktop for coding agents you already use: Claude Code,
-OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter. Native
+Helios is a desktop app for coding agents you already use: Claude Code,
+OpenAI Codex, Google Antigravity, Muse Code, Kimi Code and OpenRouter. It runs on
+Linux, macOS and Windows. This guide describes it on Linux; a short table lists
+[what differs elsewhere](#macos-and-windows). Native
 providers keep their own sign-in and session context; Helios supplies its own
 runtime for OpenRouter. See the [quickstart](quickstart.md) for a first chat,
 [Google setup](google-subscription.md) for Antigravity, and
@@ -412,6 +414,8 @@ time.
 
 ## Keyboard shortcuts
 
+On a Mac, use `⌘` wherever this guide says `Ctrl`.
+
 | Keys | Action |
 |---|---|
 | `Ctrl+Enter` | Send the message |
@@ -432,6 +436,18 @@ Typed `/model <alias>` and `/effort <level>` work in Claude chats and route
 through the toolbar handlers: `/model` changes the sticky default model
 (applied to the live process when the CLI allows it, otherwise at your next
 chat), `/effort` sets this conversation's reasoning level.
+
+## macOS and Windows
+
+| | macOS | Windows |
+|---|---|---|
+| App menu | In the menu bar at the top of the screen | In the header, as on Linux |
+| Terminal | In the workspace pane, as on Linux | Opens in its own window, in the chat's folder |
+| Translucency | Settings → *Translucent conversation* | Not available |
+| Agents controlling other desktop apps | Not available | Not available |
+| Agent CLIs | Found where your login shell finds them | Found on your `PATH` |
+
+Everything else in this guide works the same way.
 
 ## Settings
 

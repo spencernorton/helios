@@ -84,9 +84,10 @@ def publish(api, repo, tag, commit, assets, notes):
     names = {
         "SHA256SUMS.txt", "source.tar.gz",
         f"helios_{version}_all.deb", f"helios_{version}_amd64.snap",
+        f"Helios-{version}-arm64.dmg", f"Helios-{version}-x64-setup.exe",
     }
     if {path.name for path in assets.iterdir()} != names:
-        raise RuntimeError("Release directory does not contain the four expected assets")
+        raise RuntimeError("Release directory does not contain exactly the expected assets")
     expected = {}
     for name in names:
         with (assets / name).open("rb") as stream:
