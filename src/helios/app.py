@@ -110,6 +110,9 @@ class HeliosApplication(Adw.Application):
             if native is not None:
                 window.add_css_class(native.STYLE)
                 window.connect("realize", native.dress)
+            if desktop.WINDOWS and (bus := self.get_dbus_connection()):
+                # A small helper program there: when it ends, Helios and its agents go on.
+                bus.set_exit_on_close(False)
         apply_glass(window, ui_state.store().get(appearance.GLASS_UI_STATE_KEY, False))
         window.present()
         # Belt-and-suspenders: re-assert once after the window is up and the

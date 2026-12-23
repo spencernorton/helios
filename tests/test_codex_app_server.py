@@ -198,7 +198,7 @@ def test_spawn_scrubs_env_and_handshake_order():
     assert server.running and server.initialized
     assert factory.argv == ["/fake/codex", "app-server"]
     assert factory.kwargs["start_new_session"] is True
-    assert factory.kwargs["cwd"] == "/tmp/project"
+    assert factory.kwargs["cwd"] == str(cas.Path("/tmp/project"))
     assert "OPENAI_API_KEY" not in factory.kwargs["env"]
     assert "CODEX_API_KEY" not in factory.kwargs["env"]
     assert "CODEX_ACCESS_TOKEN" not in factory.kwargs["env"]

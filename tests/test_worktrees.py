@@ -31,7 +31,7 @@ def test_create_makes_a_branch_outside_the_repo_and_remove_keeps_it(repo, tmp_pa
     path = worktrees.create(str(repo))
     assert worktrees.is_helios_worktree(path)
     assert not path.startswith(str(repo))
-    assert (tmp_path / "state" / "worktrees").as_posix() in path
+    assert str(tmp_path / "state" / "worktrees") in path
     branch = _git(path, "rev-parse", "--abbrev-ref", "HEAD").strip()
     assert branch.startswith("helios/proj-")
 

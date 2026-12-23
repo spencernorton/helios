@@ -2,16 +2,17 @@
 
     python3 tests/smoke_native.py <Helios.app or Helios.exe> <pictures folder>
 
-It opens twice: the way a new owner opens it, then with fictional sessions,
-driven by this same file, which the app runs with the Python inside it. Both
-happen on the whole screen, so this is for a machine that nobody is using.
+It opens the way a new owner opens it, then once for each check with fictional
+sessions, driven by this same file, which the app runs with the Python inside it.
+All of it uses the whole screen, so this is for a machine that nobody is using.
 
-The second run has a throwaway home folder, and ``claude`` is a stand-in that only
-answers ``--version`` and ``--help``: no provider command or model request is sent.
+The checks have a throwaway home folder, and ``claude`` is a stand-in with one
+fixed answer: no provider command or model request is sent.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
 import subprocess
@@ -29,6 +30,35 @@ FLAGS = (
     "--allow-dangerously-skip-permissions --include-partial-messages"
 )
 
+AGENT = """\
+# The stand-in for Claude Code.
+import json, os, subprocess, sys
+
+def say(**record):
+    print(json.dumps(record | {"session_id": SESSION}), flush=True)
+
+for line in sys.stdin:
+    asked = json.loads(line)
+    if asked["type"] == "control_request":
+        say(type="control_response", response={
+            "subtype": "success", "request_id": asked["request_id"], "response": {}})
+    elif asked["type"] == "user":
+        # Agents leave servers running, for example.
+        subprocess.Popen([sys.executable, "-c", HELPER], stdin=-3, stdout=-3, stderr=-3)
+        say(type="system", subtype="init", cwd=os.getcwd(), model=MODEL, tools=[])
+        for event in [
+            {"type": "message_start", "message": {"id": "msg_new", "role": "assistant", "model": MODEL, "content": []}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ANSWER}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_stop"},
+        ]:
+            say(type="stream_event", event=event)
+        say(type="result", subtype="success", is_error=False, result=ANSWER, num_turns=1, duration_ms=900,
+            total_cost_usd=0, usage={"input_tokens": 9, "output_tokens": 30})
+"""
+ANSWER = "Finished tasks now come last. All 15 tests pass."
+SESSION = "0a5e6f52-6a3c-4c5e-9d0b-1f4f7d2b9c10"
 TASKS = '''\
 """Tasks and the order they are shown in."""
 
@@ -136,14 +166,15 @@ def transcript(path: Path, cwd: Path, version: str, minutes_ago: float, turns: l
     os.utime(path, (end, end))
 
 
-def demo(home: Path) -> Path:
+def demo(home: Path) -> None:
     """A fictional home folder: one small project, its sessions and a stand-in agent."""
+    stand_in(home / "bin")
     project = home / "Projects" / "sprout"
     (project / "sprout").mkdir(parents=True)
     source = project / "sprout" / "tasks.py"
     source.write_text(TASKS, encoding="utf-8")
     (project / "README.md").write_text("# Sprout\n\nA small task list for people with plants.\n", encoding="utf-8")
-    git = ["git", "-c", "user.name=Alex", "-c", "user.email=alex@example.com", "-c", "commit.gpgsign=false"]
+    git = ["git", "-c", "user.name=Alice", "-c", "user.email=alice@example.com", "-c", "commit.gpgsign=false"]
     for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "Start"]):
         subprocess.run([*git, *command], cwd=project, check=True, timeout=30)
     source.write_text(TASKS_NOW, encoding="utf-8")
@@ -160,7 +191,7 @@ def demo(home: Path) -> Path:
         return [{"type": "tool_result", "tool_use_id": use, "content": text}]
 
     old, new = TASKS[TASKS.index("def in_order"):], TASKS_NOW[TASKS_NOW.index("def is_overdue"):]
-    transcript(folder / "0a5e6f52-6a3c-4c5e-9d0b-1f4f7d2b9c10.jsonl", project, "2.1.300", 1.5, [
+    transcript(folder / f"{SESSION}.jsonl", project, "2.1.300", 1.5, [
         ("user", "Show tasks with a due date first, and mark the overdue ones."),
         ("assistant", [
             {"type": "text", "text": "I'll read how tasks are ordered today, then change it."},
@@ -178,7 +209,30 @@ def demo(home: Path) -> Path:
         transcript(folder / f"{OTHERS}{number}.jsonl", project, version, minutes_ago, [
             ("user", request), ("assistant", [{"type": "text", "text": answer}]),
         ])
-    return project
+
+
+def stand_in(programs: Path) -> None:
+    programs.mkdir()
+    helper = f"import time\nwhile True:\n open({str(programs / 'helper')!r}, 'w').close()\n time.sleep(.1)"
+    agent = programs / "agent.py"
+    agent.write_text(f"{MODEL=}\n{ANSWER=}\n{SESSION=}\nHELPER={helper!r}\n{AGENT}", encoding="utf-8")
+    if MAC:
+        program = programs / "claude"
+        program.write_text(f'''#!/bin/sh
+case "$1" in
+  --version) echo "2.1.300 (Claude Code)";;
+  --help) echo "{FLAGS}";;
+  *) exec "{sys.executable}" "{agent}";;
+esac
+# {MODEL}
+''', encoding="utf-8")
+        program.chmod(0o755)
+    else:
+        (programs / "claude.cmd").write_text(f'''@rem {MODEL}
+@if "%~1"=="--version" echo 2.1.300 (Claude Code)& exit /b
+@if "%~1"=="--help" echo {FLAGS}& exit /b
+@"{sys.executable}" "{agent}"
+''', encoding="utf-8")
 
 
 def isolate(root: Path, home: Path) -> None:
@@ -188,17 +242,7 @@ def isolate(root: Path, home: Path) -> None:
         (root / name.lower()).mkdir()
     for name in ("CLAUDE_HOME", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"):
         os.environ.pop(name, None)
-    programs = root / "bin"
-    programs.mkdir()
-    if MAC:
-        stand_in = programs / "claude"
-        stand_in.write_text(f'#!/bin/sh\n# {MODEL}\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)" || echo "{FLAGS}"\n')
-        stand_in.chmod(0o755)
-    else:
-        (programs / "claude.cmd").write_text(
-            f'@rem {MODEL}\n@if "%~1"=="--version" (echo 2.1.300 ^(Claude Code^)) else (echo {FLAGS})\n'
-        )
-    os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ['PATH']}"
+    os.environ["PATH"] = f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}"
 
 
 WINDOWS_SCREEN = """
@@ -300,33 +344,47 @@ def open_normally(pictures: Path, app: Path) -> None:
 
 
 def main() -> None:
-    if not hasattr(sys, "_MEIPASS"):
-        app, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-        pictures.mkdir(parents=True, exist_ok=True)
-        open_normally(pictures, app)
-        if not MAC:
-            widen_screen()
-        again = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-        program = app / "Contents" / "MacOS" / "Helios" if MAC else app
-        try:
-            done = subprocess.run([program, "-ISc", again, __file__, pictures], timeout=200, text=True,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
-        except subprocess.TimeoutExpired as error:
-            photograph_screen(pictures / "failed.png")
-            sys.exit(f"Not finished after {error.timeout} seconds. It said:\n{error.stdout}")
-        print(done.stdout)
-        sys.exit(done.returncode)
-    demonstrate(Path(sys.argv[1]))
+    if hasattr(sys, "_MEIPASS"):
+        demonstrate(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+        return
+    app, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    pictures.mkdir(parents=True, exist_ok=True)
+    open_normally(pictures, app)
+    if not MAC:
+        widen_screen()
+    again = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    program = app / "Contents" / "MacOS" / "Helios" if MAC else app
+    failed = []
+    # Not among the system's temporary files: Helios lists no sessions from there.
+    with tempfile.TemporaryDirectory(prefix="helios-native-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
+        # A build machine can offer a new home with an ordinary name for the pictures.
+        home = Path(os.environ.get("HELIOS_DEMO_HOME") or folder)
+        demo(home)
+        for check in CHECKS + ON_SCREEN:  # in an app of its own, so that a crash hides nothing
+            name = check.__name__
+            try:
+                done = subprocess.run([program, "-ISc", again, __file__, home, pictures, name], timeout=60, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+                said, status = done.stdout, done.returncode
+            except subprocess.TimeoutExpired as error:
+                photograph_screen(pictures / f"failed-{name}.png")
+                said, status = error.stdout, "no end after 60 seconds"
+            helper = home / "bin" / "helper"
+            if helper.exists():
+                time.sleep(2)
+                if time.time() - helper.stat().st_mtime < 1:
+                    status = status or "what the agent started still runs"
+                helper.unlink()
+            print(f"--- {name}: {status or 'passed'}\n{said}", flush=True)
+            if status:
+                failed.append(name)
+    sys.exit(f"Failed: {', '.join(failed)}" if failed else 0)
 
 
-def demonstrate(pictures: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="helios-native-", ignore_cleanup_errors=True) as temporary:
-        root = Path(temporary)
-        # A build machine can offer a home with an ordinary name for the pictures.
-        home = Path(os.environ.get("HELIOS_DEMO_HOME") or root / "home")
-        home.mkdir(exist_ok=True)
-        isolate(root, home)
-        run(demo(home), pictures)
+def demonstrate(home: Path, pictures: Path, name: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="helios-native-", ignore_cleanup_errors=True) as state:
+        isolate(Path(state), home)
+        run(home / "Projects" / "sprout", pictures, globals()[name])
 
 
 # Each check is a generator. What it yields is how many milliseconds the app runs
@@ -360,13 +418,10 @@ def ask(view, script: str):
 
 
 def shows_a_session(window, _project, shoot):
-    from gi.repository import Gtk, GtkSource
+    from gi.repository import GtkSource
 
     from helios.app import apply_color_scheme
 
-    yield from wait_for("The reply", lambda: any(
-        "Overdue" in label.get_text() for label in widgets(window._transcript) if isinstance(label, Gtk.Label)))
-    yield 1500
     shoot("chat-dark")
     code = next(view.get_buffer() for view in widgets(window._transcript) if isinstance(view, GtkSource.View))
     assert code.get_start_iter().get_tags(), "The code in the reply has no colours"
@@ -380,6 +435,21 @@ def shows_a_session(window, _project, shoot):
     yield 900
     shoot("chat-light")
     apply_color_scheme("dark")
+
+
+def shows(window, text: str) -> bool:
+    from gi.repository import Gtk
+
+    return any(text in label.get_text() for label in widgets(window._transcript) if isinstance(label, Gtk.Label))
+
+
+def runs_an_agent(window, _project, shoot):
+    """What it started has to end with the app, which main() looks at."""
+    window._composer.set_text("Put finished tasks last")
+    window._composer._send_btn.emit("clicked")
+    yield from wait_for("The agent's answer", lambda: shows(window, ANSWER))
+    yield 900
+    shoot("answer-dark")
 
 
 def keeps_a_draft(window, _project, _shoot):
@@ -632,57 +702,49 @@ def signs_in_from_a_terminal(window, project, shoot):
         press_keys(window, "\r")
 
 
-CHECKS = [shows_a_session, keeps_a_draft, starts_agents_clean, shows_a_page, lets_agents_use_the_page,
+CHECKS = [shows_a_session, runs_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page, lets_agents_use_the_page,
           previews_html_in_a_reply, says_what_it_is]
 CHECKS += [turns_translucent, runs_a_shell, fills_the_menu_bar] if MAC else []
 ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal]
 
 
-def run(project: Path, pictures: Path) -> None:
+def run(project: Path, pictures: Path, check) -> None:
     import gi
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Gio, GLib
 
-    import helios
     from helios import log
     from helios.__main__ import main as launch
     from helios.backend import ui_state
 
+    faulthandler.enable()
     log.setup()
     log.install_excepthook()
     ui_state.store().set("color_scheme", "dark")
     ui_state.store().set("model", MODEL)
-    print("Helios", helios.__version__, "from", helios.__file__, flush=True)
-    passed: list[str] = []
-    failures: list[str] = []
+    outcome: list[str] = []
 
-    def failed(where: str, error: BaseException) -> None:
-        failures.append(where)
-        print(f"FAILED {where}:", *traceback.format_exception(error), flush=True)
+    def failed(error: BaseException) -> None:
+        outcome.append("failed")
+        print(*traceback.format_exception(error), flush=True)
 
-    previous_hook, sys.excepthook = sys.excepthook, lambda _kind, error, _tb: failed("While the app ran", error)
+    previous_hook, sys.excepthook = sys.excepthook, lambda _kind, error, _tb: failed(error)
 
     def steps():
         from helios.main_window import MainWindow
 
         while not isinstance(window := Gio.Application.get_default().props.active_window, MainWindow):
             yield 100
-        yield from wait_for("The main window", window.get_mapped)
         if MAC:
             from AppKit import NSApplication
 
             NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-        for check in CHECKS + ON_SCREEN:
-            name = check.__name__
-            try:
-                yield from check(window, project, lambda picture: photograph(window, pictures / f"{picture}.png"))
-                passed.append(name)
-                print("passed", name, flush=True)
-            except Exception as error:  # noqa: BLE001  the other checks still say something
-                failed(name, error)
-                photograph_screen(pictures / f"failed-{name}.png")
+        yield from wait_for("The conversation", lambda: shows(window, "Overdue"))
+        yield 1500
+        yield from check(window, project, lambda picture: photograph(window, pictures / f"{picture}.png"))
+        outcome.append("passed")
 
     running = steps()
 
@@ -692,7 +754,8 @@ def run(project: Path, pictures: Path) -> None:
         except StopIteration:
             Gio.Application.get_default().activate_action("quit", None)
         except Exception as error:  # noqa: BLE001  any failure must end the run
-            failed("Opening", error)
+            failed(error)
+            photograph_screen(pictures / f"failed-{check.__name__}.png")
             Gio.Application.get_default().quit()
         return GLib.SOURCE_REMOVE
 
@@ -700,8 +763,7 @@ def run(project: Path, pictures: Path) -> None:
     sys.argv = ["helios"]
     status = launch()
     sys.excepthook = previous_hook
-    print(len(passed), "checks passed. Failed:", ", ".join(failures) or "none")
-    sys.exit(status or bool(failures) or len(passed) < len(CHECKS + ON_SCREEN))
+    sys.exit(status or outcome != ["passed"])
 
 
 if __name__ == "__main__":

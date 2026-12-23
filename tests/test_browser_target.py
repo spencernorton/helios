@@ -79,9 +79,10 @@ def test_fragments_survive_and_project_urls_map_back_for_other_apps(tmp_path):
     project = tmp_path / "proj"  # tmp_path is HOME under conftest
     project.mkdir()
     (project / "r.html").write_text("ok")
-    local = localize(resolve(f"file://{project}/r.html?x=1#kpi"), str(project))
+    address = f"{project.resolve().as_uri()}/r.html?x=1#kpi"
+    local = localize(resolve(address), str(project))
     assert local.startswith("helios-file://") and local.endswith("/r.html?x=1#kpi")
-    assert delocalize(local) == f"file://{project.resolve()}/r.html?x=1#kpi"
+    assert delocalize(local) == address
     assert resolve(local) == delocalize(local)
     with pytest.raises(TargetError):
         resolve("file://[::1/x")

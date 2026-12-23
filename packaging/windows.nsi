@@ -33,18 +33,25 @@ VIAddVersionKey LegalCopyright "MIT License"
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Helios"
 !macroend
 
-; Windows refuses to write to a program that is running.
+; Windows refuses to write to a program that is running, and the message bus that
+; Helios starts there ends a few seconds after it.
 !macro CLOSED
   retry:
+  StrCpy $1 0
+  wait:
   IfFileExists "$INSTDIR\Helios.exe" 0 closed
   ClearErrors
   FileOpen $0 "$INSTDIR\Helios.exe" a
-  IfErrors 0 free
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Helios is open. Close it, then try again." /SD IDCANCEL IDRETRY retry
-  SetErrorLevel 2
-  Abort "Helios is open."
-  free:
   FileClose $0
+  FileOpen $0 "$INSTDIR\gdbus.exe" a
+  FileClose $0
+  IfErrors 0 closed
+  Sleep 1000
+  IntOp $1 $1 + 1
+  IntCmp $1 6 0 wait
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Helios is still in use. Close it, then try again." /SD IDCANCEL IDRETRY retry
+  SetErrorLevel 2
+  Abort "Helios is still in use."
   closed:
 !macroend
 

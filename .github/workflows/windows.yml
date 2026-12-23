@@ -28,33 +28,62 @@ defaults:
     shell: bash
 jobs:
   # The runner brings MSYS2, the only distribution of GTK 4 for Windows with Python.
-  backend:
+  tests:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Python
+      - name: Install GTK and Python
         shell: pwsh
         run: |
-          & C:\msys64\usr\bin\bash.exe -lc 'pacman --noconfirm --noprogressbar -Sy --needed mingw-w64-ucrt-x86_64-{python,python-psutil,python-pytest}'
+          $msys = 'C:\msys64\usr\bin\bash.exe'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -Syuu'
+          & $msys -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-{gtk4,libadwaita,gtksourceview5,adwaita-icon-theme,webview2-loader,python,python-gobject,python-psutil,python-pytest}'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
-      - name: pytest (GTK hidden)
+      - name: Run the complete suite with real GTK
         # As in the installed app: text is UTF-8, and paths have the separator of
         # Windows. MSYS2's Python uses "/" wherever Git Bash started it.
         shell: pwsh
         env:
           PYTHONUTF8: '1'
-          PYTHONPATH: ${{ runner.temp }}\nogtk
         run: |
-          New-Item -ItemType Directory $env:PYTHONPATH
-          'raise ModuleNotFoundError("gtk hidden in CI")' > $env:PYTHONPATH\gi.py
           python -c "import os; assert os.sep != '/'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pytest -q -p no:cacheprovider --basetemp=$env:RUNNER_TEMP\t
+          @'
+          BASE = __import__("os").environ["RUNNER_TEMP"] + "\\t"
+          __import__("os").makedirs(BASE)
+          # TEMPORARY while bringing the suite up: every file in its own process.
+          import concurrent.futures, glob, os, subprocess, sys, time
+          def one(path):
+              start = time.time()
+              try:
+                  done = subprocess.run([sys.executable, "-X", "faulthandler", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", "-rfE",
+                      "-o", "faulthandler_timeout=60", f"--basetemp={BASE}/{os.path.basename(path)[5:-3]}", path],
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", timeout=240)
+                  return path, done.returncode, done.stdout, time.time() - start
+              except subprocess.TimeoutExpired as error:
+                  said = error.stdout or ""
+                  return path, "TIMEOUT", said if isinstance(said, str) else said.decode(errors="replace"), time.time() - start
+          files = sorted(glob.glob("tests/test_*.py"), key=os.path.getsize, reverse=True)
+          bad = []
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:
+              for path, status, said, took in pool.map(one, files):
+                  if status in (0, 5):
+                      continue
+                  bad.append((path, status, said))
+                  print(f"##[group]{path}: {status} after {took:.0f}s", said[-60000:], "##[endgroup]", sep="\n", flush=True)
+          print("SUMMARY")
+          for path, status, said in bad:
+              print("FILE", path, status, said.strip().splitlines()[-1:] )
+              print(*(line for line in said.splitlines() if line.startswith(("FAILED", "ERROR"))), sep="\n")
+          sys.exit(bool(bad))
+          '@ > $env:RUNNER_TEMP\each.py
+          python $env:RUNNER_TEMP\each.py
   build:
     runs-on: windows-2025
     timeout-minutes: 30
@@ -117,19 +146,25 @@ jobs:
           Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Helios
       - name: Open it, use it and photograph it
         shell: pwsh
+        env:
+          HELIOS_DEMO_HOME: 'C:\Users\alice'
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           # GitHub's Windows 11 machine starts with the first-use questions of Windows over everything.
           Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction Ignore |
             Stop-Process -Force
           python tests/smoke_native.py $env:LOCALAPPDATA\Programs\Helios\Helios.exe pictures
+      - name: What Windows recorded about crashes
+        if: failure()
+        shell: pwsh
+        run: Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001} -MaxEvents 9 -ErrorAction Ignore | Format-List Message
       - name: Uninstall it
         if: always()
         shell: pwsh
         run: |
           Start-Process "$env:LOCALAPPDATA\Programs\Helios\uninstall.exe" /S -Wait
           Start-Sleep 5
-          if (Test-Path "$env:LOCALAPPDATA\Programs\Helios\Helios.exe") { throw 'Helios is still there' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Helios") { throw 'Parts of Helios are still there' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -323,7 +323,7 @@ def _own_words_message(answers: list[tuple[dict, list[str]]], context: str = "")
     A space after the ``@`` keeps what Kimi wrote from doing so.
     """
     def quote(kimi: str) -> str:
-        return re.sub(r'@(?=[/~"])', "@ ", kimi)
+        return re.sub(r'@(?=[/\\~"]|[A-Za-z]:)', "@ ", kimi)
 
     lines = ["Here is my answer:\n" if len(answers) == 1 else "Here are my answers:\n"]
     if context:

@@ -167,7 +167,7 @@ def read_changes(cwd: str) -> ChangesSnapshot:
     root_raw, truncated = _git(cwd, "rev-parse", "--show-toplevel", limit=16384)
     if truncated:
         raise ChangesError("Repository path exceeds the inspection limit.")
-    root = os.fsdecode(root_raw.removesuffix(b"\n"))
+    root = os.path.normpath(os.fsdecode(root_raw.removesuffix(b"\n")))  # git writes C:/x on Windows
     raw, truncated = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
     files, truncated = parse_status(raw, truncated=truncated)
     return ChangesSnapshot(root, files, truncated)

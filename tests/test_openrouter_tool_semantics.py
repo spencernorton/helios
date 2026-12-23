@@ -122,7 +122,7 @@ class TestGlobSemantics:
         if not expected:
             assert content == "(no files matched)"
             return
-        found = {line.rsplit("/", 1)[-1] for line in content.splitlines()}
+        found = {os.path.basename(line) for line in content.splitlines()}
         assert found == expected
 
     @pytest.mark.parametrize(

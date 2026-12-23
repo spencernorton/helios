@@ -121,12 +121,12 @@ def _spawn_modules() -> list[str]:
         if py.name == "env_scrub.py":
             continue  # defines the policy; not a spawn site
         if _spawn_calls(py):
-            mods.append(str(py.relative_to(_SRC)))
+            mods.append(py.relative_to(_SRC).as_posix())
     return sorted(mods)
 
 
 def _policy_offenders(path: Path, *, label: str | None = None) -> list[str]:
-    rel = label or str(path.relative_to(_SRC))
+    rel = label or path.relative_to(_SRC).as_posix()
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     offenders: list[str] = []
     for scope in _scopes(tree):
@@ -208,5 +208,5 @@ def test_exec_only_codex_key_has_one_runtime_consumer():
         if py.name == "env_scrub.py":
             continue
         if "CODEX_EXEC_ENV" in py.read_text(encoding="utf-8"):
-            consumers.append(str(py.relative_to(_SRC)))
+            consumers.append(py.relative_to(_SRC).as_posix())
     assert consumers == ["backend/process/codex_driver.py"]

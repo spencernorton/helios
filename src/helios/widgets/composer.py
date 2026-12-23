@@ -22,7 +22,7 @@ from helios.backend.slash_commands import (
     completion_text,
     match_commands,
 )
-from helios.backend.attachments import mentioned_images
+from helios.backend.attachments import mention, mentioned_images
 from helios.backend.media import media_path
 from helios.backend.process.env_scrub import scrub_helios_env
 from helios.backend.transcript import ImageRef
@@ -387,25 +387,13 @@ class Composer(Gtk.Box):
         self._close_slash()
         self._slash.unparent()
 
-    @staticmethod
-    def _attach_token(path: str) -> str:
-        # Quote paths with whitespace so the whole path stays ONE @-token
-        # (common dirs like "My Project"/"Screenshots" would otherwise split).
-        # Escape backslashes/quotes first so a crafted filename can't terminate
-        # the quote early and inject extra @refs into the prompt.
-        needs_quote = any(ch.isspace() for ch in path) or '"' in path or "\\" in path
-        if not needs_quote:
-            return f"@{path}"
-        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
-        return f'@"{escaped}"'
-
     def add_attachments(self, paths: list[str]) -> None:
         """Insert `@<abspath>` references for the given files into the input.
         Image references also go to the model as real images (Claude, GPT and
         Muse; see backend/attachments.py); everything stays editable text."""
         if self._read_only:
             return
-        tokens = [self._attach_token(p) for p in paths if p]
+        tokens = [mention(p) for p in paths if p]
         if not tokens:
             return
         buf = self._textview.get_buffer()
