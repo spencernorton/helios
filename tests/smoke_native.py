@@ -143,7 +143,7 @@ CONTRAST = f"""\
 The dates were too light to read on white. A darker shade of the same green passes:
 
 ```helios
-{json.dumps({"type": "html", "title": "Before and after", "height": 140, "open": True, "html": CONTRAST_PAGE})}
+{json.dumps({"type": "html", "title": "Before and after", "height": 150, "open": True, "html": CONTRAST_PAGE})}
 ```
 
 I changed it in `preview.html`. Nothing else needed a new colour.
@@ -342,13 +342,23 @@ def open_normally(pictures: Path, app: Path) -> None:
             user32.GetWindowTextW(user32.GetForegroundWindow(), title, 99)
             return title.value
 
-        with subprocess.Popen(["charmap"]) as other:
-            wait("No other window came in front", lambda: in_front() == "Character Map")
-            for up in (0, 2):  # after Alt, Windows lets any program come in front
-                user32.keybd_event(0x12, 0, up, 0)
-            os.startfile(link)
-            wait("A second start did not show the window", lambda: in_front() == "Helios")
-            other.kill()
+        def press(*keys: int) -> None:
+            for key, up in [*((key, 0) for key in keys), *((key, 2) for key in reversed(keys))]:
+                user32.keybd_event(key, 0, up, 0)
+
+        def start(command: str) -> None:
+            """As someone would: Windows lets a program come in front that its user has just started."""
+            subprocess.run(["clip"], input=command, text=True, check=True)
+            press(0x5B, 0x52)  # Windows+R
+            wait("Windows did not ask what to run", lambda: in_front() == "Run")
+            press(0x11, 0x56)  # Ctrl+V
+            press(0x0D)
+
+        start("charmap")
+        wait("No other window came in front", lambda: in_front() == "Character Map")
+        start(f'"{link}"')
+        wait("A second start did not show the window", lambda: in_front() == "Helios")
+        subprocess.run(["taskkill", "/F", "/IM", "charmap.exe"], check=True)
         wait("A second start opened a second Helios", lambda: subprocess.run(
             running, capture_output=True, text=True).stdout.count("Helios.exe") == 1)
     subprocess.run(leave, check=True, timeout=30)
@@ -363,12 +373,17 @@ def main() -> None:
         return
     app, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     pictures.mkdir(parents=True, exist_ok=True)
-    open_normally(pictures, app)
+    failed = []
+    try:
+        open_normally(pictures, app)
+    except Exception as error:  # the other checks and their pictures still count
+        print(f"--- open_normally: {type(error).__name__}: {error}", flush=True)
+        failed.append("open_normally")
+        subprocess.run(["pkill", "-x", "Helios"] if MAC else ["taskkill", "/F", "/IM", "Helios.exe", "/IM", "charmap.exe"])
     if not MAC:
         widen_screen()
     again = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
     program = app / "Contents" / "MacOS" / "Helios" if MAC else app
-    failed = []
     # Not among the system's temporary files: Helios lists no sessions from there.
     with tempfile.TemporaryDirectory(prefix="helios-native-", dir=Path.home(), ignore_cleanup_errors=True) as folder:
         # A build machine can offer a new home with an ordinary name for the pictures.

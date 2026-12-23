@@ -54,7 +54,15 @@ jobs:
         run: |
           python -c "import os; assert os.sep != '/'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 --basetemp="$env:RUNNER_TEMP\t"
+          # TEMPORARY: show where it stands still.
+          C:\msys64\usr\bin\bash.exe -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-gdb' | Select-Object -Last 1
+          $run = Start-Process python -PassThru -NoNewWindow -ArgumentList '-m','pytest','-q','-p','no:cacheprovider','-o','faulthandler_timeout=60',"--basetemp=$env:RUNNER_TEMP\t"
+          $null = $run.Handle
+          if (-not $run.WaitForExit(240000)) {
+            gdb -p $run.Id -batch -ex 'thread apply all bt 45' 2>&1 | Select-String -NotMatch '^\[New'
+            $run.Kill(); exit 1
+          }
+          exit $run.ExitCode
   build:
     runs-on: windows-2025
     timeout-minutes: 30

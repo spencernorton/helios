@@ -601,7 +601,9 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
         GLib.timeout_add(300, inspect)
 
     app.connect("activate", on_activate)
+    end = GLib.timeout_add_seconds(20, app.quit)  # an error above must not leave it open
     app.run([])
+    GLib.source_remove(end)
 
     assert observed.get("text_view_count") == 1
     assert observed.get("scroller_count") == 1
