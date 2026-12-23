@@ -651,9 +651,9 @@ def click(window, x: float, y: float) -> None:
 
         target, (left, top) = native.handle(window), window.get_surface_transform()
         place = left + x, target.contentView().frame().size.height - top - y
-        for kind in (1, 2):  # the left button goes down, and up
-            press = NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_  # noqa: E501
-            NSApp.postEvent_atStart_(press(
+        for kind in (5, 1, 2):  # the pointer moves there, or GTK takes the place it was at; the button goes down, and up
+            make = NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_  # noqa: E501
+            NSApp.postEvent_atStart_(make(
                 kind, place, 0, NSProcessInfo.processInfo().systemUptime(), target.windowNumber(), None, 0, 1, 1), False)
         return
     from ctypes import windll
@@ -671,11 +671,12 @@ def press_keys(window, text: str, *, command: bool = False) -> None:
 
         from helios.app import native
 
-        for letter in text:
+        now = NSProcessInfo.processInfo().systemUptime()
+        for number, letter in enumerate(text):
             for kind in (10, 11):  # the key goes down, and up
                 key = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_  # noqa: E501
-                NSApp.postEvent_atStart_(key(
-                    kind, (0, 0), command << 20, NSProcessInfo.processInfo().systemUptime(),
+                NSApp.postEvent_atStart_(key(  # GTK tells keys apart by the millisecond, so each has its own
+                    kind, (0, 0), command << 20, now + number / 100,
                     native.handle(window).windowNumber(), None, letter, letter, False, LETTERS.index(letter)), False)
         return
     from ctypes import windll
