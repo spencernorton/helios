@@ -39,15 +39,9 @@ from helios.log import get_logger
 
 _log = get_logger("codex-transcript")
 
-# Maps a provider to the transcript version marker it writes. Adding a new
-# mirror provider here also requires a matching branch in
-# session_providers._provider_from_transcript.
+# Maps a provider to the transcript version marker it writes.
 _VERSION_TAGS: dict[str, str] = {
-    model_catalog.PROVIDER_OPENAI: "helios-codex",
-    model_catalog.PROVIDER_OPENROUTER: "helios-openrouter",
-    model_catalog.PROVIDER_GOOGLE: "helios-gemini",
-    model_catalog.PROVIDER_MUSE: "helios-muse",
-    model_catalog.PROVIDER_KIMI: "helios-kimi",
+    provider: tag for tag, provider in session_providers.MIRROR_PROVIDERS.items()
 }
 
 # Ordered-content schema marker value (H0.5). Its PRESENCE (the key is owned by

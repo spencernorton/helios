@@ -27,6 +27,8 @@ Visual behavior (the "professional polish" contract):
 
 from __future__ import annotations
 
+import json
+import re
 import time
 
 import gi
@@ -72,6 +74,9 @@ _DOT_STATES = {
 #: States that mean "this is not normal forward progress" — the icon goes
 #: amber so a retry storm does not look like ordinary work.
 _WARN_STATES = {STATE_RETRYING, STATE_STALLED}
+
+#: How much of an unfinished tool call the strip looks at.
+_INPUT_HEAD = 4096
 
 # Icon name per tool state.
 _STATE_ICONS = {
@@ -632,27 +637,37 @@ def _state_for_tool(name: str, inp: dict) -> tuple[str, str]:
 
 
 def _safe_partial_input(raw: str) -> dict:
-    """Tool-use input arrives as JSON deltas — try to parse, fall back to
-    extracting common keys from the raw partial string."""
-    import json
-    import re
+    """What a tool call says so far, for the strip.
 
-    if not raw:
-        return {}
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-    # Best-effort grab of the first string value for each known key.
+    The input arrives in fragments and this runs for each of them, so it reads
+    only the beginning until the call is complete.
+    """
+    if raw[-20:].rstrip().endswith("}"):  # may be complete
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+    head = raw[:_INPUT_HEAD]
+    # A value counts once it is complete, or when it goes on past the head.
+    end = r'(?:"|\\?\Z)' if len(raw) > _INPUT_HEAD else '"'
     out: dict = {}
     for key in ("file_path", "path", "command", "query", "url", "pattern", "subagent_type", "description"):
-        m = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', raw)
+        m = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*){end}', head)
         if m:
-            try:
-                out[key] = bytes(m.group(1), "utf-8").decode("unicode_escape")
-            except UnicodeDecodeError:
-                out[key] = m.group(1)
+            out[key] = _json_text(m.group(1))
     return out
+
+
+def _json_text(raw: str) -> str:
+    """The text of a JSON string that may end in the middle of an escape."""
+    for cut in range(13):  # an emoji can be one escape of 12 characters
+        try:
+            text = json.loads(f'"{raw[:len(raw) - cut]}"', strict=False)
+            text.encode()
+            return text
+        except ValueError:
+            pass
+    return raw
 
 
 def _shorten_path(path: str) -> str:

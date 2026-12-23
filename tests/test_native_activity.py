@@ -8,6 +8,7 @@ pytest.importorskip("gi")
 
 from helios.backend.process.streaming import Block  # noqa: E402
 
+from helios.widgets import activity_indicator  # noqa: E402
 from helios.widgets.activity_indicator import (  # noqa: E402
     _state_for_tool,
     STATE_AGENT,
@@ -16,6 +17,8 @@ from helios.widgets.activity_indicator import (  # noqa: E402
     STATE_EDITING,
     STATE_GENERIC_TOOL,
     STATE_STALLED,
+    STATE_TODO,
+    STATE_WRITING,
     activity_summary,
     derive_state,
     native_activity_state,
@@ -79,6 +82,44 @@ def test_an_edit_names_its_file_whichever_key_the_provider_uses(key):
     assert derive_state(_tool("Edit", whole)) == (STATE_EDITING, ".../src/app.py")
     # The file is known while the rest of the edit is still being written.
     assert derive_state(_tool("Edit", whole[:-4])) == (STATE_EDITING, ".../src/app.py")
+
+
+def test_a_long_call_is_not_read_again_for_every_fragment(monkeypatch):
+    whole = json.dumps({"file_path": "/repo/src/app.py", "content": "if x: {}\n" * 4000})
+    blocks = _tool("Write", "")
+    read = []
+    loads = json.loads
+
+    def spy(text, *args, **kwargs):
+        read.append(len(text))
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(activity_indicator.json, "loads", spy)
+    for end in range(100, len(whole), 100):
+        blocks[0].tool_use_input_json = whole[:end]
+        assert derive_state(blocks) == (STATE_WRITING, ".../src/app.py")
+    assert sum(read) < 10 * len(whole)  # 180 times its length before
+
+
+def test_a_complete_call_is_read_as_a_whole():
+    late = json.dumps({"content": "x" * 9000, "file_path": "/repo/src/app.py"})
+    assert derive_state(_tool("Write", late[:-1])) == (STATE_WRITING, "")
+    assert derive_state(_tool("Write", late + "\n")) == (STATE_WRITING, ".../src/app.py")
+    todos = json.dumps({"todos": [{"content": "x" * 900}] * 9})
+    assert derive_state(_tool("TodoWrite", todos)) == (STATE_TODO, "9 tasks")
+
+
+@pytest.mark.parametrize("shift", range(13))
+def test_a_long_command_shows_how_it_begins(shift):
+    """The strip looks at the first part, which can end in the middle of an emoji."""
+    command = "echo Grüße " + "." * shift + "🙂" * 2000
+    whole = json.dumps({"command": command})
+    state, detail = derive_state(_tool("Bash", whole[:-2]))
+    assert state == STATE_BASH and len(detail) > 300
+    assert command.startswith(detail)
+    detail.encode()  # GTK takes no half characters
+    # A short value counts only once it is complete.
+    assert derive_state(_tool("Bash", '{"command": "git sta')) == (STATE_BASH, "")
 
 
 @pytest.mark.parametrize("name", ("AskUserQuestion", "ExitPlanMode"))

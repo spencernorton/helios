@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from helios.backend.conversation_perms import ConversationPermsStore
 from helios.backend import session_providers as providers
@@ -282,6 +285,122 @@ def test_transcript_cache_invalidates_when_file_image_changes(tmp_path):
 
     assert resolution.known
     assert resolution.provider == "openai"
+
+
+def _look(path):
+    return providers.resolve_provider(path.stem, path, conversation_store=_Owners())
+
+
+def _record(session_id: str, version: str, **more) -> str:
+    record = {"sessionId": session_id, "version": version, **more}
+    return json.dumps(record, ensure_ascii=False) + "\n"
+
+
+@pytest.fixture
+def parsed(monkeypatch):
+    """The transcript lines that are parsed from here on."""
+    lines: list[str] = []
+    loads = json.loads
+
+    def spy(text, *args, **kwargs):
+        lines.append(text)
+        return loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(providers.json, "loads", spy)
+    return lines
+
+
+def test_a_growing_chat_is_read_only_where_it_grew(tmp_path, parsed):
+    path = _transcript(tmp_path, "growing", *["2.1.17"] * 50)
+    assert _look(path).provider == "anthropic"
+    assert len(parsed) == 50
+    for number in range(3):
+        parsed.clear()
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(_record("growing", "2.1.17", number=number))
+        assert _look(path).provider == "anthropic"
+        assert [json.JSONDecoder().decode(line)["number"] for line in parsed] == [number]
+    parsed.clear()
+    assert _look(path).provider == "anthropic" and not parsed
+
+
+@pytest.mark.parametrize("line", (
+    _record("growing", "helios-codex"),
+    _record("someone-else", "2.1.17"),
+))
+def test_a_conflict_in_a_later_line_is_seen_and_stays(tmp_path, line):
+    path = _transcript(tmp_path, "growing", "2.1.17", "2.1.17")
+    assert _look(path).known
+    for more in (line, _record("growing", "2.1.17")):
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(more)
+        assert _look(path).conflicted
+
+
+def test_a_line_that_is_still_being_written_counts_once_it_is_whole(tmp_path):
+    path = _transcript(tmp_path, "growing", "2.1.17")
+    line = _record("someone-else", "2.1.17", text="Grüße")
+    raw = line.encode("utf-8")
+    middle = raw.index("ü".encode()) + 1  # half of a character
+    for part, conflicted in ((raw[:middle], False), (raw[middle:-1], True), (raw[-1:], True)):
+        with path.open("ab") as handle:
+            handle.write(part)
+        assert _look(path).conflicted is conflicted
+
+
+def test_a_line_that_is_no_record_is_skipped(tmp_path):
+    path = _transcript(tmp_path, "odd", "2.1.17")
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"sessionId": "odd"\n["version"]\n{"version": ' + "[" * 200_000 + "\n")
+    assert _look(path).provider == "anthropic"
+
+
+def test_a_replaced_or_rewritten_chat_is_read_from_its_start(tmp_path):
+    path = _transcript(tmp_path, "rewritten", *["2.1.17"] * 4)
+    same_end = _record("rewritten", "2.1.17", text="x" * 2000)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(same_end)
+    assert _look(path).provider == "anthropic"
+
+    # Another file with this name, longer and with the same end.
+    other = tmp_path / "other"
+    other.write_text(
+        _record("rewritten", "helios-codex", text="y" * 9000) + same_end, encoding="utf-8"
+    )
+    os.replace(other, path)
+    assert _look(path).conflicted
+
+    # The same file: shorter, then as long as before, then longer.
+    path.write_text(_record("rewritten", "helios-kimi"), encoding="utf-8")
+    assert _look(path).provider == "kimi"
+    path.write_text(_record("rewritten", "helios-muse"), encoding="utf-8")
+    os.utime(path, ns=(1, 1))
+    assert _look(path).provider == "muse"
+    path.write_text(_record("rewritten", "helios-gemini") * 3, encoding="utf-8")
+    assert _look(path).provider == "google"
+
+
+def test_a_chat_that_grows_while_it_is_opened_is_not_read_twice(tmp_path, parsed):
+    path = _transcript(tmp_path, "racing", *["2.1.17"] * 20)
+    evidence = providers._transcript_evidence(str(path), "racing")
+    before = path.stat()
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(_record("racing", "2.1.17"))
+    assert evidence.look(str(path), "racing", before.st_mtime_ns, before.st_size).known
+    assert len(parsed) == 21
+    assert _look(path).known and len(parsed) == 21
+
+
+def test_a_chat_that_cannot_be_read_is_unknown_until_it_can(tmp_path, monkeypatch):
+    path = _transcript(tmp_path, "unreadable", "2.1.17")
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.open", _refuse)
+        assert _look(path) == providers.ProviderResolution()
+    assert _look(path).provider == "anthropic"
+
+
+def _refuse(*_args, **_kwargs):
+    raise PermissionError("not now")
 
 
 def test_chip_style_never_claims_ownership_without_evidence():
