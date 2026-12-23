@@ -1,10 +1,13 @@
-"""Launch a Mac or Windows build with fictional sessions, check it and photograph it.
+"""Open an installed Mac or Windows app, check it and photograph it.
 
-    <the build's own python> tests/smoke_native.py <pictures folder> [--screen]
+    python3 tests/smoke_native.py <Helios.app or Helios.exe> <pictures folder>
 
-The state is a throwaway home folder. ``claude`` is a stand-in that only answers
-``--version`` and ``--help``: no provider command or model request is sent.
-``--screen`` also photographs the whole screen, for a machine nobody is using.
+It opens twice: the way a new owner opens it, then with fictional sessions,
+driven by this same file, which the app runs with the Python inside it. Both
+happen on the whole screen, so this is for a machine that nobody is using.
+
+The second run has a throwaway home folder, and ``claude`` is a stand-in that only
+answers ``--version`` and ``--help``: no provider command or model request is sent.
 """
 
 from __future__ import annotations
@@ -173,50 +176,104 @@ def isolate(root: Path, home: Path) -> None:
     os.environ["PATH"] = f"{programs}{os.pathsep}{os.environ['PATH']}"
 
 
-def photograph(window, target: Path | None, screen: Path | None) -> None:
-    if MAC:
-        if target:
-            number = str(native_window(window).windowNumber())
-            subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", number, str(target)], check=True, timeout=20)
-        if screen:
-            subprocess.run(["/usr/sbin/screencapture", "-x", str(screen)], check=True, timeout=20)
-        return
-    from PIL import ImageGrab
-
-    picture = ImageGrab.grab()
-    if screen:
-        picture.save(screen)
-    if target:
-        import ctypes.wintypes
-
-        box = ctypes.wintypes.RECT()
-        # 9 is DWMWA_EXTENDED_FRAME_BOUNDS: the window without its shadow.
-        ctypes.windll.dwmapi.DwmGetWindowAttribute(
-            ctypes.wintypes.HWND(native_window(window)), 9, ctypes.byref(box), ctypes.sizeof(box)
-        )
-        picture.crop((box.left, box.top, box.right, box.bottom)).save(target)
+WINDOWS_SCREEN = """
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $screen.Size)
+$picture.Save('{}')
+"""
 
 
-def native_window(window):
+def photograph_screen(target: Path) -> None:
+    command = ["/usr/sbin/screencapture", "-x", str(target)] if MAC else [
+        "powershell.exe", "-NoProfile", "-Command", WINDOWS_SCREEN.replace("{}", str(target))]
+    subprocess.run(command, check=True, timeout=60)
+
+
+def photograph(window, target: Path) -> None:
+    """The window on its own, next to a picture of the whole screen."""
     from helios.app import native
 
-    return native.handle(window)
+    screen = target.with_name(f"{target.stem}-screen.png")
+    photograph_screen(screen)
+    if MAC:
+        number = str(native.handle(window).windowNumber())
+        subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", number, str(target)], check=True, timeout=20)
+        return
+    from ctypes import byref, windll, wintypes
+
+    from gi.repository import GdkPixbuf
+
+    box = wintypes.RECT()
+    # 9 is DWMWA_EXTENDED_FRAME_BOUNDS: the window without its shadow.
+    windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(native.handle(window)), 9, byref(box), 16)
+    picture = GdkPixbuf.Pixbuf.new_from_file(str(screen))
+    left, top = max(box.left, 0), max(box.top, 0)
+    width, height = min(box.right, picture.get_width()) - left, min(box.bottom, picture.get_height()) - top
+    picture.new_subpixbuf(left, top, width, height).savev(str(target), "png", [], [])
+
+
+def open_normally(pictures: Path, app: Path) -> None:
+    """The way a new owner opens it: no sessions, no agent installed."""
+    log = Path.home() / ".helios" / "logs" / "helios.log"
+    log.unlink(missing_ok=True)
+    if MAC:
+        subprocess.run(["open", str(app)], check=True)
+        running, leave = ["pgrep", "-x", "Helios"], ["osascript", "-e", 'quit app "Helios"']
+    else:
+        os.startfile(Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs/Helios.lnk"))
+        running, leave = ["tasklist", "/FI", "IMAGENAME eq Helios.exe"], ["taskkill", "/IM", "Helios.exe"]
+
+    def said() -> str:
+        return log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+
+    def wait(what: str, done) -> None:
+        end = time.monotonic() + 60
+        while not done():
+            if time.monotonic() > end:
+                photograph_screen(pictures / "first-start-failed.png")
+                raise TimeoutError(f"{what}. The log says:\n{said()}")
+            time.sleep(0.5)
+
+    wait("Helios did not open its window", lambda: "model catalog" in said())
+    time.sleep(4)
+    photograph_screen(pictures / "first-start.png")
+    subprocess.run(leave, check=True, timeout=30)
+    wait("Helios did not quit", lambda: "Helios" not in subprocess.run(
+        [*running, *(["-l"] if MAC else [])], capture_output=True, text=True).stdout)
+    assert "CRITICAL" not in said() and "Traceback" not in said(), said()
 
 
 def main() -> None:
-    pictures = Path(sys.argv[1]).resolve()
-    pictures.mkdir(parents=True, exist_ok=True)
-    whole_screen = "--screen" in sys.argv
+    if not hasattr(sys, "_MEIPASS"):
+        app, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+        pictures.mkdir(parents=True, exist_ok=True)
+        open_normally(pictures, app)
+        again = "import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        program = app / "Contents" / "MacOS" / "Helios" if MAC else app
+        try:
+            done = subprocess.run([program, "-ISc", again, __file__, pictures], timeout=150, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+        except subprocess.TimeoutExpired as error:
+            photograph_screen(pictures / "failed.png")
+            sys.exit(f"Not finished after {error.timeout} seconds. It said:\n{error.stdout}")
+        print(done.stdout)
+        sys.exit(done.returncode)
+    demonstrate(Path(sys.argv[1]))
+
+
+def demonstrate(pictures: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="helios-native-", ignore_cleanup_errors=True) as temporary:
         root = Path(temporary)
         # A build machine can offer a home with an ordinary name for the pictures.
         home = Path(os.environ.get("HELIOS_DEMO_HOME") or root / "home")
         home.mkdir(exist_ok=True)
         isolate(root, home)
-        run(demo(home), pictures, whole_screen)
+        run(demo(home), pictures)
 
 
-def run(project: Path, pictures: Path, whole_screen: bool) -> None:
+def run(project: Path, pictures: Path) -> None:
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -248,17 +305,17 @@ def run(project: Path, pictures: Path, whole_screen: bool) -> None:
     previous_hook, sys.excepthook = sys.excepthook, lambda _kind, value, _tb: quit_with(value)
 
     def shoot(window, name: str) -> None:
-        photograph(window, pictures / f"{name}.png", pictures / f"{name}-screen.png" if whole_screen else None)
+        photograph(window, pictures / f"{name}.png")
 
     def steps(window):
         """Each yield hands control back to the app; False means "not ready, ask me again"."""
         from helios.main_window import MainWindow
 
         assert isinstance(window, MainWindow), "The normal main window did not launch"
-        if whole_screen and MAC:
-            from AppKit import NSApp
+        if MAC:
+            from AppKit import NSApplication
 
-            NSApp.activateIgnoringOtherApps_(True)
+            NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
         while "Overdue" not in transcript_text(window):
             yield False
         passed.append("fictional session shown")
