@@ -1,0 +1,86 @@
+"""The Mac's menu bar and window material. Loaded only on macOS."""
+
+from __future__ import annotations
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("GdkMacos", "4.0")
+from gi.repository import Adw, GdkMacos, Gio, GLib, Gtk  # noqa: E402, F401  GdkMacos types the surface
+
+import objc  # noqa: E402
+from AppKit import (  # noqa: E402
+    NSAppearance,
+    NSAppearanceNameAqua,
+    NSAppearanceNameDarkAqua,
+    NSViewHeightSizable,
+    NSViewWidthSizable,
+    NSVisualEffectBlendingModeBehindWindow,
+    NSVisualEffectMaterialSidebar,
+    NSVisualEffectView,
+    NSWindowBelow,
+)
+
+#: The system's text: family, and its size in pixels.
+TEXT = (".AppleSystemUIFont", 13)
+
+_MENUS = (
+    ("File", (
+        (("New Chat", "win.new-chat"), ("New Chat in Folder…", "win.new-chat-folder")),
+        (("Search Sessions…", "win.search"), ("Reload Sessions", "win.reload")),
+        (("Close Window", "window.close"),),
+    )),
+    ("Edit", (
+        (("Undo", "text.undo"), ("Redo", "text.redo")),
+        (("Cut", "clipboard.cut"), ("Copy", "clipboard.copy"),
+         ("Paste", "clipboard.paste"), ("Select All", "selection.select-all")),
+    )),
+    ("View", (
+        (("Sessions", "win.toggle-sessions"), ("Workspace Pane", "win.toggle-context"),
+         ("Browser", "win.toggle-browser")),
+        (("Agent Commands…", "win.agent-commands"), ("Message Box", "win.focus-composer")),
+    )),
+)
+
+
+def menu_bar(chat_rows: tuple[tuple[str, str], ...]) -> Gio.Menu:
+    """The menu bar. ``chat_rows`` are the menu button's rows on other desktops."""
+    bar = Gio.Menu()
+    chat = ("Chat", ((("Stop Turn", "win.stop-turn"),), chat_rows))
+    for title, sections in (*_MENUS, chat):
+        menu = Gio.Menu()
+        for rows in sections:
+            section = Gio.Menu()
+            for label, action in rows:
+                section.append(label, action)
+            menu.append_section(None, section)
+        bar.append_submenu(title, menu)
+    windows = Gio.MenuItem.new_submenu("Window", Gio.Menu())
+    windows.set_attribute_value("gtk-macos-special", GLib.Variant("s", "window-submenu"))
+    bar.append_item(windows)
+    return bar
+
+
+def handle(window: Gtk.Window):
+    """The NSWindow behind a GTK window."""
+    return objc.objc_object(c_void_p=window.get_surface().get_native_window())
+
+
+def dress(window: Gtk.Window) -> None:
+    """Put the system's sidebar material behind the window. helios.css decides
+    where it shows. "Reduce transparency" makes it solid by itself."""
+    content = handle(window).contentView()
+    material = NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+    material.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+    material.setMaterial_(NSVisualEffectMaterialSidebar)
+    material.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+    content.superview().addSubview_positioned_relativeTo_(material, NSWindowBelow, content)
+
+    def match_scheme(style: Adw.StyleManager, _pspec=None) -> None:
+        name = NSAppearanceNameDarkAqua if style.get_dark() else NSAppearanceNameAqua
+        handle(window).setAppearance_(NSAppearance.appearanceNamed_(name))
+
+    style = Adw.StyleManager.get_default()
+    style.connect("notify::dark", match_scheme)
+    match_scheme(style)

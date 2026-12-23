@@ -37,6 +37,7 @@ from helios.backend.browser_target import (  # noqa: E402
 )
 from helios.backend.media import media_path  # noqa: E402
 from helios.backend.transcript import ImageRef  # noqa: E402
+from helios.desktop import keys  # noqa: E402
 from helios.log import get_logger  # noqa: E402
 
 _log = get_logger("browser")
@@ -558,7 +559,7 @@ class BrowserPane(Gtk.Box):
         self._button(bar, "tab-new-symbolic", "New tab", self._new_blank_tab)
         self._button(bar, "camera-photo-symbolic", "Add a screenshot of this page to the chat", self._attach_snapshot)
         self._external = self._button(bar, "external-link-symbolic", "Open in your browser", self._open_external)
-        self._button(bar, "window-close-symbolic", "Hide browser (Ctrl+Shift+B)", on_close)
+        self._button(bar, "window-close-symbolic", f"Hide browser ({keys('Ctrl+Shift+B')})", on_close)
         self.append(bar)
 
         self._banner = Adw.Banner(button_label="Retry")

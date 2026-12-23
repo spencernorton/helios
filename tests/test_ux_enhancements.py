@@ -17,9 +17,10 @@ def _gtk_or_skip() -> None:
 
 def test_header_brand_shows_the_symbolic_globe() -> None:
     _gtk_or_skip()
+    from helios.desktop import GLOBE_ICON
     from helios.main_window import build_brand_lockup
 
-    assert build_brand_lockup().get_first_child().get_icon_name() == "network-workgroup-symbolic"
+    assert build_brand_lockup().get_first_child().get_icon_name() == GLOBE_ICON
 
 
 def test_composer_placeholder_aligns_with_textview_and_readonly_disables_shot() -> None:

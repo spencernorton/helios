@@ -21,6 +21,7 @@ from helios.backend.slash_commands import (
 from helios.backend.attachments import mentioned_images
 from helios.backend.media import media_path
 from helios.backend.transcript import ImageRef
+from helios.desktop import keys
 from helios.resources.icons import LAUNCH_ICON_NAME
 from helios.widgets.image_strip import ImageStrip
 from helios.widgets.slash_popover import SlashPopover
@@ -149,7 +150,7 @@ class Composer(Gtk.Box):
         # The launch glyph is packaged and registered by HeliosApplication,
         # so its silhouette never changes with the host icon theme.
         self._send_btn = Gtk.Button.new_from_icon_name(LAUNCH_ICON_NAME)
-        self._send_btn.set_tooltip_text("Send message (Ctrl+Enter)")
+        self._send_btn.set_tooltip_text(f"Send message ({keys('Ctrl+Enter')})")
         self._send_btn.add_css_class("suggested-action")
         self._send_btn.add_css_class("circular")
         self._send_btn.add_css_class("helios-send-button")
@@ -218,7 +219,7 @@ class Composer(Gtk.Box):
         # Commands open a capability-driven launcher; they never insert pretend
         # protocol commands into the user's prompt.
         self._commands_btn = Gtk.Button.new_from_icon_name("system-run-symbolic")
-        self._commands_btn.set_tooltip_text("Agent commands (Ctrl+Shift+P)")
+        self._commands_btn.set_tooltip_text(f"Agent commands ({keys('Ctrl+Shift+P')})")
         self._commands_btn.add_css_class("flat")
         self._commands_btn.add_css_class("circular")
         self._commands_btn.set_size_request(36, 36)
@@ -450,7 +451,7 @@ class Composer(Gtk.Box):
     def _refresh_placeholder(self) -> None:
         if self._busy:
             self._placeholder.set_label(
-                f"{self._assistant_label} is working - type to queue your next message (Ctrl+Enter)"
+                f"{self._assistant_label} is working - type to queue your next message ({keys('Ctrl+Enter')})"
             )
         else:
             self._placeholder.set_label(self._default_placeholder_text())
@@ -458,7 +459,7 @@ class Composer(Gtk.Box):
     def _default_placeholder_text(self) -> str:
         return (
             f"Send a message to {self._assistant_label}...  "
-            "(Ctrl+Enter to send, Enter for newline)"
+            f"({keys('Ctrl+Enter')} to send, Enter for newline)"
         )
 
     def _on_buffer_changed(self, buf: Gtk.TextBuffer) -> None:
@@ -591,9 +592,7 @@ class Composer(Gtk.Box):
             not self._busy or has_text or bool(self._send_acceptance_ack_id)
         )
         self._send_btn.set_tooltip_text(
-            "Queue message (Ctrl+Enter)"
-            if self._busy
-            else "Send message (Ctrl+Enter)"
+            f"{'Queue' if self._busy else 'Send'} message ({keys('Ctrl+Enter')})"
         )
         _set_send_accessibility(self._send_btn, queued=self._busy)
 

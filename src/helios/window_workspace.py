@@ -13,6 +13,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from helios.backend import execution_plan, model_catalog, notifications
 from helios.backend.ui_state import RIGHT_PANE_TAB_KEY, RIGHT_PANE_WIDTH_KEY
+from helios.desktop import keys
 from helios.log import get_logger
 
 _log = get_logger("window")
@@ -251,12 +252,12 @@ class WindowWorkspaceMixin:
                     btn.add_css_class("helios-has-background")
                     btn.set_tooltip_text(
                         f"Workspace pane — {count} background task"
-                        f"{'s' if count != 1 else ''} running (Ctrl+3)"
+                        f"{'s' if count != 1 else ''} running ({keys('Ctrl+3')})"
                     )
                 else:
                     btn.remove_css_class("helios-has-background")
                     btn.set_tooltip_text(
-                        "Toggle workspace pane — Changes, Terminal, Background (Ctrl+3)"
+                        f"Toggle workspace pane — Changes, Terminal, Background ({keys('Ctrl+3')})"
                     )
 
     def _on_right_stack_child_changed(self, _stack, _pspec) -> None:

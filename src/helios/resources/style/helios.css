@@ -190,6 +190,28 @@ window.helios-glass .helios-session-list list {
     background-color: transparent;
 }
 
+/* ── Mac and Windows ──────────────────────────────────────────────
+ * The system's own sidebar material sits behind the window (see dress() in
+ * mac.py and windows.py). The session column lets it through and the
+ * conversation stays solid. With glass on, the rules above apply unchanged,
+ * over that same material. */
+window.helios-native:not(.helios-glass) {
+    background-color: transparent;
+}
+
+window.helios-native:not(.helios-glass) .helios-content-column {
+    background-color: @window_bg_color;
+}
+
+window.helios-native:not(.helios-glass) .helios-session-column {
+    background-color: alpha(@sidebar_bg_color, 0.4);
+}
+
+window.helios-native:not(.helios-glass) .helios-session-list,
+window.helios-native:not(.helios-glass) .helios-session-list list {
+    background-color: transparent;
+}
+
 .helios-context-preview {
     font-size: 10pt;
     background: transparent;
