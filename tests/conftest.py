@@ -80,6 +80,8 @@ if sys.platform == "win32":
 
     pytest.MonkeyPatch.setenv = _setenv_and_profile
 
+    import helios.windows  # noqa: E402, F401  as the app does, before any window exists
+
 #: Tests of something that Windows has no equivalent for.
 _NOT_ON_WINDOWS = {
     "permission bits; files in the user's folder are private there": """

@@ -22,6 +22,12 @@ import types
 from helios import desktop
 from helios.backend.process import host
 
+# Windows ends a program, without a word, that asks C for an unknown date format or
+# for a file number that is closed. Elsewhere that is an error, and here too with
+# something to call instead: any function that changes nothing.
+ctypes.cdll.ucrtbase._set_invalid_parameter_handler(
+    ctypes.cast(ctypes.windll.kernel32.GetCurrentProcessId, ctypes.c_void_p))
+
 # ── Files ───────────────────────────────────────────────────────────────
 
 # Otherwise os.read() on a file from os.open() changes line endings.
@@ -120,7 +126,7 @@ subprocess.Popen = _Popen
 def _execve(_program, argv, env) -> None:
     """Windows would end this program and start the other as a stranger to whoever
     waits for this one. So this one stays, and ends with it."""
-    child = subprocess.Popen(argv, env=env, start_new_session=True)
+    child = subprocess.Popen(argv, env=env, stdin=0, stdout=1, stderr=2, start_new_session=True)
     host.tie(child.pid)
     os._exit(ctypes.c_int(child.wait()).value)
 

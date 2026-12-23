@@ -244,4 +244,5 @@ def _humanize(ts: float) -> str:
         return f"{int(delta / 3600)}h ago"
     if delta < 86400 * 30:
         return f"{int(delta / 86400)}d ago"
-    return datetime.fromtimestamp(ts).astimezone().strftime("%b %-d")
+    date = datetime.fromtimestamp(ts)
+    return f"{date:%b} {date.day}"

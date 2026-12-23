@@ -409,7 +409,7 @@ class MessageBubble(Gtk.Box):
                 "system": "System",
             }.get(turn.role, turn.role.title()),
             turn.role,
-            dt.strftime("%b %-d, %H:%M") if dt is not None else "",
+            f"{dt:%b} {dt.day}, {dt:%H:%M}" if dt is not None else "",
             lambda: _message_copy_text(turn),
             # A tool-only turn has nothing to copy, but the button still has
             # to hold the row open at the same height as a prose turn's.

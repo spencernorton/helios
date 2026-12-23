@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -471,6 +472,18 @@ def test_a_project_root_is_served_only_to_its_own_tab_and_only_inside(tmp_path):
         request = _Request(uri, view_uri)
         _serve_project_file(request)
         assert request.result[0] == "error", uri
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only WebView2 shows a project under another address")
+def test_only_a_projects_own_address_is_taken_for_it():
+    from helios.webkit_windows import _inside
+
+    inside = lambda text: _inside(text, {"helios-file": None})  # noqa: E731
+    assert inside("http://a1.helios-file.localhost/x.html#y") == "helios-file://a1/x.html#y"
+    assert inside('{"url": "http://a1.helios-file.localhost/"}') == '{"url": "helios-file://a1/"}'
+    for other in ("http://a1.helios-file.localhost:8080/", "http://a1.helios-file.localhost.example.com/",
+                  "https://a1.helios-file.localhost/", "http://localhost/a1.helios-file.localhost"):
+        assert inside(other) == other
 
 
 def test_text_without_a_known_type_is_shown_as_text():

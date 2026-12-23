@@ -2475,7 +2475,8 @@ def _humanize_age(ts: float) -> str:
     if delta < 86400 * 30:
         d = int(delta / 86400)
         return f"{d} day{'s' if d != 1 else ''} ago"
-    return datetime.fromtimestamp(ts).astimezone().strftime("%b %-d, %Y")
+    date = datetime.fromtimestamp(ts)
+    return f"{date:%b} {date.day}, {date:%Y}"
 
 
 def _humanize_size(n: int) -> str:

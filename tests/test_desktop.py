@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +50,11 @@ def test_a_terminal_command_survives_spaces_and_quotes(tmp_path):
         argv = ["bash", "-c", line]
     said = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True).stdout.split("\n")
     assert [text.strip() for text in said[:2]] == [str(folder), "done"]
+
+
+def test_dates_are_written_only_in_ways_that_windows_knows():
+    source = Path(desktop.__file__).parent
+    assert not [path.name for path in source.rglob("*.py") if re.search(r"%-[dmyHIMSj]", path.read_text("utf-8"))]
 
 
 def test_a_program_from_npm_starts_without_cmd(monkeypatch, tmp_path):

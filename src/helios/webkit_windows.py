@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import json
+import re
 import weakref
 from ctypes import WINFUNCTYPE, byref, c_int, c_int64, c_long, c_ulong, c_void_p, c_wchar_p, wintypes
 from types import SimpleNamespace
@@ -233,12 +234,11 @@ def _outside(uri: str, schemes) -> str:
     return f"http://{host}.{scheme.lower()}.localhost{slash}{path}"
 
 
-def _inside(uri: str, schemes) -> str:
-    host = (urlsplit(uri).hostname or "") if uri.startswith("http://") else ""
+def _inside(text: str, schemes) -> str:
+    """An address, or a page's answer, with ours in place of the ones WebView2 uses."""
     for scheme in schemes:
-        if host.endswith(end := f".{scheme}.localhost"):
-            return f"{scheme}://{host.removesuffix(end)}{uri.split(host, 1)[1]}"
-    return uri
+        text = re.sub(rf"\bhttp://([^\s/\"'<>]+)\.{scheme}\.localhost(?![\w.:-])", rf"{scheme}://\1", text)
+    return text
 
 
 # ── the view ─────────────────────────────────────────────────────────────
@@ -325,7 +325,7 @@ class WebView(NativeWebView):
         listen(web, 7, WebView._on_starting)
         listen(web, 9, WebView._on_content)
         listen(web, 11, WebView._on_moved)
-        listen(web, 13, WebView._on_history)
+        listen(web, 13, WebView._on_moved)
         listen(web, 15, WebView._on_completed)
         listen(web, 21, WebView._on_dialog_opening)
         listen(web, 23, lambda _view, args: args(7, 2))  # camera, location and so on: no
@@ -354,12 +354,29 @@ class WebView(NativeWebView):
         self.emit("load-changed", LoadEvent.REDIRECTED if args.get(5) else LoadEvent.STARTED)
 
     def _on_content(self, _args) -> None:
-        self._on_moved()
+        self._read_address()
         self._set("estimated-load-progress", 0.6)
         self.emit("load-changed", LoadEvent.COMMITTED)
 
-    def _on_moved(self, _args=None) -> None:
+    def _read_address(self) -> None:
         self._set("uri", _inside(self._page.web.text(4), self._schemes))
+
+    def _on_moved(self, _args) -> None:
+        def moved() -> None:
+            self._read_address()
+            self.notify("uri")  # the pane's back and forward buttons
+
+        self._learn_history(moved)
+
+    def _learn_history(self, then) -> None:
+        """What the pane does after ``then`` can depend on where "back" leads."""
+        def done(result, _error) -> None:
+            if result is not None:
+                self._history = [_inside(e["url"], self._schemes) for e in result["entries"]]
+                self._entry = result["currentIndex"]
+            then()
+
+        self._ask_page("Page.getNavigationHistory", {}, done)
 
     def _on_title(self, _args) -> None:
         title, address = self._page.web.text(48), self._page.web.text(4)
@@ -368,7 +385,7 @@ class WebView(NativeWebView):
         self._set("title", "" if unnamed else title)
 
     def _on_completed(self, args: _Com) -> None:
-        self._on_moved()
+        self._read_address()
         self._on_title(None)
         self._set("is-loading", False)
         self._set("estimated-load-progress", 1.0)
@@ -379,16 +396,7 @@ class WebView(NativeWebView):
             code = args.get(4)
             self.emit("load-failed", LoadEvent.FINISHED, self.get_uri(), network_error(
                 _PROBLEMS.get(code, "The page could not be loaded."), cancelled=code in (9, 14)))
-        self.emit("load-changed", LoadEvent.FINISHED)
-
-    def _on_history(self, _args) -> None:
-        def done(result, _error) -> None:
-            if result is not None:
-                self._history = [_inside(e["url"], self._schemes) for e in result["entries"]]
-                self._entry = result["currentIndex"]
-            self.notify("uri")  # the pane's back and forward buttons
-
-        self._ask_page("Page.getNavigationHistory", {}, done)
+        self._learn_history(lambda: self.emit("load-changed", LoadEvent.FINISHED))
 
     def _on_dialog_opening(self, args: _Com) -> None:
         kind = args.get(4)
@@ -520,7 +528,8 @@ class WebView(NativeWebView):
                 return
             if error is None and (problem := result.get("exceptionDetails")):
                 error = str((problem.get("exception") or {}).get("description") or problem.get("text"))
-            callback(self, ("", error) if error else (str(result["result"].get("value")), None))
+            callback(self, ("", error) if error else (
+                _inside(str(result["result"].get("value")), self._schemes), None))
 
         def evaluate(place: dict) -> None:
             self._ask_page("Runtime.evaluate", {"expression": script, "returnByValue": True, **place}, answered)

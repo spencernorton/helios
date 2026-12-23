@@ -706,6 +706,28 @@ CHECKS += [turns_translucent, runs_a_shell, fills_the_menu_bar] if MAC else []
 ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal]
 
 
+def report_invalid_calls() -> None:
+    """Say who asks Windows' C library for something it does not know (see helios/_windows.py)."""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+
+    @ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p)
+    def report(*_details) -> None:
+        frames = (ctypes.c_void_p * 20)()
+        count = ctypes.windll.ntdll.RtlCaptureStackBackTrace(0, 20, frames, None)
+        print("AN INVALID CALL TO C, from", flush=True)
+        for address in frames[:count]:
+            module, name = ctypes.c_void_p(), ctypes.create_unicode_buffer(260)
+            kernel32.GetModuleHandleExW(6, ctypes.c_void_p(address), ctypes.byref(module))
+            kernel32.GetModuleFileNameW(module, name, 260)
+            print("  ", Path(name.value).name, hex(address - (module.value or 0)), flush=True)
+        faulthandler.dump_traceback()
+
+    globals()["_report"] = report  # ctypes does not keep it
+    ctypes.cdll.ucrtbase._set_invalid_parameter_handler(report)
+
+
 def run(project: Path, pictures: Path, check) -> None:
     import gi
 
@@ -718,6 +740,8 @@ def run(project: Path, pictures: Path, check) -> None:
     from helios.backend import ui_state
 
     faulthandler.enable()
+    if not MAC:
+        report_invalid_calls()
     log.setup()
     log.install_excepthook()
     ui_state.store().set("color_scheme", "dark")

@@ -54,36 +54,7 @@ jobs:
         run: |
           python -c "import os; assert os.sep != '/'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          @'
-          BASE = __import__("os").environ["RUNNER_TEMP"] + "\\t"
-          __import__("os").makedirs(BASE)
-          # TEMPORARY while bringing the suite up: every file in its own process.
-          import concurrent.futures, glob, os, subprocess, sys, time
-          def one(path):
-              start = time.time()
-              try:
-                  done = subprocess.run([sys.executable, "-X", "faulthandler", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", "-rfE",
-                      "-o", "faulthandler_timeout=60", f"--basetemp={BASE}/{os.path.basename(path)[5:-3]}", path],
-                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", timeout=240)
-                  return path, done.returncode, done.stdout, time.time() - start
-              except subprocess.TimeoutExpired as error:
-                  said = error.stdout or ""
-                  return path, "TIMEOUT", said if isinstance(said, str) else said.decode(errors="replace"), time.time() - start
-          files = sorted(glob.glob("tests/test_*.py"), key=os.path.getsize, reverse=True)
-          bad = []
-          with concurrent.futures.ThreadPoolExecutor(4) as pool:
-              for path, status, said, took in pool.map(one, files):
-                  if status in (0, 5):
-                      continue
-                  bad.append((path, status, said))
-                  print(f"##[group]{path}: {status} after {took:.0f}s", said[-60000:], "##[endgroup]", sep="\n", flush=True)
-          print("SUMMARY")
-          for path, status, said in bad:
-              print("FILE", path, status, said.strip().splitlines()[-1:] )
-              print(*(line for line in said.splitlines() if line.startswith(("FAILED", "ERROR"))), sep="\n")
-          sys.exit(bool(bad))
-          '@ > $env:RUNNER_TEMP\each.py
-          python $env:RUNNER_TEMP\each.py
+          python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 --basetemp="$env:RUNNER_TEMP\t"
   build:
     runs-on: windows-2025
     timeout-minutes: 30

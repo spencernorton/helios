@@ -7,6 +7,13 @@ import os
 import subprocess
 from ctypes import wintypes
 
+import gi
+
+# Before any window exists: PyGObject keeps the first class it makes for a type,
+# and without this the one for a window would lack what is asked for below.
+gi.require_version("GdkWin32", "4.0")
+from gi.repository import GdkWin32  # noqa: E402
+
 #: The system's text: family, and its size in pixels.
 TEXT = ("Segoe UI Variable Text", 14)
 #: helios.css has the rest of the look under this name.
@@ -21,11 +28,6 @@ _CLIP_CHILDREN = 0x02000000
 
 def handle(window) -> int:
     """The HWND behind a GTK window."""
-    import gi
-
-    gi.require_version("GdkWin32", "4.0")
-    from gi.repository import GdkWin32
-
     return GdkWin32.Win32Surface.get_handle(window.get_surface())
 
 
@@ -33,8 +35,6 @@ def dress(window) -> None:
     """Keep GTK from drawing over a web page in its window, and the window on the screen."""
     hwnd = handle(window)
     _user32.SetWindowLongPtrW(hwnd, -16, _user32.GetWindowLongPtrW(hwnd, -16) | _CLIP_CHILDREN)
-    from gi.repository import GdkWin32
-
     monitor = window.get_display().get_monitor_at_surface(window.get_surface())
     free = GdkWin32.Win32Monitor.get_workarea(monitor)
     width, height = window.get_default_size()
