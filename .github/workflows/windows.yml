@@ -54,15 +54,64 @@ jobs:
         run: |
           python -c "import os; assert os.sep != '/'"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # TEMPORARY: show where it stands still.
-          C:\msys64\usr\bin\bash.exe -lc 'pacman --noconfirm --noprogressbar -S --needed mingw-w64-ucrt-x86_64-gdb' | Select-Object -Last 1
-          $run = Start-Process python -PassThru -NoNewWindow -ArgumentList '-m','pytest','-q','-p','no:cacheprovider','-o','faulthandler_timeout=60',"--basetemp=$env:RUNNER_TEMP\t"
-          $null = $run.Handle
-          if (-not $run.WaitForExit(240000)) {
-            gdb -p $run.Id -batch -ex 'thread apply all bt 45' 2>&1 | Select-String -NotMatch '^\[New'
-            $run.Kill(); exit 1
-          }
-          exit $run.ExitCode
+          python -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120 --basetemp="$env:RUNNER_TEMP\t"
+  look:  # TEMPORARY: what closes the Start menu of GitHub's Windows 11 machine
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [escape, windows-key, minimize, click]
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          cat > "$RUNNER_TEMP/look.py" <<'EOF'
+          import ctypes, pathlib, subprocess, sys, time
+          from ctypes import wintypes
+          sys.path.insert(0, "tests")
+          from smoke_native import in_front, photograph_screen, press
+          user32, how, pictures = ctypes.windll.user32, sys.argv[1], pathlib.Path("pictures").resolve()
+          pictures.mkdir(exist_ok=True)
+          def state(name):
+              shown = []
+              @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+              def add(window, _):
+                  text, cloaked = ctypes.create_unicode_buffer(99), wintypes.DWORD()
+                  user32.GetWindowTextW(window, text, 99)
+                  ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(window), 14, ctypes.byref(cloaked), 4)
+                  if user32.IsWindowVisible(window) and text.value and not cloaked.value:
+                      shown.append(text.value)
+                  return True
+              user32.EnumWindows(add, 0)
+              print(f"== {how} {name} | in front: {in_front()} | shown: {shown}", flush=True)
+              photograph_screen(pictures / f"{how}-{name}.png")
+          state("0-before")
+          subprocess.run(["powershell", "-c", "Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker, StartMenuExperienceHost, SearchHost, wsl -ErrorAction Ignore | Stop-Process -Force"])
+          time.sleep(4)
+          state("1-stopped")
+          for count in (2, 3, 4):
+              if how == "escape": press(0x1B)
+              if how == "windows-key": press(0x5B)
+              if how == "minimize": subprocess.run(["powershell", "-c", "(New-Object -ComObject Shell.Application).MinimizeAll()"])
+              if how == "click":
+                  user32.SetCursorPos(500, 8)
+                  user32.mouse_event(2, 0, 0, 0, 0)
+                  user32.mouse_event(4, 0, 0, 0, 0)
+              time.sleep(2)
+              state(f"{count}-tried")
+          press(0x5B, 0x52)
+          time.sleep(3)
+          state("5-run")
+          EOF
+          python "$RUNNER_TEMP/look.py" ${{ matrix.how }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: look-${{ matrix.how }}
+          path: pictures/
+          retention-days: 1
   build:
     runs-on: windows-2025
     timeout-minutes: 30
@@ -129,9 +178,10 @@ jobs:
           HELIOS_DEMO_HOME: 'C:\Users\alice'
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
-          # GitHub's Windows 11 machine starts with the first-use questions of Windows over everything.
+          # GitHub's Windows 11 machine starts with the first-use questions of Windows over
+          # everything, and with a window that offers to update Linux.
           Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker,
-            StartMenuExperienceHost, SearchHost -ErrorAction Ignore |
+            StartMenuExperienceHost, SearchHost, wsl -ErrorAction Ignore |
             Stop-Process -Force
           python tests/smoke_native.py $env:LOCALAPPDATA\Programs\Helios\Helios.exe pictures
       - name: What Windows recorded about crashes

@@ -6,6 +6,7 @@ import atexit
 import ctypes
 import os
 import subprocess
+import threading
 from ctypes import wintypes
 
 import gi
@@ -13,7 +14,7 @@ import gi
 # Before any window exists: PyGObject keeps the first class it makes for a type,
 # and without this the one for a window would lack what is asked for below.
 gi.require_version("GdkWin32", "4.0")
-from gi.repository import GdkWin32, GLib  # noqa: E402
+from gi.repository import GdkWin32, Gio, GLib  # noqa: E402
 
 from helios import desktop  # noqa: E402
 
@@ -129,6 +130,27 @@ def withdraw_notification(nid: str) -> None:
     if _shown is not None and _shown[0] == nid:
         _shown = None
         _shell32.Shell_NotifyIconW(_REMOVE, _icon)
+
+
+# ── a second start ───────────────────────────────────────────────────────
+
+def join_bus(app) -> None:
+    """Look for a Helios that is already open, as run() does, but not for ever.
+
+    All GTK programs of a person share one message bus here, a small program. When
+    the one that started it has another home folder, GLib waits for ever: its client
+    finds no secret to answer with, and says nothing. Without the bus Helios opens
+    all the same, only a second start then opens a second window.
+    """
+    limit = Gio.Cancellable()
+    timer = threading.Timer(5, limit.cancel)
+    timer.start()
+    try:
+        app.register(limit)
+    except GLib.Error:
+        pass  # stopped halfway: run() asks again
+    finally:
+        timer.cancel()
 
 
 # ── agents ───────────────────────────────────────────────────────────────

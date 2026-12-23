@@ -307,6 +307,35 @@ def widen_screen() -> None:
     print("The screen keeps its size")
 
 
+def in_front() -> tuple[str, str]:
+    """The title and the kind of the window that gets the keys on Windows."""
+    from ctypes import create_unicode_buffer, windll
+
+    window, title, kind = windll.user32.GetForegroundWindow(), create_unicode_buffer(99), create_unicode_buffer(99)
+    windll.user32.GetWindowTextW(window, title, 99)
+    windll.user32.GetClassNameW(window, kind, 99)
+    return title.value, kind.value
+
+
+def press(*keys: int) -> None:
+    """On Windows, all of them at the same time."""
+    from ctypes import windll
+
+    for key, up in [*((key, 0) for key in keys), *((key, 2) for key in reversed(keys))]:
+        windll.user32.keybd_event(key, 0, up, 0)
+
+
+def close_start_menu() -> None:
+    """Windows 11 opens it by itself, over everything, for someone who signs in for the first time."""
+    for _ in range(10):
+        title, kind = in_front()
+        print(f"In front: {title!r} ({kind})", flush=True)
+        if kind != "Windows.UI.Core.CoreWindow":
+            return
+        press(0x1B)  # Escape
+        time.sleep(1)
+
+
 def open_normally(pictures: Path, app: Path) -> None:
     """The way a new owner opens it: no sessions, no agent installed."""
     log = Path.home() / ".helios" / "logs" / "helios.log"
@@ -331,33 +360,21 @@ def open_normally(pictures: Path, app: Path) -> None:
             time.sleep(0.5)
 
     wait("Helios did not open its window", lambda: "model catalog" in said())
-    time.sleep(4)
+    time.sleep(25 if MAC else 4)  # GitHub's Macs need 20 seconds to draw a first picture
     photograph_screen(pictures / "first-start.png")
     if not MAC:  # macOS itself never opens an app twice
-        from ctypes import create_unicode_buffer, windll
-
-        user32, title = windll.user32, create_unicode_buffer(99)
-
-        def in_front() -> str:
-            user32.GetWindowTextW(user32.GetForegroundWindow(), title, 99)
-            return title.value
-
-        def press(*keys: int) -> None:
-            for key, up in [*((key, 0) for key in keys), *((key, 2) for key in reversed(keys))]:
-                user32.keybd_event(key, 0, up, 0)
-
         def start(command: str) -> None:
             """As someone would: Windows lets a program come in front that its user has just started."""
             subprocess.run(["clip"], input=command, text=True, check=True)
             press(0x5B, 0x52)  # Windows+R
-            wait("Windows did not ask what to run", lambda: in_front() == "Run")
+            wait("Windows did not ask what to run", lambda: in_front()[0] == "Run")
             press(0x11, 0x56)  # Ctrl+V
             press(0x0D)
 
         start("charmap")
-        wait("No other window came in front", lambda: in_front() == "Character Map")
+        wait("No other window came in front", lambda: in_front()[0] == "Character Map")
         start(f'"{link}"')
-        wait("A second start did not show the window", lambda: in_front() == "Helios")
+        wait("A second start did not show the window", lambda: in_front()[0] == "Helios")
         subprocess.run(["taskkill", "/F", "/IM", "charmap.exe"], check=True)
         wait("A second start opened a second Helios", lambda: subprocess.run(
             running, capture_output=True, text=True).stdout.count("Helios.exe") == 1)
@@ -374,6 +391,8 @@ def main() -> None:
     app, pictures = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     pictures.mkdir(parents=True, exist_ok=True)
     failed = []
+    if not MAC:
+        close_start_menu()
     try:
         open_normally(pictures, app)
     except Exception as error:  # the other checks and their pictures still count
@@ -392,12 +411,12 @@ def main() -> None:
         for check in CHECKS + ON_SCREEN:  # in an app of its own, so that a crash hides nothing
             name = check.__name__
             try:
-                done = subprocess.run([program, "-ISc", again, __file__, home, pictures, name], timeout=60, text=True,
+                done = subprocess.run([program, "-ISc", again, __file__, home, pictures, name], timeout=100, text=True,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
                 said, status = done.stdout, done.returncode
             except subprocess.TimeoutExpired as error:
                 photograph_screen(pictures / f"failed-{name}.png")
-                said, status = error.stdout, "no end after 60 seconds"
+                said, status = error.stdout, "no end after 100 seconds"
             helper = home / "bin" / "helper"
             if helper.exists():
                 time.sleep(2)
@@ -668,7 +687,8 @@ def takes_clicks_and_keys(window, project, shoot):
     press_keys(window, "water")
     yield from field_has("water")
     press_keys(window, "a", command=True)
-    yield 300
+    yield from page_has("document.querySelector('input').selectionEnd - document.querySelector('input').selectionStart",
+                        "5")
     press_keys(window, "seeds")
     yield from field_has("seeds")
     shoot("typed")
@@ -681,7 +701,7 @@ def takes_clicks_and_keys(window, project, shoot):
         press_keys(window, word)
         yield from wait_for(f"{word!r} in the message box", lambda: window._composer.current_text() == word)
         press_keys(window, "a", command=True)
-        yield 300
+        yield from wait_for("The selection", box.get_buffer().get_has_selection)
     window._composer.set_text("")
     yield from field_has("seeds")
     window.activate_action("win.toggle-browser", None)

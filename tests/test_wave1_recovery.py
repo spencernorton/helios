@@ -528,7 +528,7 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, GLib, Gtk
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
     if Gdk.Display.get_default() is None:
         pytest.skip("No GTK display available")
@@ -601,9 +601,10 @@ def test_approval_code_detail_renders_visible_non_collapsed_height():
         GLib.timeout_add(300, inspect)
 
     app.connect("activate", on_activate)
-    end = GLib.timeout_add_seconds(20, app.quit)  # an error above must not leave it open
+    no_bus = Gio.Cancellable()
+    no_bus.cancel()
+    app.register(no_bus)  # with the home folder of a test, GLib waits for ever for the bus on Windows
     app.run([])
-    GLib.source_remove(end)
 
     assert observed.get("text_view_count") == 1
     assert observed.get("scroller_count") == 1

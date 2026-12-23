@@ -152,7 +152,7 @@ class HeliosApplication(Adw.Application):
             return
         note = Gio.Notification.new(title)
         note.set_body(body)
-        note.set_default_action_and_target_value(f"app.{action}", target)
+        note.set_default_action_and_target(f"app.{action}", target)
         if urgent:
             note.set_priority(Gio.NotificationPriority.HIGH)
         self.send_notification(nid, note)

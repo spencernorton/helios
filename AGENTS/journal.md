@@ -12,6 +12,8 @@
 - Expect C on Windows to end the app without a word when it gets a date format or a file number it does not know. `%-d` in three date labels did that to every session with a dated message. `_windows.py` turns such a call into an error, as on Linux.
 - Name the fonts on Windows. What Pango calls *monospace* there is Courier New, and *Sans* is Tahoma.
 - Show notifications on Windows through Windows itself. GLib shows them too, but a click on one of its own does nothing, so *Claude finished* would not lead to the session.
+- Open the session when someone clicks *Claude finished*, on Linux too. The call had a name that Python does not know, and the error was swallowed, so the click only brought the window.
+- Give Windows' message bus five seconds. All GTK programs of a person share one there, and when another of them started it with a different home folder, GLib waits for an answer for ever. Helios then opens without it and does not notice a second start.
 - Name Helios's own icons `helios-…`. GTK prefers a coloured icon of the system's theme over an app's own with the same name, on Linux too.
 - Package both with PyInstaller: a disk image for Apple silicon, an installer for one person on Windows. Neither is signed yet.
 - Test the installed apps on clean machines. `tests/smoke_native.py` opens them the way a new owner does, then runs each check in an app of its own: an agent turn with a stand-in, the browser pane, real clicks and keys, the folder picker, a notification. Its pictures are attached to every run.

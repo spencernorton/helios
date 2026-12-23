@@ -18,7 +18,7 @@ def main() -> int:
 
     adopt_login_path()
     if WINDOWS:
-        from helios.windows import share_console
+        from helios.windows import join_bus, share_console
 
         share_console()
 
@@ -40,6 +40,8 @@ def main() -> int:
     from helios.app import HeliosApplication
 
     app = HeliosApplication()
+    if WINDOWS:
+        join_bus(app)
     return app.run(sys.argv)
 
 

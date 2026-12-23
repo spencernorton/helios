@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -114,3 +116,18 @@ def test_a_file_can_be_replaced_while_someone_reads_it(tmp_path):
 ])
 def test_a_folder_is_labelled_by_its_last_two_names(path, label):
     assert desktop.short_path(path) == label
+
+
+@pytest.mark.skipif(not desktop.WINDOWS, reason="Elsewhere the system runs the message bus")
+def test_a_message_bus_that_never_answers_does_not_keep_helios_from_opening():
+    code = ("from gi.repository import Gio; from helios.windows import join_bus; "
+            "app = Gio.Application(application_id='com.example.HeliosBus'); join_bus(app); "
+            "print(app.get_is_registered(), app.get_dbus_connection())")
+    began = time.monotonic()
+    with socket.create_server(("127.0.0.1", 0)) as bus:  # takes the connection and says nothing
+        helios = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            env={**os.environ, "PYTHONPATH": str(Path(desktop.__file__).parents[1]),
+                 "DBUS_SESSION_BUS_ADDRESS": f"tcp:host=127.0.0.1,port={bus.getsockname()[1]}"})
+    assert helios.stdout.split() == ["True", "None"], helios.stderr
+    assert time.monotonic() - began >= 5, "it was turned away at once, so nothing was tested"
