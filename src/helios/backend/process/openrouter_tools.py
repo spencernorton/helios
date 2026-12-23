@@ -52,7 +52,6 @@ from helios.backend.process.env_scrub import (
     NORVI_TRACKER_ENV,
     scrubbed_child_env,
 )
-from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
 from helios.log import get_logger
 
 _log = get_logger("openrouter-tools")
@@ -63,7 +62,6 @@ __all__ = [
     "normalize_plan",
     "READ_ONLY_TOOLS",
     "TOOL_SCHEMAS",
-    "approval_summary",
     "decide",
     "execute_tool",
     "outside_target",
@@ -347,6 +345,15 @@ TOOL_SCHEMAS: tuple[dict, ...] = (
         ["pattern"],
     ),
 )
+
+
+def known_arguments(tool_name: str, arguments: dict) -> dict:
+    """What a built-in tool reads. It ignores the rest, so a dialog must not show it."""
+    for schema in TOOL_SCHEMAS:
+        if schema["function"]["name"] == tool_name:
+            known = schema["function"]["parameters"]["properties"]
+            return {key: value for key, value in arguments.items() if key in known}
+    return arguments
 
 
 # ── execution ──────────────────────────────────────────────────────────────
@@ -960,100 +967,3 @@ def _run_glob(arguments: dict, cwd: str) -> str:
                 found.append(f"[truncated at {_GLOB_MAX_RESULTS} results]")
                 break
     return "\n".join(found) or "(no files matched)"
-
-
-# ── approval prompt text (mirrors cli_driver._tool_approval_summary) ──────
-
-_APPROVAL_TEXT_LIMIT = 1200
-
-
-def _truncate(text: str, limit: int = _APPROVAL_TEXT_LIMIT) -> str:
-    """Cut ``text`` to ``limit`` chars, but say so.
-
-    F-11, measured 2026-09-03: the previous silent ``clean[:1200]`` could cut
-    a long Bash command's dangerous tail (or a long path, or the JSON
-    fallback) out of the approval dialog with nothing telling the user
-    anything was missing — an approval granted on an incomplete view of the
-    action.
-    """
-    if len(text) <= limit:
-        return text
-    dropped = len(text) - limit
-    return f"{text[:limit]}… [+{dropped:,} chars not shown]"
-
-
-def approval_summary(
-    tool_name: str,
-    raw_input: object,
-    *,
-    agent_label: str = "OpenRouter",
-    outside_path: str = "",
-    destination: str = "",
-) -> str:
-    """Describe the exact action without echoing recognizable secrets.
-
-    When ``outside_path`` is set, the prompt says so and shows the *resolved*
-    destination. Escalating to a prompt is the whole mitigation for an
-    out-of-workspace read or write, and it is worth nothing if the dialog looks
-    identical to an in-project one — the raw argument can be a relative path or
-    a symlink that hides where the write actually lands.
-
-    When ``destination`` is set (F-14), the prompt also discloses — on its
-    own line — that this tool's *output*, not just its input, is about to
-    leave the machine for that destination. OpenRouter is the one Helios
-    provider that ships conversation text and every tool result to a third
-    party by design, chosen per session from whichever model the user
-    picked; the approval dialog is the one place that choice is made, so it
-    is the one place this fact belongs.
-    """
-    name = str(tool_name or "this tool")
-    summary = f"Allow {agent_label} to use {name}?"
-    if destination:
-        summary += (
-            f"\n\n⚠ {name}'s output — not just this request — leaves this machine."
-            f"\nSent to: {destination}"
-        )
-    if outside_path:
-        clean_target, _changed = scrub_sensitive(str(outside_path))
-        summary += (
-            "\n\n⚠ This path is OUTSIDE the working directory."
-            f"\nResolves to: {_truncate(clean_target)}"
-        )
-    if not isinstance(raw_input, dict):
-        return summary
-    detail_keys = (
-        ("command", "Command"),
-        ("file_path", "Path"),
-        ("path", "Path"),
-        ("url", "URL"),
-        ("query", "Query"),
-        ("pattern", "Pattern"),
-    )
-    details: list[str] = []
-    seen: set[str] = set()
-    for key, label in detail_keys:
-        value = raw_input.get(key)
-        if not isinstance(value, str) or not value.strip():
-            continue
-        clean, _changed = scrub_sensitive(value.strip())
-        clean = _truncate(clean)
-        identity = f"{label}:{clean}"
-        if identity in seen:
-            continue
-        seen.add(identity)
-        details.append(f"{label}: {clean}")
-    if not details and raw_input:
-        try:
-            rendered = json.dumps(
-                redact_arguments(raw_input),
-                ensure_ascii=False,
-                sort_keys=True,
-                default=str,
-            )
-        except (TypeError, ValueError):
-            rendered = str(raw_input)
-        clean_input, _changed = scrub_sensitive(rendered)
-        details.append(f"Input: {_truncate(clean_input)}")
-    if details:
-        summary += "\n\n" + "\n".join(details)
-    return summary

@@ -229,6 +229,18 @@ def test_owned_queued_delivery_cannot_be_removed_until_resolved():
     assert h.queued_messages() == []
 
 
+def test_the_next_message_goes_behind_one_that_is_on_its_way():
+    """Its receipt takes the head. Put before it, a message would keep it queued and send it twice."""
+    h = _Host()
+    h.queue_user_text("later")
+    sent = h.queue_user_text("sent, not confirmed", first=True)
+    h._uncertain_queue_delivery = (sent, "sent, not confirmed")
+    h.queue_user_text("next", first=True)
+    assert [text for _qid, text in h.queued_messages()] == ["sent, not confirmed", "next", "later"]
+    h._accept_uncertain_queue_delivery()
+    assert [text for _qid, text in h.queued_messages()] == ["next", "later"]
+
+
 def test_prompt_context_applied_when_queued_message_is_sent():
     h = _Host()
     h.queue_user_text("queued")

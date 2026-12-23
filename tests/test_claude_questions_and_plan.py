@@ -12,8 +12,8 @@ import pytest
 pytest.importorskip("gi")
 
 from helios.backend.process.cli_driver import (  # noqa: E402
+    _REFUSED_WITH_WORDS,
     ClaudeCliDriver,
-    _approval_detail,
     _normalize_cli_commands,
     _question_answers,
 )
@@ -172,7 +172,7 @@ def test_keeping_planning_denies_with_feedback_the_model_reads():
     driver.answer_question(asked[0][1], "Split step 1 into two")
     inner = _inner(writes[0])
     assert inner["behavior"] == "deny"
-    assert inner["message"] == "The user declined this tool request: Split step 1 into two"
+    assert inner["message"] == _REFUSED_WITH_WORDS + "Split step 1 into two"
     assert driver.permission_mode == "plan"
 
 
@@ -209,12 +209,12 @@ def test_cli_rule_suggestions_become_the_session_option():
     )
     payload, token = asked[0]
     question = payload["questions"][0]
-    assert question["header"] == "Allow Bash?"
-    assert "Create and delete probe file" in question["question"]
+    assert question["question"] == "Allow Claude to run this command?\n\nCreate and delete probe file"
+    assert payload["detail"]["text"] == "touch /tmp/a && rm /tmp/a"
     assert "sub-commands" in payload["caption"]
-    labels = [o["label"] for o in question["options"]]
-    assert labels == ["Allow once", "Allow for this session", "Deny"]
-    assert payload["allowOther"] is True
+    assert question["options"] == ["Allow once", "Allow for this session", "Deny"]
+    assert payload["grantScope"].startswith(
+        "“Allow for this session” covers the command “touch /tmp/a” and the command “rm /tmp/a” until")
 
     driver.answer_question(token, "Allow for this session")
     inner = _inner(writes[0])
@@ -243,8 +243,8 @@ def test_a_set_mode_suggestion_offers_auto_accept_and_shows_the_content():
         )
     )
     payload, token = asked[0]
-    labels = [o["label"] for o in payload["questions"][0]["options"]]
-    assert "Allow and auto-accept edits" in labels
+    # What Claude itself suggests takes the place of a grant for every Write call.
+    assert payload["questions"][0]["options"] == ["Allow once", "Allow and auto-accept edits", "Deny"]
     assert payload["detail"]["title"] == "/tmp/note.txt"
     assert "hello" in payload["detail"]["text"]
 
@@ -261,35 +261,16 @@ def test_free_text_denies_with_the_reason_and_dismiss_denies_plainly():
     driver, writes = _driver()
     asked = _asked(driver)
     driver._dispatch_record(_can_use_tool("Bash", {"command": "rm -rf /tmp/x"}))
+    assert asked[0][0]["feedback"] == "Deny"
     driver.answer_question(asked[0][1], "not that directory")
     assert _inner(writes[0]) == {
         "behavior": "deny",
-        "message": "The user declined this tool request: not that directory",
+        "message": _REFUSED_WITH_WORDS + "not that directory",
     }
 
     driver._dispatch_record(_can_use_tool("Bash", {"command": "ls"}))
     driver.answer_question(asked[1][1], None)
     assert _inner(writes[1]) == {"behavior": "deny", "message": "The user declined this tool request."}
-
-
-def test_approval_detail_prefers_a_diff_and_falls_back_to_content():
-    edit = _approval_detail("Edit", {"file_path": "a.py", "old_string": "x = 1", "new_string": "x = 2"})
-    assert edit is not None and edit["kind"] in {"diff", "code"}
-    assert "x = 2" in edit["text"]
-    assert _approval_detail("Bash", {"command": "ls"}) is None
-    long_command = "echo " + "a" * 200
-    assert _approval_detail("Bash", {"command": long_command})["kind"] == "code"
-    assert _approval_detail("Read", {"file_path": "a"}) is None
-
-
-def test_approval_detail_never_hides_part_of_an_action_unsaid():
-    command = "echo start\n" + "x" * 30_000 + "\nrm -r build"
-    assert _approval_detail("Bash", {"command": command})["text"] == command
-    content = "y = 1\n" * 5_000
-    assert _approval_detail("Write", {"file_path": "a.py", "content": content})["text"].endswith("more characters not shown")
-    # Without the old text there is no diff, only the new content.
-    assert _approval_detail("Edit", {"file_path": "a.py", "new_string": "z" * 20_500})["text"].endswith(
-        "… 500 more characters not shown")
 
 
 # --- control_cancel_request --------------------------------------------------

@@ -33,6 +33,7 @@ pytest.importorskip("gi")
 
 from helios.backend.process.cli_driver import (  # noqa: E402
     ClaudeCliDriver,
+    _rule_text,
     session_permission_rule,
 )
 
@@ -110,15 +111,27 @@ def test_non_bash_tools_are_granted_tool_wide():
 # ── the prompt ─────────────────────────────────────────────────────────────
 
 
-def test_the_prompt_offers_a_third_option_that_names_the_grant():
+@pytest.mark.parametrize(("tool", "arguments", "covers"), [
+    ("Bash", {"command": "make test"}, "commands that start with “make”"),
+    ("Grep", {"pattern": "x"}, "every Grep call"),
+])
+def test_the_prompt_offers_a_third_option_and_names_the_grant(tool, arguments, covers):
     driver, _writes = _driver()
-    payload, _token = _ask(driver, _request())
-    labels = [o["label"] for o in payload["questions"][0]["options"]]
-    assert labels == [
-        "Allow once",
-        "Allow all make commands for this session",
-        "Deny",
-    ]
+    payload, _token = _ask(driver, _request(tool, arguments))
+    assert payload["questions"][0]["options"] == ["Allow once", "Allow for this session", "Deny"]
+    assert payload["grantScope"] == (
+        f"“Allow for this session” covers {covers} until this chat's Claude process exits. "
+        "Nothing is saved to disk.")
+
+
+@pytest.mark.parametrize(("rule", "words"), [
+    ({"toolName": "Bash", "ruleContent": "echo hello *"}, "commands that start with “echo hello”"),
+    ({"toolName": "Bash", "ruleContent": "npm test"}, "the command “npm test”"),
+    ({"toolName": "Bash", "ruleContent": "git * main"}, "Bash(git * main)"),
+    ({"toolName": "Read", "ruleContent": "//srv/maple/**"}, "Read(//srv/maple/**)"),
+])
+def test_a_rule_reads_as_words_where_it_can(rule, words):
+    assert _rule_text(rule) == words
 
 
 def test_a_compound_command_still_offers_only_allow_once_and_deny():
@@ -126,8 +139,8 @@ def test_a_compound_command_still_offers_only_allow_once_and_deny():
     payload, _token = _ask(
         driver, _request(tool_input={"command": "make test && rm -rf build"})
     )
-    labels = [o["label"] for o in payload["questions"][0]["options"]]
-    assert labels == ["Allow once", "Deny"]
+    assert payload["questions"][0]["options"] == ["Allow once", "Deny"]
+    assert payload["grantScope"] == ""
 
 
 # ── the answer ─────────────────────────────────────────────────────────────
@@ -135,8 +148,8 @@ def test_a_compound_command_still_offers_only_allow_once_and_deny():
 
 def test_choosing_the_session_option_sends_a_session_scoped_add_rule():
     driver, writes = _driver()
-    payload, token = _ask(driver, _request())
-    driver.answer_question(token, payload["questions"][0]["options"][1]["label"])
+    _payload, token = _ask(driver, _request())
+    driver.answer_question(token, "Allow for this session")
 
     assert writes[0]["response"]["response"] == {
         "behavior": "allow",

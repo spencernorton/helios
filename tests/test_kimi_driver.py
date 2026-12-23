@@ -832,14 +832,28 @@ def test_an_approval_without_arguments_names_the_widest_grant(tmp_path, monkeypa
 
 @pytest.mark.parametrize(("answer", "option_id"), [
     ("Allow once", "approve_once"), ("Allow for this session", "approve_always"),
-    ("Deny", "reject"), (None, "reject"), ("approve_once", "reject"), ("Yes", "reject"),
+    ("Deny", "reject"), (None, "reject"),
 ])
 def test_only_an_exact_choice_grants_a_tool(tmp_path, monkeypatch, answer, option_id):
     driver = _driver(tmp_path, monkeypatch)
-    _ask(driver, "b", "Bash", *_rows("Requesting approval to Running: ls"))
+    payload = _ask(driver, "b", "Bash", *_rows("Requesting approval to Running: ls"))
+    assert not payload["feedback"]  # a sub-agent asks, and would not see the words
     _answer(driver, answer)
     assert _outcome(driver) == {"outcome": "selected", "optionId": option_id}
     assert driver.queued_messages() == []
+
+
+@pytest.mark.parametrize("words", ["Use make clean", "approve_once", "Yes"])
+def test_words_typed_into_an_approval_deny_it_and_go_out_next(tmp_path, monkeypatch, words):
+    """Kimi's answer has no field for them, so its turn stops and they follow."""
+    driver = _driver(tmp_path, monkeypatch)
+    _open_call(driver, "b", "Bash", {"command": "rm -r build"}, kind="execute")
+    assert _ask(driver, "b", "Bash", *_rows("Requesting approval to Running: rm"))["feedback"] == "Deny"
+    _answer(driver, words)
+    stop, reply = driver._proc.stdin.frames()
+    assert stop["method"] == "session/cancel"
+    assert reply["result"]["outcome"] == {"outcome": "selected", "optionId": "reject"}
+    assert [text for _qid, text in driver.queued_messages()] == [words]
 
 
 def test_a_name_never_borrows_a_fixed_label(tmp_path, monkeypatch):
@@ -874,13 +888,13 @@ def test_write_approval_shows_content_kimi_leaves_out_of_the_request(tmp_path, m
     content = "\n".join(f"line {index}" for index in range(900))
     _open_call(driver, "w", "Write", {"path": "notes.md", "content": content}, kind="edit")
     payload = _ask(driver, "w", "Write", *_rows("Requesting approval to Writing notes.md"))
-    assert payload["caption"] == "Replaces the existing file."
+    assert payload["caption"] == f"Working directory: {tmp_path}\nReplaces the existing file."
     assert "+line 0\n" in payload["detail"]["text"] and "+line 899" in payload["detail"]["text"]
 
     _answer(driver, "Deny")
     _open_call(driver, "a", "Write", {"path": "notes.md", "content": "more", "mode": "append"}, kind="edit")
     payload = _ask(driver, "a", "Write", *_rows("Requesting approval to Writing notes.md"))
-    assert payload["caption"] == "Adds to the end of the existing file."
+    assert payload["caption"].endswith("\nAdds to the end of the existing file.")
 
 
 def test_other_tools_show_redacted_arguments(tmp_path, monkeypatch):

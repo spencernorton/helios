@@ -3579,6 +3579,7 @@ class MainWindow(
                 handlers.append(driver.connect("thread-forked", self._on_codex_thread_forked))
                 handlers.append(driver.connect(
                     "permission-mode-changed", self._on_driver_permission_mode_changed))
+            if isinstance(driver, (CodexAppServerDriver, KimiAcpDriver)):
                 handlers.append(driver.connect("reply-queued", self._on_reply_queued))
             if isinstance(
                 driver,

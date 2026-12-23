@@ -75,22 +75,6 @@ def test_choice_less_question_always_allows_free_text():
     assert question.allow_other is True
 
 
-def test_security_prompt_requires_explicit_choice_without_preselection():
-    question = _normalize_questions(
-        {
-            "requireExplicitChoice": True,
-            "questions": [
-                {
-                    "question": "Allow command?",
-                    "options": [{"label": "Approve"}, {"label": "Decline"}],
-                }
-            ],
-        }
-    )[0]
-
-    assert question.preselect_first is False
-
-
 def test_native_ids_return_codex_answer_mapping():
     questions = _normalize_questions(
         {
@@ -131,13 +115,12 @@ def test_idless_multi_question_fallback_is_readable_text():
 
 
 def test_string_options_become_labelled_choices():
-    """openrouter_driver emits ["Allow once", "Deny"] as bare strings. Dropped,
-    they left the approval dialog with no choices, flipped allowOther on, and
-    made approval depend on the user retyping the literal."""
+    """Approvals name their buttons with bare strings. Dropped, they left the
+    dialog with no choices, flipped allowOther on, and made approval depend on
+    the user retyping the literal."""
     question = _normalize_questions(
         {
             "allowOther": False,
-            "requireExplicitChoice": True,
             "questions": [
                 {
                     "header": "Tool approval",
@@ -149,8 +132,7 @@ def test_string_options_become_labelled_choices():
     )[0]
 
     assert question.options == (("Allow once", ""), ("Deny", ""))
-    assert question.allow_other is False       # not forced on by an empty list
-    assert question.preselect_first is False   # requireExplicitChoice honoured
+    assert question.allow_other is False  # not forced on by an empty list
 
 
 def test_auto_resolution_copy_is_bounded_and_provider_owned():

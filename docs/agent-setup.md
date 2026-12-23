@@ -630,7 +630,15 @@ A trip stops the work and keeps the draft.
 
 ### 8.5 "Allow for this session"
 
-When the Claude CLI supplies `permission_suggestions` with a tool request, the approval dialog offers `Allow once`, `Allow for this session`, optionally `Allow and auto-accept edits`, and `Deny`. `Allow for this session` answers with `updatedPermissions: [{"type": "addRules", "behavior": "allow", "destination": "session", "rules": [...]}]`. `destination` is always `session`, never `localSettings`, so nothing is written to any `settings.json` and the grant ends when that chat's Claude process exits. Without a CLI suggestion the fallback rule is `Allow all <cmd> commands for this session` (Bash, `<first word>:*`, only for a simple command) or `Allow all <Tool> calls for this session`. OpenRouter session grants are an in-memory set on the driver, cleared whenever the permission mode changes; a Bash grant matches the exact command bytes in the exact working directory. Codex `Approve for session` sends `acceptForSession` to the App Server. None of the three is persisted by Helios.
+Every provider uses the same dialog and the same button (`process/approvals.py`). The line below the command says what the button covers.
+
+- Claude: `Allow for this session` answers with `updatedPermissions: [{"type": "addRules", "behavior": "allow", "destination": "session", "rules": [...]}]`. The rules come from the CLI's `permission_suggestions`. `destination` is always `session`, never `localSettings`, so nothing is written to any `settings.json` and the grant ends when that chat's Claude process exits. When the CLI suggests neither rules nor a mode, Helios offers its own rule: commands with the same first word (Bash, only for a simple command) or every call of that tool. `Allow and auto-accept edits` appears when the CLI suggests `setMode acceptEdits`.
+- Codex: sends `acceptForSession` to the App Server. Helios does not offer the rule that Codex may propose (`acceptWithExecpolicyAmendment`), because Codex would save it to disk.
+- Muse: sends the choice that Muse offered with scope `session`. A choice with scope `localPersistent` keeps Muse's own label, because Muse saves it for the workspace.
+- Kimi: sends the option of kind `allow_always`. Kimi decides what matches it.
+- OpenRouter: an in-memory set on the driver, cleared whenever the permission mode changes. A Bash grant matches the exact command bytes in the exact working directory.
+
+Helios itself persists none of them.
 
 ### 8.6 Environment variables Helios reads
 

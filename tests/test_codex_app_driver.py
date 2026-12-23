@@ -2395,8 +2395,8 @@ def test_approval_and_user_input_responses_are_schema_exact(driver_factory):
     )
     driver._consume_app_request(approval)
     payload, token = questions.pop()
-    assert payload["allowOther"] is False
-    driver.answer_question(token, "Approve for session")
+    assert payload["caption"] == "Working directory: /repo"
+    driver.answer_question(token, "Allow for this session")
     assert approval.responses == [{"decision": "acceptForSession"}]
 
     request_input = FakeRequest(
@@ -2424,7 +2424,7 @@ def test_approval_and_user_input_responses_are_schema_exact(driver_factory):
     )
     driver._consume_app_request(permissions)
     _payload, token = questions.pop()
-    driver.answer_question(token, "Approve once")
+    driver.answer_question(token, "Allow for this turn")
     assert permissions.responses == [
         {"permissions": {"network": {"enabled": True}}, "scope": "turn"}
     ]
@@ -2509,6 +2509,71 @@ def test_schema_unknown_request_is_reported_as_protocol_drift(
             ],
         }
     ]
+    driver.stop(interrupt=False)
+
+
+def test_a_file_approval_shows_the_patch_its_item_carried(driver_factory):
+    driver = driver_factory(FakeHub())
+    questions = []
+    driver.connect("question-asked", lambda _d, payload, token: questions.append((payload, token)))
+    _start(driver)
+    params = {"threadId": driver.session_id, "itemId": "patch"}
+
+    def item(text):
+        return {"id": "patch", "type": "fileChange", "status": "inProgress", "changes": [
+            {"path": "/repo/notes.txt", "kind": {"type": "add"}, "diff": text}]}
+
+    driver._consume_app_notification("item/fileChange/patchUpdated", {**params, "changes": item("hel")["changes"]})
+    driver._consume_app_notification("item/started", {**params, "item": item("hello\n")})
+    driver._consume_app_request(FakeRequest(8, "item/fileChange/requestApproval", params))
+    assert questions[0][0]["detail"]["text"] == "+hello"
+    driver._consume_app_notification("item/completed", {**params, "item": item("hello\n")})
+    assert driver._file_changes == {}
+    driver.stop(interrupt=False)
+
+
+def test_words_typed_into_an_approval_are_the_next_message(driver_factory):
+    """An approval has no field for them, so the turn ends and they follow."""
+    driver = driver_factory(FakeHub())
+    questions, queued = [], []
+    driver.connect("question-asked", lambda _d, payload, token: questions.append((payload, token)))
+    driver.connect("reply-queued", lambda _d, _qid, text: queued.append(text))
+    _start(driver)
+    driver._busy = True
+    driver.queue_user_text("Then run the tests")
+
+    def ask(request_id):
+        request = FakeRequest(request_id, "item/commandExecution/requestApproval",
+                              {"threadId": driver.session_id, "command": "rm -r build"})
+        driver._consume_app_request(request)
+        return request
+
+    request = ask(9)
+    assert questions[0][0]["feedback"] == "Deny"
+    driver.answer_question(questions[0][1], "Use make clean")
+    assert request.responses == [{"decision": "cancel"}]
+    assert queued == ["Use make clean"]
+    assert [text for _qid, text in driver.queued_messages()] == ["Use make clean", "Then run the tests"]
+
+    # Codex settled this one itself, so its turn goes on and the words wait in line.
+    ask(10).abandon()
+    driver.answer_question(questions[1][1], "Keep the logs")
+    assert [text for _qid, text in driver.queued_messages()] == [
+        "Use make clean", "Then run the tests", "Keep the logs"]
+    driver.stop(interrupt=False)
+
+
+def test_an_approval_names_the_subagent_that_asks(driver_factory):
+    driver = driver_factory(FakeHub())
+    questions = []
+    driver.connect("question-asked", lambda _d, payload, _token: questions.append(payload))
+    _start(driver)
+    driver._agents["child-thread"] = {"name": "reviewer"}
+    for request_id, thread in ((1, "child-thread"), (2, "unknown-thread")):
+        driver._consume_app_request(FakeRequest(
+            request_id, "item/commandExecution/requestApproval", {"threadId": thread, "command": "ls"}))
+    assert questions[0]["caption"].startswith("Asked by subagent: reviewer.")
+    assert questions[1]["caption"].startswith("Asked by subagent: unknown-.")
     driver.stop(interrupt=False)
 
 

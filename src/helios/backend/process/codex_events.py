@@ -28,6 +28,8 @@ execution, which is what keeps the activity strip live.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import time
 from dataclasses import dataclass, field
 
@@ -40,6 +42,8 @@ ACT_STREAMING = "assistant-streaming"
 ACT_TURN = "turn-appended"
 ACT_RESULT = "result"
 ACT_ERROR = "error"
+
+_SHELL_WRAPPER = re.compile(r"(?:\S*/)?(?:ba|z)?sh -l?c ")
 
 
 @dataclass(slots=True)
@@ -257,7 +261,7 @@ def _tool_for_item(item: dict) -> tuple[str, dict]:
     indicator and transcript bubbles already understand."""
     itype = item.get("type") or ""
     if itype == "command_execution":
-        return "Bash", {"command": _strip_shell_wrapper(item.get("command") or "")}
+        return "Bash", {"command": strip_shell_wrapper(item.get("command") or "")}
     if itype == "file_change":
         changes = item.get("changes") or []
         first = changes[0] if changes else {}
@@ -277,15 +281,21 @@ def _tool_for_item(item: dict) -> tuple[str, dict]:
     return itype or "tool", {}
 
 
-def _strip_shell_wrapper(cmd: str) -> str:
-    """codex wraps commands as `/bin/bash -c '…'` — show the payload."""
-    for prefix in ("/bin/bash -c ", "/bin/sh -c ", "bash -c ", "sh -c "):
-        if cmd.startswith(prefix):
-            inner = cmd[len(prefix):].strip()
-            if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "'\"":
-                inner = inner[1:-1]
-            return inner
-    return cmd
+def strip_shell_wrapper(cmd: str) -> str:
+    """The script inside Codex's ``/bin/bash -lc '…'``, as the shell reads it."""
+    if not _SHELL_WRAPPER.match(cmd):
+        return cmd
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return cmd
+    return words[2] if len(words) == 3 else cmd
+
+
+def change_kind(change: dict) -> str:
+    """"add", "delete" or "update". The App Server wraps the word in an object."""
+    kind = change.get("kind")
+    return str((kind.get("type") if isinstance(kind, dict) else kind) or "update")
 
 
 # Sandbox flag mapping: Helios permission modes → codex exec argv. Headless

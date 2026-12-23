@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import re
 import time
 from typing import Callable, TypeAlias
 
@@ -46,7 +47,6 @@ class _QuestionSpec:
     options: tuple[tuple[str, str], ...]
     allow_other: bool
     is_secret: bool
-    preselect_first: bool
 
 
 @dataclass
@@ -102,21 +102,14 @@ def present_question(
         return None
 
     question = questions[0]
-    presentation = input_payload.get("presentation")
-    if not question.multi_select and (
-        presentation == "tool-approval" and not question.allow_other and 2 <= len(question.options) <= 4
-        or presentation == "plan-review" and question.options
-    ):
+    if question.options and input_payload.get("presentation") in {"tool-approval", "plan-review"}:
         return _present_approval(parent, input_payload, question, on_answer, on_dismiss)
 
     dlg = Adw.AlertDialog.new(question.header, question.question or None)
     dlg.add_response(_RESPONSE_CANCEL, "Cancel")
     dlg.add_response(_RESPONSE_SUBMIT, input_payload.get("questionSubmitLabel", "Submit"))
     dlg.set_response_appearance(_RESPONSE_SUBMIT, Adw.ResponseAppearance.SUGGESTED)
-    require_explicit = bool(input_payload.get("requireExplicitChoice"))
-    dlg.set_default_response(
-        _RESPONSE_CANCEL if require_explicit else _RESPONSE_SUBMIT
-    )
+    dlg.set_default_response(_RESPONSE_SUBMIT)
     dlg.set_close_response(_RESPONSE_CANCEL)
 
     body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -136,11 +129,6 @@ def present_question(
         why.add_css_class("dim-label")
         why.set_wrap(True)
         body_box.append(why)
-    detail = input_payload.get("detail")
-    if isinstance(detail, dict) and str(detail.get("text") or "").strip():
-        body_box.append(_build_detail(detail))
-        # AlertDialog owns its sizing. Calling the inherited Dialog width
-        # setter here crashes libadwaita 1.5; approvals use a regular Dialog.
     blocking = input_payload.get("isBlocking")
     if isinstance(blocking, bool):
         state = Gtk.Label(
@@ -174,6 +162,11 @@ def present_question(
     scroller.set_max_content_height(420)
     scroller.set_child(body_box)
     dlg.set_extra_child(scroller)
+    if question.options:
+        # The dialog can open while someone types. The text gets the focus, so
+        # their next space chooses nothing and their next Enter sends nothing.
+        scroller.set_focusable(True)
+        dlg.set_focus(scroller)
 
     def answers_complete(*_args, reveal: bool = False) -> bool:
         complete = bool(_read_question_answer(question, controls))
@@ -297,8 +290,8 @@ def _present_approval(
     the original provider answer; neither Enter nor dismissal grants consent.
     Session scope stays outside the scroller beside the consent buttons.
 
-    A plan review names one answer as ``feedback``: its button sits beside the
-    text it sends, and typed words never approve anything.
+    ``feedback`` names the answer that takes typed words with it. They never
+    approve anything. In a plan review its button sits beside the text it sends.
     """
     detail = payload.get("detail")
     detail = detail if isinstance(detail, dict) else {}
@@ -316,7 +309,7 @@ def _present_approval(
         if text:
             content.append(_approval_label(text, css))
     if str(detail.get("text") or ""):
-        content.append(_build_detail(detail, scrollable=False))
+        content.append(_build_detail(detail))
 
     scroller = Gtk.ScrolledWindow()
     scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -354,7 +347,8 @@ def _present_approval(
     feedback = str(payload.get("feedback") or "")
     entry = None
     if feedback:
-        entry = Adw.EntryRow(title="What should change?")
+        entry = Adw.EntryRow(title=str(payload.get("feedbackTitle") or "What should change?"),
+                             text=str(payload.get("feedbackText") or ""))
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         rows.add_css_class("boxed-list")
         rows.append(entry)
@@ -362,7 +356,7 @@ def _present_approval(
 
     def on_clicked(_button, answer: str) -> None:
         if entry is None or answer != feedback:
-            finish(None if answer == "Deny" and not plan else answer)
+            finish(answer)
             return
         words = entry.get_text().strip()
         while words in dict(question.options):
@@ -385,8 +379,8 @@ def _present_approval(
     actions.set_min_children_per_line(1)
     # Two pairs read better than three buttons and a stray one, and a line set
     # for more buttons than there are leaves a gap.
-    count = len(question.options) - (feedback in dict(question.options))
-    actions.set_max_children_per_line(2 if plan and count == 4 else min(count, 4 if not plan else 3))
+    count = len(question.options) - (plan and feedback in dict(question.options))
+    actions.set_max_children_per_line(2 if count == 4 else min(count, 3))
     short_labels = payload.get("approvalButtonLabels") or {}
     buttons: dict[str, Gtk.Button] = {}
     dlg._helios_click_cb = on_clicked
@@ -394,19 +388,18 @@ def _present_approval(
         label = short_labels.get(answer, answer) if isinstance(short_labels, dict) else answer
         button = buttons[answer] = Gtk.Button(label=str(label))
         button.connect("clicked", dlg._helios_click_cb, answer)
-        if entry is not None and answer == feedback:
+        button.set_tooltip_text(description or None)
+        if plan and entry is not None and answer == feedback:
             button.set_valign(Gtk.Align.CENTER)
-            button.set_tooltip_text(description or None)
             entry.add_suffix(button)
             continue
         button.set_hexpand(True)
         button.add_css_class("pill")
         if answer == payload.get("suggested", "Allow once"):
             button.add_css_class("suggested-action")
-        if plan:  # approaches are named by the model, at any length
-            button.get_child().set_wrap(True)
-            button.get_child().set_justify(Gtk.Justification.CENTER)
-            button.set_tooltip_text(description or None)
+        # A provider or its model can name an answer, at any length.
+        button.get_child().set_wrap(True)
+        button.get_child().set_justify(Gtk.Justification.CENTER)
         actions.append(button)
     if entry is not None:
         def on_typed(_entry) -> None:
@@ -419,6 +412,7 @@ def _present_approval(
             if entry.get_text().strip():
                 on_clicked(None, feedback)
 
+        on_typed(entry)
         entry.connect("changed", on_typed)
         entry.connect("entry-activated", on_entered)
     box.append(actions)
@@ -439,7 +433,6 @@ def _normalize_questions(input_payload: dict) -> list[_QuestionSpec]:
         return []
 
     default_other = input_payload.get("allowOther", True)
-    default_preselect = not bool(input_payload.get("requireExplicitChoice"))
     defaults = input_payload.get("defaults")
     if isinstance(defaults, dict) and "allowOther" in defaults:
         default_other = defaults["allowOther"]
@@ -455,11 +448,7 @@ def _normalize_questions(input_payload: dict) -> list[_QuestionSpec]:
             for option in raw_options:
                 if isinstance(option, str):
                     # A bare string is a labelled choice with no description.
-                    # openrouter_driver emits ["Allow once", "Deny"] this way;
-                    # dropping them left the tool-approval dialog with zero
-                    # options, which flipped allow_other on below and forced the
-                    # user to retype the literal that openrouter_driver:414
-                    # compares against.
+                    # Approvals name their buttons this way.
                     option = {"label": option}
                 if not isinstance(option, dict):
                     continue
@@ -489,11 +478,6 @@ def _normalize_questions(input_payload: dict) -> list[_QuestionSpec]:
                 options=tuple(options),
                 allow_other=allow_other,
                 is_secret=bool(raw.get("isSecret")),
-                preselect_first=(
-                    not bool(raw.get("requireExplicitChoice"))
-                    if "requireExplicitChoice" in raw
-                    else default_preselect
-                ),
             )
         )
     return normalized
@@ -525,8 +509,6 @@ def _build_question(
         row.add_prefix(button)
         rows.append(row)
         buttons.append(button)
-    if buttons and spec.preselect_first and not spec.multi_select:
-        buttons[0].set_active(True)
 
     entry = other = None
     if spec.allow_other:
@@ -548,7 +530,7 @@ def _build_question(
         option_buttons=buttons, error_label=error, other_button=other, entry=entry)
 
 
-def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
+def _build_detail(detail: dict) -> Gtk.Widget:
     """What is being approved, in full: a plan (markdown), a diff, or code.
 
     Approvals used to show a path and nothing else, so a Write or Edit was
@@ -574,8 +556,8 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
         except Exception:  # renderer optional, plain text is the floor
             body = None
     elif kind == "diff":
-        if title and text.startswith("--- "):
-            text = text.split("\n", 2)[-1]  # the heading already names the file
+        if title:  # which already names the file
+            text = re.sub(r"\A--- .*\n\+\+\+ .*\n", "", text)
         try:
             from helios.widgets.code_block import CodeBlock
 
@@ -585,41 +567,27 @@ def _build_detail(detail: dict, *, scrollable: bool = True) -> Gtk.Widget:
     if body is None:
         body = reading_view(text)
         body.set_hexpand(True)
-    if not scrollable:
-        # In GTK4, a Gtk.TextView inside a Box/Viewport without vexpand
-        # collapses to its 2px frame border before line validation completes.
-        # Expanding the detail box and view inside the dialog's single outer
-        # ScrolledWindow keeps short commands readable and long commands
-        # smoothly scrollable without introducing a nested ScrolledWindow.
-        box.set_vexpand(True)
-        body.set_vexpand(True)
-        if kind == "markdown":
-            for side in ("top", "bottom", "start", "end"):
-                getattr(body, f"set_margin_{side}")(12)
-            card = Gtk.Box()
-            card.add_css_class("card")
-            card.append(body)
-            box.append(card)
-        else:
-            body.add_css_class("frame")
-            box.append(body)
-        body.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [f"{title or kind} being approved"],
-        )
-        return box
-    scroller = Gtk.ScrolledWindow()
-    scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-    scroller.set_propagate_natural_height(True)
-    scroller.set_max_content_height(320)
-    scroller.set_min_content_height(80)
-    scroller.add_css_class("frame")
-    scroller.set_child(body)
-    scroller.update_property(
+    # In GTK4, a Gtk.TextView inside a Box/Viewport without vexpand
+    # collapses to its 2px frame border before line validation completes.
+    # Expanding the detail box and view inside the dialog's single outer
+    # ScrolledWindow keeps short commands readable and long commands
+    # smoothly scrollable without introducing a nested ScrolledWindow.
+    box.set_vexpand(True)
+    body.set_vexpand(True)
+    if kind == "markdown":
+        for side in ("top", "bottom", "start", "end"):
+            getattr(body, f"set_margin_{side}")(12)
+        card = Gtk.Box()
+        card.add_css_class("card")
+        card.append(body)
+        box.append(card)
+    else:
+        body.add_css_class("frame")
+        box.append(body)
+    body.update_property(
         [Gtk.AccessibleProperty.LABEL],
         [f"{title or kind} being approved"],
     )
-    box.append(scroller)
     return box
 
 

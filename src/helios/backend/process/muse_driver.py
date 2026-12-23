@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import subprocess
+import textwrap
 import threading
 import time
 from functools import partial
@@ -36,6 +37,13 @@ from helios.backend import model_catalog
 from helios.backend.muse_binary import MuseBinaryNotFound, find_muse_binary
 from helios.backend import browser_tools, muse_env
 from helios.backend.muse_env import CLIENT_NAME, uuid7
+from helios.backend.process.approvals import (
+    ALLOW_ONCE,
+    ALLOW_SESSION,
+    DENY,
+    approval_payload,
+    label_choices,
+)
 from helios.backend.process.codex_transcript import CodexTranscriptWriter
 from helios.backend.process.child_registry import (
     CHILD_GROUP_ENV,
@@ -142,6 +150,59 @@ def _parse_args(raw: Any) -> Any:
     return {}
 
 
+_SHARED_LABELS = {
+    ("approved", "once"): ALLOW_ONCE,
+    ("approvedForSession", "session"): ALLOW_SESSION,
+    ("denied", "once"): DENY,
+    ("abort", "once"): DENY,
+}
+
+
+def _approval_choices(params: dict) -> dict[str, dict]:
+    """Button label -> Muse's own choice. There is always a Deny, empty if Muse has none."""
+    rows = [row for row in params.get("availableChoices") or [] if isinstance(row, dict) and row.get("choiceId")]
+    choices = label_choices(
+        (_SHARED_LABELS.get((str(row.get("decision")), str(row.get("scope") or "once")), ""),
+         str(row.get("label") or row["choiceId"]).strip(), row)
+        for row in rows)
+    deny = choices.pop(DENY, None) or next(
+        (row for row in rows if str(row.get("decision")) in {"denied", "abort", "deniedPolicyAmendment"}), {})
+    return {**choices, DENY: deny}
+
+
+def _scope_text(label: str, choice: dict, open_parts: int) -> str:
+    """What an answer covers beyond this one request."""
+    if str(choice.get("scope") or "once") == "once":
+        return ""
+    rule = str(choice.get("rulePreview") or "requests like this")
+    covers = "applies" if rule == label else f"covers {rule}"
+    lasts = "until this chat ends" if choice["scope"] == "session" else "from now on, and is saved to disk"
+    rest = " Muse then asks about the rest of the command." if open_parts > 1 else ""
+    return f"“{label}” {covers} {lasts}.{rest}"
+
+
+def _command_parts(params: dict) -> list[dict]:
+    """The parts of a compound command. Muse wants an answer for each of them."""
+    subject = params.get("subject")
+    parts = subject.get("stages") if isinstance(subject, dict) else None
+    return [part for part in parts or [] if isinstance(part, dict)]
+
+
+def _action_shown(params: dict) -> dict:
+    """What Muse says it will do, without the state of the parts."""
+    return {key: value for key, value in (params.get("subject") or {}).items() if key != "stages"}
+
+
+def _part_note(params: dict) -> str:
+    """Names the part in question, once an earlier part is settled."""
+    parts = _command_parts(params)
+    for number, part in enumerate(parts[1:], 2):
+        if part.get("requirementId") == params.get("currentRequirementId"):
+            words = textwrap.shorten(" ".join(map(str, part.get("argv") or [])), 160, placeholder=" …")
+            return f"Muse asks about part {number} of {len(parts)}: {words}"
+    return ""
+
+
 class MuseDriverSpawnError(RuntimeError):
     """Native Muse session could not be started."""
 
@@ -246,6 +307,8 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         self._open_tool_calls: dict[str, dict[str, Any]] = {}
         self.background_task_rows: list[dict[str, str]] = []
         self._pending_approvals: dict[str, dict] = {}
+        self._answered_approvals: dict[str, tuple[dict, dict]] = {}  # request, choice sent
+        self._decisions: dict[int, tuple[str, dict, str]] = {}  # by RPC id, until Muse takes it
         self._pending_inputs: dict[str, dict] = {}
         self._input_commands: dict[int, str] = {}
         self._input_presentations: dict[str, str] = {}
@@ -912,6 +975,7 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         # Result / error for one of our requests.
         if "id" in msg and ("result" in msg or "error" in msg):
             method = self._pending_rpc.pop(msg["id"], "")
+            decision = self._decisions.pop(msg["id"], None)
             input_token = self._input_commands.pop(msg["id"], "")
             if input_token:
                 self._on_input_command_result(input_token, msg)
@@ -976,6 +1040,9 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
                 elif method == "turn/start" and self.execution_attempt_id:
                     self.emit("error", f"Muse refused the turn: {detail[:400]}")
                     self._finish_turn("failed", error_text=detail[:400])
+                elif decision:
+                    self.emit("error", f"Muse did not take the answer: {detail[:400]}")
+                    self._ask_again(*decision)
                 elif method:
                     self.emit("error", detail[:400])
                 return False
@@ -1061,8 +1128,11 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
                 self.emit("plan-updated", {"source": "turn", "plan": todos})
         elif method == "approval/requested":
             self._on_approval_requested(params)
+        elif method == "approval/updated":
+            self._on_approval_updated(params)
         elif method == "approval/resolved" and params.get("sessionId") == self._session_id:
             token = str(params.get("approvalId") or "")
+            self._answered_approvals.pop(token, None)
             if self._pending_approvals.pop(token, None) is not None:
                 self.emit("interaction-resolved", token)
         elif method == "userInput/requested":
@@ -1243,31 +1313,73 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
 
     # ── approvals + user input (existing question dialog) ───────────────────
 
-    def _on_approval_requested(self, params: dict) -> None:
+    def _on_approval_requested(self, params: dict, words: str = "") -> None:
         approval_id = str(params.get("approvalId") or "")
-        if not approval_id or approval_id in self._pending_approvals:
+        if not approval_id or approval_id in self._pending_approvals or approval_id in self._answered_approvals:
             return
-        choices = [c for c in (params.get("availableChoices") or []) if isinstance(c, dict)]
-        if self._permission_mode in {"plan", "dontAsk"}:
-            deny = next(
-                (c for c in choices if str(c.get("decision") or "") in (
-                    "denied", "abort", "deniedPolicyAmendment") and c.get("choiceId")),
-                None,
-            )
-            if deny is not None:
-                self._send("approval/decide", {
-                    "commandId": uuid7(), "sessionId": self._session_id,
-                    "approvalId": approval_id, "choiceId": str(deny["choiceId"]),
-                    "requirementId": params.get("currentRequirementId")})
-                return
+        choices = _approval_choices(params)
         self._pending_approvals[approval_id] = params
-        options = [{"label": str(c.get("label") or c.get("choiceId") or ""),
-                    "description": str(c.get("rulePreview") or "")} for c in choices]
-        tool_name = str(params.get("toolName") or "tool")
-        payload = {"questions": [{
-            "question": f"Allow Muse to run {tool_name}?",
-            "header": "Approval", "options": options, "multiSelect": False}]}
-        self.emit("question-asked", payload, approval_id)
+        if self._permission_mode in {"plan", "dontAsk"} and choices[DENY]:
+            self.answer_question(approval_id, None)
+            return
+        payload = self._approval_payload(params, choices)
+        self.emit("question-asked", {**payload, "feedbackText": words}, approval_id)
+
+    def _on_approval_updated(self, params: dict) -> None:
+        """Answer or ask about the next part of a compound command.
+
+        The dialog showed the whole command, so *Allow once* holds for every part.
+        A wider answer covers one part, and the next part is a new question.
+        """
+        approval_id = str(params.get("approvalId") or "")
+        request, choice = self._answered_approvals.get(approval_id) or (
+            self._pending_approvals.get(approval_id), {})
+        if not request or params.get("currentRequirementId") in (None, request.get("currentRequirementId")):
+            return
+        following = {**request, **{key: params[key] for key in (
+            "availableChoices", "currentRequirementId", "subject") if key in params}}
+        if (choice and choice is _approval_choices(request).get(ALLOW_ONCE)
+                and ALLOW_ONCE in _approval_choices(following)
+                and _action_shown(request) == _action_shown(following)):
+            self._pending_approvals[approval_id] = following
+            self.answer_question(approval_id, ALLOW_ONCE)
+        else:
+            self._show_again(approval_id, following)
+
+    def _show_again(self, approval_id: str, params: dict, words: str = "") -> None:
+        """A new dialog. An open one goes, because its buttons no longer apply."""
+        self._pending_approvals.pop(approval_id, None)
+        self._answered_approvals.pop(approval_id, None)
+        self.emit("interaction-resolved", approval_id)  # the window shows an id only once
+        self._on_approval_requested(params, words)
+
+    def _ask_again(self, approval_id: str, params: dict, words: str) -> None:
+        """Muse refused an answer, so it still waits, unless it has moved on since."""
+        answered, _choice = self._answered_approvals.get(approval_id, ({}, {}))
+        if answered is params and self._permission_mode not in {"plan", "dontAsk"}:
+            self._show_again(approval_id, params, words)
+
+    def _approval_payload(self, params: dict, choices: dict[str, dict]) -> dict:
+        tool, arguments = _normalize_tool(str(params.get("toolName") or ""), _parse_args(params.get("rawArgs")))
+        subject = params.get("subject") if isinstance(params.get("subject"), dict) else {}
+        if subject.get("kind") == "shell" and subject.get("command"):
+            arguments = {**arguments, "command": str(subject["command"])}  # what Muse asks about
+        target = str(subject.get("host") or subject.get("target") or "")
+        workdir = str(arguments.get("workdir") or "")  # moves this one call; a `cd` never lasts
+        origin = params.get("subagentOrigin")
+        child = str(origin.get("subagentId") or "") if isinstance(origin, dict) else ""
+        asker = next((row.get("name") for row in self._agents.values() if child and row.get("task_id") == child), child)
+        open_parts = sum((part.get("resolution") or {}).get("kind") == "unresolved" for part in _command_parts(params))
+        return approval_payload(
+            "Muse", tool, arguments, choices,
+            cwd=os.path.join(self._cwd, workdir) if workdir else self._cwd,
+            action=f"connect to {target}" if target and subject.get("kind") == "network" else "",
+            notes=(f"Asked by subagent: {asker}." if asker else "",
+                   "Writes to a file that Muse protects." if params.get("protectedWrite") else "",
+                   _part_note(params)),
+            scope="\n".join(filter(None, (_scope_text(label, choice, open_parts) for label, choice in choices.items()))),
+            takes_words=choices[DENY].get("acceptsFeedback") is True,
+        )
 
     def _on_user_input_requested(self, params: dict) -> None:
         user_input_id = str(params.get("userInputId") or "")
@@ -1327,23 +1439,20 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         """
         approval = self._pending_approvals.pop(token, None)
         if approval is not None:
-            label = answer.strip() if isinstance(answer, str) else ""
-            chosen = None
-            for choice in approval.get("availableChoices") or []:
-                if isinstance(choice, dict) and str(choice.get("label") or "") == label:
-                    chosen = choice
-                    break
-            if chosen is None:
-                for choice in approval.get("availableChoices") or []:
-                    if isinstance(choice, dict) and str(choice.get("decision") or "") in (
-                            "denied", "abort", "deniedPolicyAmendment"):
-                        chosen = choice
-                        break
-            if chosen is not None:
-                self._send("approval/decide", {
+            choices = _approval_choices(approval)
+            words = answer.strip() if isinstance(answer, str) else ""
+            chosen = choices.get(words) or choices[DENY]
+            if words in choices or chosen.get("acceptsFeedback") is not True:
+                words = ""
+            if chosen:
+                self._answered_approvals[token] = (approval, chosen)
+                sent = self._send("approval/decide", {
                     "commandId": uuid7(), "sessionId": self._session_id,
                     "approvalId": token, "choiceId": str(chosen.get("choiceId") or ""),
-                    "requirementId": approval.get("currentRequirementId")})
+                    "requirementId": approval.get("currentRequirementId"),
+                    **({"feedback": words} if words else {})})
+                if sent:
+                    self._decisions[self._rpc_seq] = (token, approval, words)
             return
         token = self._input_presentations.pop(token, "")
         prompt = self._pending_inputs.get(token)
@@ -1483,6 +1592,8 @@ class MuseServeDriver(EffortPolicyMixin, JsonRpcDeliveryMixin, GObject.Object):
         self._input_commands.clear()
         approvals = list(self._pending_approvals)
         self._pending_approvals.clear()
+        self._answered_approvals.clear()
+        self._decisions.clear()
         for token in approvals:
             self.emit("interaction-resolved", token)
         for token in list(set(self._input_presentations.values())):

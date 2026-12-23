@@ -1,5 +1,19 @@
 # Helios — Session Journal
 
+## 2026-12-22 — One approval dialog for every provider
+
+- Show the approvals of Claude, GPT, Muse, Kimi and OpenRouter in one dialog, built by the new `process/approvals.py`: what the agent wants to do, its reason, the whole command or diff, what a wider answer covers, and the same buttons (*Allow once*, *Allow for this session*, *Deny*). GPT, Muse and OpenRouter still had the old list with a preselected answer and *Submit*.
+- Answer every part of a compound command for Muse. It asks about each part of `a; b` in turn and announces the next one with `approval/updated`, which Helios ignored, so the chat waited for good after *Allow once*. *Allow once* now holds for the whole command on screen. A rule that Muse saves covers one part, and its question about the next part appears.
+- Let the user say what to do instead, in the dialog, for every provider. Claude, Muse and OpenRouter get the words with the refusal. Claude gets them in Claude Code's own sentence, because with other wording the model took them for one more tool result. GPT and Kimi take no comment, so the turn ends and the words go out as the next message, before anything already queued.
+- Show the file changes and the whole command for GPT. Its approval request names only an item, so the dialog now reads the changes from the item that came before. Extra permissions, a requested folder and the network host are listed in full; the list used to stop after 20.
+- Name the folder a command runs in only where Helios knows it. Muse can move one call with `workdir`, and that folder is shown. Claude stays where an earlier `cd` went and does not say so, so its dialog names the project folder. GPT names neither a command nor a folder when it asks about a network host.
+- Keep a message that is on its way at the head of the queue. A declined mid-turn correction went in front of it, so its receipt did not remove it and GPT got it twice.
+- Drop *Cancel turn* from GPT's dialog. *Deny* lets it carry on, and the stop button still ends the turn.
+- Do not offer Claude's tool-wide rule for a file change when the CLI itself suggests only *auto-accept edits*.
+- Select nothing in advance in a question from any provider. *Submit* waits for a choice, and a stray Enter answers nothing.
+- Write GPT's file changes and shell commands in the transcript as the other providers do: a new file is a *Write*, and `/bin/bash -lc '…'` shows the command inside.
+- Checked live with Claude Code 2.1.355, Codex 0.179.0, Muse Code 1.4.6 and Kimi Code 2.3.2 in the complete window: an approval, a refusal with words, and for Muse a command of three parts, once and with a saved rule. The OpenRouter dialog was checked with a stand-in answer.
+
 ## 2026-12-22 — Remove panes and tools that nothing opened
 
 - Delete the Plan, Shared Context and Capabilities side panes. The workspace drawer has held only Changes, Terminal and Background since 0.127.0, and the window kept branches for panes it never built. Plans stay in the progress strip and the *Execution plan* dialog; project memory and missions stay in their dialogs.

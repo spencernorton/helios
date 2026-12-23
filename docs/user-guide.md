@@ -269,14 +269,25 @@ Two rules hold whatever you pick:
   secrets and a forwarded SSH agent are not sandboxed. Use it in a checkout
   you can afford to have rewritten.
 
-**The approval dialog** shows what the CLI itself reported: the tool, its
-description, the full command or the unified diff, and the rule the CLI would
-remember. *Allow once* approves this request. *Allow for this session* adds
-that rule (for example `Bash(python3 -m pytest:*)`) until this conversation's
-agent process exits — nothing is written to disk. *Allow and auto-accept
-edits* (offered for file writes) approves and switches this conversation to
-Accept edits. *Deny* stops it, and *Other* lets you type why, which the agent
-reads.
+**The approval dialog** is the same for Claude, GPT, Muse, Kimi and
+OpenRouter. It shows what the agent wants to do, the reason it gave, the
+whole command or the diff, and what a wider answer would cover. *Allow once*
+approves this request. *Allow for this session* also covers what the dialog
+names, until this conversation's agent process exits — nothing is written to
+disk. Some requests offer more: *Allow and auto-accept edits* (Claude, for
+file writes) switches this conversation to Accept edits, and Muse may offer a
+rule that it saves for the workspace, which the dialog says. *Deny* refuses
+the request and the agent carries on without it.
+
+To refuse and say why, type under *What should … do instead?*. Claude, Muse
+and OpenRouter models read your words as the answer to their request. GPT and
+Kimi cannot take a comment, so Helios ends that turn and sends your words as
+your next message. Nothing is chosen in advance, and closing the dialog
+refuses the request.
+
+Muse wants an answer for each part of a compound command such as
+`make && make test`. *Allow once* covers the whole command you see. A rule
+covers one part, and Muse then asks about the next.
 
 **Plan review.** In Plan mode Claude investigates read-only, writes its plan
 and submits it. Helios renders the plan and offers *approve*, *approve with

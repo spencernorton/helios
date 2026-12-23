@@ -50,7 +50,8 @@ from helios.backend.openrouter.history import (
     prune,
 )
 from helios.backend.process import openrouter_tools as tools
-from helios.backend.process.cli_driver import DriverSpawnError, _approval_detail
+from helios.backend.process.approvals import ALLOW_ONCE, ALLOW_SESSION, DENY, approval_payload
+from helios.backend.process.cli_driver import DriverSpawnError
 from helios.backend.process.env_scrub import (
     ADOPTED_ENV,
     _is_credential_name,
@@ -72,7 +73,7 @@ from helios.backend.project_perms import (
 from helios.backend.process.openrouter_transcript import OpenRouterTranscriptWriter
 from helios.backend.codex_context import END_TO_END_EXECUTION_POLICY, EXTRA_SYSTEM_PROMPT
 from helios.backend.process.streaming import Block, StreamingAssistant
-from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
+from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.transcript import ToolResult
 from helios.backend.openrouter.continuity import ContextArchive
 from helios.backend.estate_config import ServerConfig
@@ -456,6 +457,7 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         self._delegation_env: dict[str, str] = {}
         #: Which allow option answered a pending approval, by token.
         self._session_answers: dict[str, str] = {}
+        self._refusal = ""
 
     # ── properties ──────────────────────────────────────────────────────
 
@@ -784,17 +786,15 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         """Resolve a pending tool-approval prompt.
 
         Compares against the exact option strings this driver offered. Anything
-        else — Deny, a dismissal, or a label from a future dialog this driver
-        did not write — is a refusal, so an unrecognised answer can never widen
-        permission.
+        else — Deny, a dismissal, or typed words — is a refusal, so an
+        unrecognised answer can never widen permission.
         """
         entry = self._pending_approvals.pop(token, None)
         if entry is None:
             return
         event, _ = entry
-        allowed = answer in self._approval_choices.get(token, ()) and answer != "Deny"
-        if allowed:
-            self._session_answers[token] = str(answer)
+        allowed = answer in self._approval_choices.get(token, ()) and answer != DENY
+        self._session_answers[token] = str(answer or "")
         self._pending_approvals[token] = (event, allowed)
         event.set()
 
@@ -2033,7 +2033,8 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             else:
                 allowed = self._request_approval(approval_name, arguments, outside_path)
                 if not allowed:
-                    return "The user declined this tool request.", True
+                    return "The user declined this tool request" + (
+                        f" and said: {self._refusal}" if self._refusal else "."), True
 
         if estate_call:
             if self._is_cancelled():
@@ -2303,10 +2304,6 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
     #: Built-in tool-wide grants stay workspace-scoped. Shell consent is
     #: exact-command only; estate consent is bound to its verified definition.
     _SESSION_GRANTABLE = frozenset({"Read", "Write", "Edit", "Grep", "Glob"})
-    _ALLOW_SESSION = "Allow for this session"
-    _ALLOW_COMMAND_SESSION = "Allow this exact command for this session"
-    _ALLOW_MCP_SESSION = "Allow this tool for this session"
-    _ALLOW_ONCE = "Allow once"
 
     def _egress_destination(self) -> str:
         """Where this session's traffic goes, named for the approval prompt.
@@ -2356,78 +2353,40 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
         arguments: dict,
         outside_path: str = "",
     ) -> bool:
-        """Emit question-asked and block the worker until the user responds."""
+        """Emit question-asked and block the worker until the user responds.
+
+        ``_refusal`` then holds what the user typed instead of allowing it.
+        """
         token = f"or:{self._session_id}:{tool_name}:{uuid.uuid4().hex[:8]}"
         event = threading.Event()
         self._pending_approvals[token] = (event, None)
 
         epoch = self._permission_epoch
+        self._refusal = ""
         grant_key = self._session_grant_key(tool_name, arguments, outside_path)
-        grant_option = self._ALLOW_SESSION
-        grant_scope = (
-            "Session grants last while this conversation stays open and reset "
-            "when its permissions change."
-        )
         if tool_name == "Bash":
-            grant_option = self._ALLOW_COMMAND_SESSION
-            grant_scope += (
-                " Only this exact command text in this working directory is covered; "
-                "it runs without a filesystem sandbox and its inputs may change."
-            )
+            covers = ("only this exact command text in this working directory. It runs without a "
+                      "filesystem sandbox, and its inputs may change")
         elif grant_key.startswith("mcp:"):
-            grant_option = self._ALLOW_MCP_SESSION
-            grant_scope += (
-                " This authorizes this MCP tool with any arguments, including "
-                "external effects. A changed server configuration or tool "
-                "definition requires approval again."
-            )
+            covers = ("this MCP tool with any arguments, including external effects. A changed server "
+                      "configuration or tool definition asks again")
         else:
-            grant_scope += " This tool remains limited to paths inside the working directory."
-        options = [self._ALLOW_ONCE]
-        if grant_key:
-            options.append(grant_option)
-        options.append("Deny")
-        self._approval_choices[token] = tuple(options)
-        detail = _approval_detail(tool_name, arguments)
-        if tool_name == "Bash" and isinstance(arguments.get("command"), str):
-            # Show short and long commands alike as code, once, with no hidden
-            # tail; exact-command consent covers the complete string.
-            detail = {"kind": "code", "title": "Command", "text": arguments["command"]}
-        elif detail is None and arguments:
-            detail = {
-                "kind": "code", "title": "Arguments",
-                "text": json.dumps(redact_arguments(arguments), ensure_ascii=False,
-                                   indent=2, default=str),
-            }
-        payload = {
-            "presentation": "tool-approval",
-            "allowOther": False,
-            "requireExplicitChoice": True,
-            "caption": f"Working directory: {self._cwd}",
-            "grantScope": grant_scope if grant_key else "",
-            "approvalButtonLabels": {
-                self._ALLOW_COMMAND_SESSION: "Allow exact command",
-                self._ALLOW_MCP_SESSION: "Allow tool for session",
-                self._ALLOW_SESSION: "Allow tool for session",
-            },
-            # The same detail surface the Claude path renders (v0.88.0): a
-            # unified diff for an Edit, the full content for a Write, the
-            # whole command for Bash. Approving a Write on its path
-            # alone is approving it blind, and this provider writes as the
-            # desktop user.
-            "detail": detail,
-            "questions": [{
-                "header": "Tool approval",
-                "question": tools.approval_summary(
-                    tool_name,
-                    {},
-                    agent_label="OpenRouter",
-                    outside_path=outside_path,
-                    destination=self._egress_destination(),
-                ),
-                "options": options,
-            }],
-        }
+            covers = "this tool for paths inside the working directory"
+        options = (ALLOW_ONCE, ALLOW_SESSION, DENY) if grant_key else (ALLOW_ONCE, DENY)
+        self._approval_choices[token] = options
+        # Asking is the whole protection against a path outside the project, and the
+        # raw argument can hide where it leads. OpenRouter also passes what a tool
+        # returns to a third party, and this dialog is where the user agrees to that.
+        destination = self._egress_destination()
+        payload = approval_payload(
+            "OpenRouter", tool_name, tools.known_arguments(tool_name, arguments), options, cwd=self._cwd,
+            notes=(f"The output leaves this machine. It is sent to {destination}." if destination else "",
+                   f"This path is outside the working directory. It resolves to {outside_path}."
+                   if outside_path else ""),
+            scope=(f"“{ALLOW_SESSION}” covers {covers}. It ends when this conversation closes "
+                   "or its permissions change." if grant_key else ""),
+            takes_words=True,
+        )
         GLib.idle_add(self._present_approval, token, payload, epoch)
 
         # Bounded wait, re-checking for shutdown. stop() only resolves the
@@ -2452,8 +2411,9 @@ class OpenRouterDriver(EffortPolicyMixin, UserMessageQueueMixin, GObject.Object)
             return False
         if grant_key and grant_key != self._session_grant_key(tool_name, arguments, outside_path):
             return False
-        if allowed and grant_key and answer == grant_option:
+        if allowed and grant_key and answer == ALLOW_SESSION:
             self._session_grants.add(grant_key)
+        self._refusal = "" if answer in options else answer
         return bool(allowed)
 
     def _present_approval(self, token: str, payload: dict, epoch: int) -> bool:

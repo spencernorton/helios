@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 
@@ -300,9 +302,18 @@ def test_argv_reasoning_effort_precedes_resume():
 
 
 def test_shell_wrapper_stripping():
-    assert ce._strip_shell_wrapper("/bin/bash -c 'echo hi'") == "echo hi"
-    assert ce._strip_shell_wrapper('sh -c "ls -la"') == "ls -la"
-    assert ce._strip_shell_wrapper("plain command") == "plain command"
+    assert ce.strip_shell_wrapper("/bin/bash -c 'echo hi'") == "echo hi"
+    assert ce.strip_shell_wrapper('sh -c "ls -la"') == "ls -la"
+    assert ce.strip_shell_wrapper("plain command") == "plain command"
+    script = "printf '%s\\n' \"it's\" > 'a b'\nmake"
+    assert ce.strip_shell_wrapper(shlex.join(["/usr/bin/zsh", "-lc", script])) == script
+    for other in ("bash -lc 'unfinished", "bash -c echo hi", "bash build.sh"):
+        assert ce.strip_shell_wrapper(other) == other
+
+
+def test_a_new_file_is_a_write_in_both_protocols():
+    assert ce.change_kind({"kind": "add"}) == ce.change_kind({"kind": {"type": "add"}}) == "add"
+    assert ce.change_kind({}) == "update"
 
 
 def test_a_successful_send_marks_the_driver_busy_before_returning(monkeypatch, tmp_path):

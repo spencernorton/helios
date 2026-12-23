@@ -122,6 +122,206 @@ def test_workflow_children_become_actors(tmp_path):
     assert driver._agents["w1:c1:1"]["status"] == "error"
 
 
+def _muse_approval(**more):
+    once = {"choiceId": "yes", "label": "Allow once", "decision": "approved", "scope": "once"}
+    return {"approvalId": "ap", "toolName": "bash", "rawArgs": json.dumps({
+                "command": "make " + "x" * 200, "description": "Build the site"}),
+            "currentRequirementId": {"approvalId": "ap", "sourceIndex": 0},
+            "availableChoices": [once, {"acceptsFeedback": True, "choiceId": "no", "label": "Reject",
+                                        "decision": "abort", "scope": "once"}], **more}
+
+
+def _muse_ask(driver, params):
+    asked = []
+    handler = driver.connect("question-asked", lambda _d, payload, _token: asked.append(payload))
+    driver._on_approval_requested(params)
+    driver.disconnect(handler)
+    return asked[0]
+
+
+def _muse_decision(driver):
+    return [frame["params"] for frame in driver._proc.stdin.frames() if frame.get("method") == "approval/decide"][-1]
+
+
+def test_an_approval_shows_the_whole_action(tmp_path):
+    driver = _driver(tmp_path)
+    payload = _muse_ask(driver, _muse_approval())
+    question = payload["questions"][0]
+    assert question["question"] == "Allow Muse to run this command?\n\nBuild the site"
+    assert question["options"] == ["Allow once", "Deny"] and payload["feedback"] == "Deny"
+    assert payload["detail"]["text"] == "make " + "x" * 200
+    assert payload["caption"] == f"Working directory: {tmp_path}"
+
+    driver._agents["row"] = {"task_id": "child-1", "name": "scout"}
+    payload = _muse_ask(driver, _muse_approval(
+        approvalId="edit", toolName="edit_file", protectedWrite=True, subagentOrigin={"subagentId": "child-1"},
+        rawArgs=json.dumps({"path": "/srv/maple/a.py", "find": "x = 1", "replace": "x = 2"})))
+    assert payload["questions"][0]["question"] == "Allow Muse to edit a.py?"
+    assert payload["caption"] == "Asked by subagent: scout.\nWrites to a file that Muse protects."
+    assert "-x = 1\n+x = 2" in payload["detail"]["text"]
+
+    payload = _muse_ask(driver, _muse_approval(
+        approvalId="net", toolName="web_fetch", rawArgs="{}", subject={"kind": "network", "host": "example.test"}))
+    assert payload["questions"][0]["question"] == "Allow Muse to connect to example.test?"
+
+
+@pytest.mark.parametrize(("answer", "choice", "feedback"), [
+    ("Allow once", "yes", None), ("Deny", "no", None), (None, "no", None),
+    ("Use make clean", "no", "Use make clean"), ("Reject", "no", "Reject"),
+])
+def test_typed_words_travel_with_a_denial(tmp_path, answer, choice, feedback):
+    driver = _driver(tmp_path)
+    _muse_ask(driver, _muse_approval())
+    driver.answer_question("ap", answer)
+    decided = _muse_decision(driver)
+    assert decided["choiceId"] == choice and decided.get("feedback") == feedback
+
+
+def test_wider_grants_say_what_they_cover(tmp_path):
+    driver = _driver(tmp_path)
+    choices = _muse_approval()["availableChoices"] + [
+        {"choiceId": "session", "label": "Yes, this session", "decision": "approvedForSession", "scope": "session",
+         "rulePreview": "make *"},
+        {"choiceId": "saved", "label": "Always allow", "decision": "approvedPolicyAmendment",
+         "scope": "localPersistent"}]
+    payload = _muse_ask(driver, _muse_approval(availableChoices=choices))
+    assert payload["questions"][0]["options"] == ["Allow once", "Allow for this session", "Always allow", "Deny"]
+    assert payload["grantScope"] == (
+        "“Allow for this session” covers make * until this chat ends.\n"
+        "“Always allow” covers requests like this from now on, and is saved to disk.")
+    driver.answer_question("ap", "Allow for this session")
+    assert _muse_decision(driver)["choiceId"] == "session"
+
+
+def _parts(*argv, settled=0):
+    return [{"argv": words.split(), "argvComplete": True, "position": number + 1, "totalStages": len(argv),
+             "requirementId": {"approvalId": "ap", "sourceIndex": number},
+             "resolution": {"kind": "allowOnce" if number < settled else "unresolved"}}
+            for number, words in enumerate(argv)]
+
+
+def _part(index, command="pwd; ls -la; date", **more):
+    """What Muse 1.4.6 sends for one part of a compound command."""
+    parts = command.split("; ")
+    rule = f"Always allow in this workspace: {parts[index].split()[0]} ..."
+    return _muse_approval(
+        rawArgs=json.dumps({"command": command}), currentRequirementId={"approvalId": "ap", "sourceIndex": index},
+        subject={"kind": "shell", "command": command, "stages": _parts(*parts, settled=index)},
+        availableChoices=[
+            {"choiceId": "allow_once", "label": "Allow once", "decision": "approved", "scope": "once"},
+            {"choiceId": "prefix", "label": rule, "rulePreview": rule, "decision": "approvedPolicyAmendment",
+             "scope": "localPersistent"},
+            {"acceptsFeedback": True, "choiceId": "abort", "label": "Reject", "decision": "abort", "scope": "once"},
+        ], **more)
+
+
+def _updated(driver, params):
+    fields = ("approvalId", "availableChoices", "currentRequirementId", "subject", "sessionId")
+    driver._dispatch_message({"method": "approval/updated", "params": {
+        **{key: params[key] for key in fields if key in params}, "change": {"kind": "stageResolved"}}})
+
+
+def _decisions(driver):
+    return [(frame["params"]["requirementId"]["sourceIndex"], frame["params"]["choiceId"])
+            for frame in driver._proc.stdin.frames() if frame.get("method") == "approval/decide"]
+
+
+def _asked_by(driver):
+    seen = []
+    driver.connect("question-asked", lambda _d, payload, token: seen.append((token, payload)))
+    driver.connect("interaction-resolved", lambda _d, token: seen.append((token, None)))
+    return seen
+
+
+def test_allow_once_holds_for_every_part_of_the_command_shown(tmp_path):
+    driver = _driver(tmp_path)
+    seen = _asked_by(driver)
+    driver._on_approval_requested(_part(0))
+    assert "part" not in seen[0][1]["caption"]
+    driver.answer_question("ap", "Allow once")
+    driver._on_approval_requested(_part(0))  # Muse announces each request twice
+    _updated(driver, _part(1))
+    _updated(driver, _part(1))
+    _updated(driver, _part(2))
+    assert _decisions(driver) == [(0, "allow_once"), (1, "allow_once"), (2, "allow_once")]
+    assert len(seen) == 1
+    # What follows is not the command that was shown: the user decides again.
+    _updated(driver, _part(3, "pwd; ls -la; date; make install"))
+    assert len(_decisions(driver)) == 3
+    assert seen[-1][1]["detail"]["text"] == "pwd; ls -la; date; make install"
+
+
+def test_a_lasting_rule_covers_one_part_and_muse_asks_about_the_next(tmp_path):
+    driver = _driver(tmp_path)
+    seen = _asked_by(driver)
+    driver._on_approval_requested(_part(0))
+    rule = "Always allow in this workspace: pwd ..."
+    assert seen[0][1]["grantScope"] == (
+        f"“{rule}” applies from now on, and is saved to disk. Muse then asks about the rest of the command.")
+    driver.answer_question("ap", rule)
+    _updated(driver, _part(1))
+    # The window shows an id only once, so the first question is settled before the next.
+    assert [(token, payload is None) for token, payload in seen] == [("ap", False), ("ap", True), ("ap", False)]
+    assert seen[-1][1]["caption"].splitlines()[0] == "Muse asks about part 2 of 3: ls -la"
+    assert "Always allow in this workspace: ls ..." in seen[-1][1]["questions"][0]["options"]
+    driver.answer_question("ap", "Allow once")
+    _updated(driver, _part(2))
+    assert _decisions(driver) == [(0, "prefix"), (1, "allow_once"), (2, "allow_once")]
+
+
+def test_an_open_dialog_gives_way_when_muse_moves_on(tmp_path):
+    driver = _driver(tmp_path)
+    seen = _asked_by(driver)
+    driver._on_approval_requested(_part(0))
+    _updated(driver, _part(1))
+    # The first dialog offered a rule for pwd, which no longer applies.
+    assert [payload is None for _token, payload in seen] == [False, True, False]
+    driver.answer_question("ap", "Always allow in this workspace: pwd ...")
+    assert _decisions(driver) == [(1, "abort")]
+    driver._finish_turn("completed")
+    _updated(driver, _part(2))
+    assert len(_decisions(driver)) == 1
+
+
+def test_an_answer_that_muse_refuses_is_asked_for_again(tmp_path):
+    driver = _driver(tmp_path)
+    seen = _asked_by(driver)
+    driver._on_approval_requested(_part(0))
+
+    def refuse():
+        driver._dispatch_message({"id": driver._rpc_seq, "error": {"code": -32602, "message": "try again"}})
+
+    driver.answer_question("ap", "Allow once")
+    refuse()
+    assert [payload is None for _token, payload in seen] == [False, True, False]
+    # Muse has moved on by the time the refusal arrives, and that answer stands.
+    driver.answer_question("ap", "Allow once")
+    first = driver._rpc_seq
+    _updated(driver, _part(1))
+    driver._dispatch_message({"id": first, "error": {"code": -32052, "message": "stale"}})
+    assert len(seen) == 3 and _decisions(driver)[-1] == (1, "allow_once")
+    # Nobody is asked in this mode, so a refused answer must not start a loop.
+    driver._permission_mode = "dontAsk"
+    refuse()
+    assert len(_decisions(driver)) == 3
+
+
+def test_typed_words_survive_an_answer_that_muse_refuses(tmp_path):
+    driver = _driver(tmp_path)
+    seen = _asked_by(driver)
+    driver._on_approval_requested(_part(0))
+    driver.answer_question("ap", "Use make clean")
+    driver._dispatch_message({"id": driver._rpc_seq, "error": {"code": -32602, "message": "try again"}})
+    assert [payload and payload["feedbackText"] for _token, payload in seen] == ["", None, "Use make clean"]
+
+
+def test_the_folder_of_one_call_is_the_one_shown(tmp_path):
+    driver = _driver(tmp_path)
+    payload = driver._approval_payload({
+        "toolName": "bash", "rawArgs": '{"command": "rm -rf build", "workdir": "old"}'}, {"Deny": {}})
+    assert payload["caption"] == f"Working directory: {tmp_path / 'old'}"
+
+
 def test_approval_uses_question_dialog_and_decides(tmp_path):
     driver = _driver(tmp_path)
     asked = []

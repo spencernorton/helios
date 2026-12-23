@@ -59,6 +59,12 @@ from helios.backend.claude_binary import (
 from helios.backend.codex_context import EXTRA_SYSTEM_PROMPT, build_claude_system_prompt
 from helios.backend.model_catalog import context_window_for
 from helios.backend.process.spend_accounting import SpendAccumulator
+from helios.backend.process.approvals import (
+    ALLOW_ONCE,
+    ALLOW_SESSION,
+    DENY,
+    approval_payload,
+)
 from helios.backend.process.child_registry import (
     CHILD_GROUP_ENV,
     ChildRegistryPersistenceError,
@@ -100,7 +106,7 @@ from helios.backend.project_perms import (
     execution_mode_restriction_reason,
 )
 from helios.backend import browser_tools, model_catalog
-from helios.backend.sensitive_text import redact_arguments, scrub_sensitive
+from helios.backend.sensitive_text import scrub_sensitive
 from helios.backend.rate_limits import claude_rate_limit
 from helios.backend.process.streaming import (  # noqa: F401 — re-exported names
     Block as _Block,
@@ -121,6 +127,15 @@ _ExecutionCallback = Callable[[bool, str], None]
 _ControlCallback = Callable[[bool, str, dict], None]
 _EFFORT_KEYS = frozenset({"off", "low", "medium", "high", "xhigh", "max"})
 _CONTROL_REQUEST_TIMEOUT_MS = 10_000
+_ALLOW_EDITS = "Allow and auto-accept edits"
+
+# Claude Code's own sentence for a refusal the user explained. Claude takes what
+# follows it as the user's instruction, not as one more tool result.
+_REFUSED_WITH_WORDS = (
+    "The user doesn't want to proceed with this tool use. The tool use was "
+    "rejected (eg. if it was a file edit, the new_string was NOT written to the "
+    "file). To tell you how to proceed, the user said:\n"
+)
 CLAUDE_STANDARD_MAX_BUDGET_USD = 10.0
 
 # Sentinel: "decide from the account's billing model" (vs an explicit None,
@@ -1598,28 +1613,24 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         `permission_suggestions` carries the exact rule the CLI would write for
         "always allow" (`addRules` with a `ruleContent` per sub-command) or a
         `setMode` (acceptEdits for file writes). Those are the options the
-        official harnesses show; Helios used to discard them for its own
-        coarser prefix rule, which is kept only as the fallback.
+        official harnesses show. Helios's own coarser prefix rule is only the
+        fallback for a request without either.
         """
         tool_name = str(req.get("tool_name") or "")
         tool_use_id = str(req.get("tool_use_id") or request_id or tool_name)
         token = f"permission:{self.session_id}:{tool_use_id}"
-        raw_input = req.get("input")
+        raw_input = req.get("input") if isinstance(req.get("input"), dict) else {}
         suggestions = req.get("permission_suggestions")
         if not isinstance(suggestions, list):
             suggestions = []
-        actions: dict[str, dict] = {}
-        options: list[dict] = [
-            {
-                "label": "Allow once",
-                "description": "Allow this exact tool request.",
-            }
-        ]
-        actions["Allow once"] = {"allow": True}
+        edits = _suggested_mode(suggestions) == "acceptEdits"
         rules = _suggested_rules(suggestions)
+        if not rules and not edits and (rule := session_permission_rule(tool_name, raw_input)):
+            rules = [rule]
+        actions: dict[str, dict] = {ALLOW_ONCE: {"allow": True}}
+        scope = []
         if rules:
-            label = "Allow for this session"
-            actions[label] = {
+            actions[ALLOW_SESSION] = {
                 "allow": True,
                 "updates": [
                     {
@@ -1630,47 +1641,14 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                     }
                 ],
             }
-            options.append(
-                {
-                    "label": label,
-                    "description": (
-                        "Also allow "
-                        + "; ".join(_rule_text(rule) for rule in rules)
-                        + " until this chat's Claude process exits. Nothing "
-                        "is saved to disk."
-                    ),
-                }
+            # Say what ends the grant, because nothing else will: the rule lives
+            # in the CLI's session permission context, never in a settings file.
+            scope.append(
+                f"“{ALLOW_SESSION}” covers {' and '.join(map(_rule_text, rules))} "
+                "until this chat's Claude process exits. Nothing is saved to disk."
             )
-        else:
-            rule = session_permission_rule(tool_name, raw_input)
-            if rule:
-                label = session_permission_label(rule)
-                actions[label] = {
-                    "allow": True,
-                    "updates": [
-                        {
-                            "type": "addRules",
-                            "behavior": "allow",
-                            "destination": "session",
-                            "rules": [rule],
-                        }
-                    ],
-                }
-                options.append(
-                    {
-                        "label": label,
-                        # Say what ends the grant, because nothing else will:
-                        # the rule lives in the CLI's session permission
-                        # context and is never written to a settings file.
-                        "description": (
-                            "Stops asking until this chat's Claude process "
-                            "exits. Nothing is saved to disk."
-                        ),
-                    }
-                )
-        if _suggested_mode(suggestions) == "acceptEdits":
-            label = "Allow and auto-accept edits"
-            actions[label] = {
+        if edits:
+            actions[_ALLOW_EDITS] = {
                 "allow": True,
                 "updates": [
                     {
@@ -1681,49 +1659,28 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 ],
                 "mode_after": "acceptEdits",
             }
-            options.append(
-                {
-                    "label": label,
-                    "description": (
-                        "Switch this conversation to Auto-accept edits: file "
-                        "edits stop asking, commands still do."
-                    ),
-                }
+            scope.append(
+                f"“{_ALLOW_EDITS}” also stops asking about file changes in the "
+                "working directory for this chat."
             )
-        options.append(
-            {
-                "label": "Deny",
-                "description": (
-                    "Deny it and let Claude continue. Choose Other to tell "
-                    "Claude why."
-                ),
-            }
-        )
-        actions["Deny"] = {"allow": False}
+        actions[DENY] = {"allow": False}
         self._pending_tool_approvals[token] = (request_id, req, actions)
         asker = self._note_prompt_asker(req, token)
-        summary = _tool_approval_summary(tool_name, raw_input)
-        description = str(req.get("description") or "").strip()
-        question = summary
-        if description and description not in summary:
-            question = f"{description}\n{summary}"
         self.emit(
             "question-asked",
-            {
-                "allowOther": True,
-                "requireExplicitChoice": True,
-                "caption": " ".join(part for part in (asker, _decision_caption(req)) if part),
-                "detail": _approval_detail(tool_name, raw_input),
-                "questions": [
-                    {
-                        "header": f"Allow {tool_name}?" if tool_name else "Tool approval",
-                        "question": question,
-                        "multiSelect": False,
-                        "allowOther": True,
-                        "options": options,
-                    }
-                ],
-            },
+            approval_payload(
+                "Claude",
+                tool_name,
+                raw_input,
+                actions,
+                cwd=self._cwd,
+                # Claude stays where an earlier `cd` went, and does not say where that is.
+                cwd_label="Project folder",
+                reason=str(req.get("description") or ""),
+                notes=(asker, _decision_caption(req)),
+                scope="\n".join(scope),
+                takes_words=True,
+            ),
             token,
         )
 
@@ -1762,8 +1719,6 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 "presentation": "plan-review",
                 "feedback": "Keep planning",
                 "suggested": "Approve plan",
-                "allowOther": True,
-                "requireExplicitChoice": True,
                 "caption": (f"Saved to {plan_path}" if plan_path else ""),
                 "detail": (
                     {"kind": "markdown", "title": "Proposed plan", "text": plan}
@@ -1777,8 +1732,6 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                             "Claude proposes this plan. Approve it to start the "
                             "work, or say what should change."
                         ),
-                        "multiSelect": False,
-                        "allowOther": True,
                         "options": [
                             {
                                 "label": "Approve plan",
@@ -2484,11 +2437,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
                 request_id,
                 request,
                 allow=False,
-                message=(
-                    f"The user declined this tool request: {label}"
-                    if label
-                    else ""
-                ),
+                message=_REFUSED_WITH_WORDS + label if label else "",
             )
             return
         self._respond_to_tool_approval(
@@ -3415,15 +3364,6 @@ def session_permission_rule(tool_name: str, raw_input: object) -> dict | None:
     return {"toolName": "Bash", "ruleContent": f"{head}:*"}
 
 
-def session_permission_label(rule: dict) -> str:
-    """The button text. It must name the grant, not just its duration."""
-
-    content = str(rule.get("ruleContent") or "")
-    if content.endswith(":*"):
-        return f"Allow all {content[:-2]} commands for this session"
-    return f"Allow all {rule.get('toolName')} calls for this session"
-
-
 def _normalize_cli_commands(raw: object) -> list[dict]:
     """`initialize.commands` → `[{name, description, argument_hint}]`."""
     if not isinstance(raw, list):
@@ -3568,8 +3508,14 @@ def _suggested_mode(suggestions: list) -> str:
 
 
 def _rule_text(rule: dict) -> str:
-    content = rule.get("ruleContent")
-    return f"{rule['toolName']}({content})" if content else str(rule["toolName"])
+    """What a session rule lets through, in words where its pattern has some."""
+    tool, content = rule["toolName"], rule.get("ruleContent") or ""
+    start = content.removesuffix(":*").removesuffix(" *")
+    if not content:
+        return f"every {tool} call"
+    if tool != "Bash" or "*" in start:
+        return f"{tool}({content})"
+    return f"commands that start with “{start}”" if start != content else f"the command “{content}”"
 
 
 def _decision_caption(req: dict) -> str:
@@ -3580,92 +3526,6 @@ def _decision_caption(req: dict) -> str:
         "mode": "Asked by the current permission mode.",
         "classifier": "The auto-mode classifier could not approve this on its own.",
     }.get(reason, f"Reason: {reason}" if reason else "")
-
-
-_DETAIL_CHARS = 20_000
-
-
-def _approval_detail(tool_name: str, raw_input: object) -> dict | None:
-    """What the user is approving, in full: a diff, file content, a command."""
-    if not isinstance(raw_input, dict):
-        return None
-    path = str(raw_input.get("file_path") or raw_input.get("notebook_path") or "")
-    if tool_name in {"Edit", "MultiEdit", "Write", "NotebookEdit"}:
-        diff = None
-        try:
-            from helios.backend.tool_diff import edit_diff
-
-            diff = edit_diff(tool_name, raw_input, _DETAIL_CHARS)
-        except ImportError:
-            diff = None
-        if diff:
-            return {"kind": "diff", "title": path, "text": diff}
-        text = (
-            raw_input.get("content")
-            or raw_input.get("new_string")
-            or raw_input.get("new_source")
-        )
-        if isinstance(text, str) and text:
-            left_out = len(text) - _DETAIL_CHARS
-            note = f"\n… {left_out:,} more characters not shown" if left_out > 0 else ""
-            return {"kind": "code", "title": path, "text": text[:_DETAIL_CHARS] + note}
-        return None
-    if tool_name == "Bash":
-        command = raw_input.get("command")
-        if isinstance(command, str) and ("\n" in command or len(command) > 160):
-            # Never cut: a hidden tail would be approved unseen.
-            return {"kind": "code", "title": "Command", "text": command}
-    return None
-
-
-def _tool_approval_summary(tool_name: str, raw_input: object) -> str:
-    """Describe the exact Claude action without echoing recognizable secrets."""
-
-    name = str(tool_name or "this tool")
-    summary = f"Allow Claude to use {name}?"
-    if not isinstance(raw_input, dict):
-        return summary
-    detail_keys = (
-        ("command", "Command"),
-        ("file_path", "Path"),
-        ("path", "Path"),
-        ("notebook_path", "Notebook"),
-        ("url", "URL"),
-        ("query", "Query"),
-        ("pattern", "Pattern"),
-    )
-    details: list[str] = []
-    seen: set[str] = set()
-    for key, label in detail_keys:
-        value = raw_input.get(key)
-        if not isinstance(value, str) or not value.strip():
-            continue
-        clean, _changed = scrub_sensitive(value.strip())
-        clean = clean[:1200]
-        identity = f"{label}:{clean}"
-        if identity in seen:
-            continue
-        seen.add(identity)
-        details.append(f"{label}: {clean}")
-    cwd = raw_input.get("cwd")
-    if isinstance(cwd, str) and cwd.strip():
-        clean_cwd, _changed = scrub_sensitive(cwd.strip())
-        details.append(f"Working directory: {clean_cwd[:500]}")
-    if not details and raw_input:
-        try:
-            rendered = json.dumps(
-                redact_arguments(raw_input),
-                ensure_ascii=False,
-                sort_keys=True,
-                default=str,
-            )
-        except (TypeError, ValueError):
-            rendered = str(raw_input)
-        clean_input, _changed = scrub_sensitive(rendered)
-        details.append(f"Input: {clean_input[:1200]}")
-    if details:
-        summary += "\n\n" + "\n".join(details)
-    return summary
 
 
 # ── Process-signal helpers ───────────────────────────────────────────────
