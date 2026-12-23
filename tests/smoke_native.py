@@ -709,8 +709,8 @@ def takes_clicks_and_keys(window, project, shoot):
     press_keys(window, "water")
     yield from field_has("water")
     press_keys(window, "a", command=True)
-    yield from page_has("document.querySelector('input').selectionEnd - document.querySelector('input').selectionStart",
-                        "5")
+    field = "document.querySelector('input')"
+    yield from page_has(f"`${{{field}.selectionStart}} ${{{field}.selectionEnd}}`", "0 5")
     press_keys(window, "seeds")
     yield from field_has("seeds")
     shoot("typed")

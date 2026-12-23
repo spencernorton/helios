@@ -79,6 +79,26 @@ def test_a_page_opens_a_tab_only_for_a_click(tmp_path, monkeypatch):
     pane.close_all_tabs()
 
 
+def test_an_error_in_an_answer_does_not_end_the_app(tmp_path, monkeypatch):
+    """On a Mac it did: an exception that reaches the system there is the end."""
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / "report.html").write_text("<title>Report</title>")
+    pane = _pane(tmp_path, monkeypatch)
+    opened, answered = _call(pane, "browser_open", url="report.html"), []
+    monkeypatch.setattr(sys, "excepthook", lambda *_error: None)  # it gets both, on purpose
+
+    def fails(*_answer):
+        answered.append(True)
+        raise ValueError("on purpose")
+
+    view, webkit = pane._selected_view(), pane._webkit
+    view.evaluate_javascript("1", -1, None, None, None, fails)
+    view.get_snapshot(webkit.SnapshotRegion.VISIBLE, webkit.SnapshotOptions.NONE, None, fails)
+    _wait_until(lambda: len(answered) == 2)
+    assert _call(pane, "browser_read", tab=opened["tab"])["ok"]
+    pane.close_all_tabs()
+
+
 def test_a_closed_page_is_gone_at_once(tmp_path, monkeypatch):
     """And not when Python next looks for cycles: until then it would play and compute on."""
     (tmp_path / "proj").mkdir()

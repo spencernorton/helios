@@ -291,6 +291,9 @@ class _Delegate(NSObject):
     def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
         self, web, parameters, _frame, done,
     ):
+        if web.window() is None:  # an agent clicked in a page that is not shown
+            done(None)
+            return
         panel = NSOpenPanel.openPanel()
         panel.setAllowsMultipleSelection_(parameters.allowsMultipleSelection())
         panel.setCanChooseDirectories_(parameters.allowsDirectories())
@@ -299,6 +302,14 @@ class _Delegate(NSObject):
 
 
 # ── the view ─────────────────────────────────────────────────────────────
+
+def _from_loop(done):
+    """GLib's loop logs what goes wrong in ``done``. Called by macOS, that would end the app."""
+    def arrived(result, error) -> None:
+        GLib.idle_add(lambda: done(result, error), priority=GLib.PRIORITY_DEFAULT)
+
+    return arrived
+
 
 def _address(page) -> str:
     url = page and page.URL()
@@ -407,7 +418,8 @@ class WebView(NativeWebView):
             callback(self, (value if error else str(value), error))
 
         self.web.evaluateJavaScript_inFrame_inContentWorld_completionHandler_(
-            script, None, WKContentWorld.worldWithName_(world) if world else WKContentWorld.pageWorld(), done)
+            script, None, WKContentWorld.worldWithName_(world) if world else WKContentWorld.pageWorld(),
+            _from_loop(done))
 
     def get_snapshot(self, region, _options, _cancellable, callback) -> None:
         before = self.web.frame()
@@ -425,7 +437,7 @@ class WebView(NativeWebView):
                 height = min(_TALLEST_PICTURE, max(before.size.height, float(result[0])))
                 self.web.setFrameSize_((before.size.width, height))
             self.web.takeSnapshotWithConfiguration_completionHandler_(
-                WKSnapshotConfiguration.alloc().init(), done)
+                WKSnapshotConfiguration.alloc().init(), _from_loop(done))
 
         if region is SnapshotRegion.FULL_DOCUMENT:
             self.evaluate_javascript(
