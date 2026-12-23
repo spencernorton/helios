@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from helios.backend.browser_target import (
@@ -61,7 +63,8 @@ def test_project_files_and_loopback_are_free_everything_else_asks(tmp_path):
     assert consent_scope("http://192.0.2.5:8000", cwd) == "192.0.2.5"
     # A file:// page can frame any file, so it is never free — even in the project.
     assert consent_scope((project / "out" / "r.html").as_uri(), cwd) == str(project / "out" / "r.html")
-    assert consent_scope("file:///etc/passwd", cwd) == "/etc/passwd"
+    # The real path: macOS keeps /etc and /tmp under /private.
+    assert consent_scope("file:///etc/passwd", cwd) == os.path.realpath("/etc/passwd")
     assert localize("file:///etc/passwd", cwd) == "file:///etc/passwd"
     # A popup's about:blank inherits its opener's origin, so it is never free.
     assert consent_scope("about:blank", cwd) == "about:blank"
@@ -69,7 +72,7 @@ def test_project_files_and_loopback_are_free_everything_else_asks(tmp_path):
     assert not is_web_scope("about:blank")
     # The temp directory is shared by every program: not free either.
     assert free_roots(str(project)) == [str(project.resolve())]
-    assert consent_scope(localize("file:///tmp/x.html", ""), cwd) == "/tmp/x.html"
+    assert consent_scope(localize("file:///tmp/x.html", ""), cwd) == os.path.realpath("/tmp/x.html")
 
 
 def test_fragments_survive_and_project_urls_map_back_for_other_apps(tmp_path):

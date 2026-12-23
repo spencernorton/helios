@@ -38,6 +38,7 @@ import math
 import os
 import re
 import signal
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -47,7 +48,6 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, GObject  # noqa: E402
 
-import shutil
 
 from helios.backend.attachments import anthropic_blocks
 from helios.backend.claude_binary import (
@@ -74,6 +74,7 @@ from helios.backend.process.child_registry import (
     capture_child_identity,
     is_real_subprocess,
     new_group_token,
+    own_session_argv,
     register_child,
     snapshot_group_descendants,
     unregister_if_dead,
@@ -722,10 +723,7 @@ class ClaudeCliDriver(UserMessageQueueMixin, GObject.Object):
         # empirically). PyGObject doesn't expose set_child_setup(), so the argv
         # wrapper is the portable way to get a new session. Falls back to a
         # bare spawn (single-pid kill) if `setsid` isn't on PATH.
-        setsid_path = shutil.which("setsid")
-        using_setsid = bool(setsid_path)
-        if setsid_path:
-            argv = [setsid_path, *argv]
+        argv, using_setsid = own_session_argv(argv)
 
         launcher = Gio.SubprocessLauncher.new(
             Gio.SubprocessFlags.STDIN_PIPE
@@ -3601,7 +3599,8 @@ def _capture_process_group(
         parent_group = os.getpgrp()
     except OSError:
         parent_group = -1
-    deadline = time.monotonic() + 0.5
+    # On macOS the wrapper is Python, which can start slowly the first time.
+    deadline = time.monotonic() + (5.0 if sys.platform == "darwin" else 0.5)
     while True:
         try:
             pgid = os.getpgid(pid)

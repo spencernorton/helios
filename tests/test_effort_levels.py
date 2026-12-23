@@ -333,7 +333,7 @@ def _collect_argv(
               return_value=max_budget_flag),
         patch("helios.backend.process.cli_driver.supports_forward_subagent_text",
               return_value=forward_subagent_text_flag),
-        patch("helios.backend.process.cli_driver.shutil.which", return_value=None),
+        patch("helios.backend.process.child_registry.shutil.which", return_value=None),
         patch("helios.backend.process.cli_driver.Gio.SubprocessLauncher.new",
               return_value=launcher_mock),
         patch("helios.backend.process.cli_driver.scrub_helios_env"),

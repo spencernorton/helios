@@ -550,8 +550,8 @@ def test_codex_app_server_stop_reaps_surviving_descendant_after_leader_exits(tmp
     from helios.backend.process.child_registry import read_process_identity
     from helios.backend.process.codex_app_server import CodexAppServer
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     monkeypatch.setenv("HELIOS_STATE_DIR", str(tmp_path))
     pid_file = tmp_path / "gc.pid"
@@ -606,8 +606,8 @@ def test_codex_app_server_start_aborts_child_when_registration_fails(tmp_path, m
         CodexAppServerStartError,
     )
 
-    if sys.platform != "linux":
-        pytest.skip("Linux /proc process identity required")
+    if sys.platform not in ("linux", "darwin"):
+        pytest.skip("process identity required")
 
     pid_file = tmp_path / "spawned.pid"
     wrapper = tmp_path / "fake_codex_persist_fail.py"

@@ -408,8 +408,8 @@ def test_codex_cli_driver_waits_for_setsid_and_aborts_on_registration_failure(
     import shutil
     import sys
 
-    if sys.platform != "linux" or not shutil.which("setsid"):
-        pytest.skip("Linux + setsid required")
+    if sys.platform != "darwin" and not shutil.which("setsid"):
+        pytest.skip("setsid or macOS required")
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "4.0")
     from helios.backend.process.child_registry import (
@@ -475,8 +475,8 @@ def test_codex_cli_driver_rejects_and_cleans_up_early_exiting_leader_with_descen
     import signal
     import sys
 
-    if sys.platform != "linux" or not shutil.which("setsid"):
-        pytest.skip("Linux + setsid required")
+    if sys.platform != "darwin" and not shutil.which("setsid"):
+        pytest.skip("setsid or macOS required")
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "4.0")
     from helios.backend.process.child_registry import read_process_identity

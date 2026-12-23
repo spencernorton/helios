@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from helios.backend.process import child_registry
+from helios.backend.process import child_registry, host
 from helios.paths import state_dir
 
 _SAMPLE_SECONDS = 1.5
@@ -65,7 +65,7 @@ def other_owner(conn, attempt_id: str) -> bool:
     # Insufficient permission to inspect an existing process is not proof of death.
     ident = child_registry.read_process_identity(pid)
     if ident is None:
-        return os.path.exists(f"/proc/{pid}")
+        return host.exists(pid) if host.NATIVE else os.path.exists(f"/proc/{pid}")
     return ident.start_ticks == ticks and ident.state not in ("Z", "X", "x")
 
 
@@ -87,11 +87,14 @@ def _snapshot(driver, aid: str) -> dict | None:
     if driver.provider == "openai" and getattr(driver, "_hub", None):
         child = driver._hub.transport_identity
     if driver.provider == "openrouter":
-        # The HTTP driver runs in a thread, with no provider subprocess.
+        # The HTTP driver runs in a thread, with no provider subprocess. Only
+        # Linux lists a thread like a process; elsewhere Helios stands for it.
         worker = getattr(driver, "_worker", None)
         if not worker or not worker.is_alive():
             return None
-        child = child_registry.read_process_identity(worker.native_id)
+        child = child_registry.read_process_identity(
+            os.getpid() if host.NATIVE else worker.native_id
+        )
     if child is None:
         return None
     pending = any(
@@ -287,7 +290,8 @@ def _view(row, reports, boot, transports, quiet_seconds) -> ExecutionView | None
         return reserved
     child, birth = sample["child"]
     if provider == "openrouter":
-        if not _live(child, birth) or not Path(f"/proc/{pid}/task/{child}").is_dir():
+        ours = child == pid if host.NATIVE else Path(f"/proc/{pid}/task/{child}").is_dir()
+        if not _live(child, birth) or not ours:
             return reserved
     else:
         if (boot, pid, ticks, provider, child, birth) not in transports:
