@@ -5,6 +5,16 @@ All notable changes to Helios are documented here. Each release is a
 Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 `SHA256SUMS.txt`.
 
+## 0.133.0 — 2026-12-24
+
+### Added
+
+- **Helios says when a new version is out, on macOS and Windows.** When one of these two apps starts, it asks GitHub for the latest version, at most once a day. If there is a newer one, a notice says so, with a button to the download page. Helios downloads nothing by itself. *Settings → Behavior → Say when a new version is out* turns this off. On Linux, APT or the Snap Store brings new versions, so Helios never asks there.
+
+### Changed
+
+- **The Mac app is signed and notarized by Apple.** macOS no longer stops the first start, so nobody has to choose *Open Anyway* in System Settings. The Windows installer is still not signed.
+
 ## 0.132.0 — 2026-12-23
 
 ### Added
