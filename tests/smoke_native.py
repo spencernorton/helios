@@ -15,6 +15,7 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,6 @@ import threading
 import time
 import traceback
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MAC = sys.platform == "darwin"
@@ -592,16 +592,21 @@ def previews_html_in_a_reply(window, _project, shoot):
     assert "5.7 : 1" in shown, shown
 
 
-class GitHub(BaseHTTPRequestHandler):
-    """The stand-in for GitHub. It notes which program asks."""
+ASKED: list[str] = []
 
-    asked: list[str] = []
 
-    def do_GET(self) -> None:
-        self.asked.append(self.headers["User-Agent"])
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'{"tag_name": "v99.0.0"}')
+def stand_in_for_github(server: socket.socket) -> None:
+    """The app does not carry http.server."""
+    while True:
+        caller, _address = server.accept()
+        with caller:
+            caller.settimeout(2)  # a browser also opens connections that it does not use
+            try:
+                if asked := caller.recv(65536).decode():
+                    ASKED.append(asked)
+                    caller.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{"tag_name": "v99.0.0"}')
+            except OSError:
+                pass
 
 
 def says_when_a_new_version_is_out(window, _project, shoot):
@@ -621,9 +626,9 @@ def says_when_a_new_version_is_out(window, _project, shoot):
     shoot("new-version-setting")
     dialog.close()
     yield from wait_for("Settings closes", lambda: window.get_visible_dialog() is None)
-    assert GitHub.asked == ["Helios"], GitHub.asked
+    assert len(ASKED) == 1 and "User-Agent: Helios\r\n" in ASKED[0], ASKED
     window._window_notice._button.emit("clicked")
-    yield from wait_for("The download page in the browser", lambda: any("Mozilla" in name for name in GitHub.asked))
+    yield from wait_for("The download page in the browser", lambda: any("Mozilla" in asked for asked in ASKED))
 
 
 def says_what_it_is(window, _project, _shoot):
@@ -873,9 +878,9 @@ def run(project: Path, pictures: Path, check) -> None:
     ui_state.store().set("color_scheme", "dark")
     ui_state.store().set("model", MODEL)
     if check is says_when_a_new_version_is_out:
-        github = ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
-        threading.Thread(target=github.serve_forever, daemon=True).start()
-        updates.LATEST = updates.DOWNLOADS = f"http://127.0.0.1:{github.server_port}/"
+        github = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=stand_in_for_github, args=(github,), daemon=True).start()
+        updates.LATEST = updates.DOWNLOADS = f"http://127.0.0.1:{github.getsockname()[1]}/"
     else:
         ui_state.store().set(updates.CHECKED_KEY, time.time())  # or each check would ask GitHub
     outcome: list[str] = []
