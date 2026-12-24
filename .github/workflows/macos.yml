@@ -105,7 +105,8 @@ jobs:
     if: inputs.sign && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     environment: signing
-    runs-on: macos-26 # GitHub runs out of these less often
+    # GitHub runs short of the Macs with Apple's chips, and each restart needs a new approval.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

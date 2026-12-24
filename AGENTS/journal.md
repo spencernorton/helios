@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-24 — Sign on an Intel Mac
+
+- Run the signing job on an Intel Mac. GitHub often has no Mac with an Apple chip. It then starts the job again, and every start needs a new approval by the owner; 0.133.0 needed two. Signing runs nothing of the app, so the chip does not matter. Building the app and opening it stay on Apple's chips.
+- Before the next tag, start the macOS workflow once by hand with *sign*. A trial signed and packed the app on an Intel Mac, but without the certificate and without Apple's check.
+
 ## 2026-12-24 — Wait for the click
 
 - Let the check of clicks and keys wait until the cursor is in the message box. It typed half a second after the click. On a slow machine that was too early: the word went into the page beside it, and the check failed on a Mac and on Windows on the same day.
