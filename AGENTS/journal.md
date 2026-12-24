@@ -1,5 +1,9 @@
 # Helios — Session Journal
 
+## 2026-12-24 — Wait for the click
+
+- Let the check of clicks and keys wait until the cursor is in the message box. It typed half a second after the click. On a slow machine that was too early: the word went into the page beside it, and the check failed on a Mac and on Windows on the same day.
+
 ## 2026-12-24 — Prepare 0.133.0
 
 - Release the signed Mac app and the notice about new versions. It is the first tag that waits for the owner's approval before it publishes anything.
