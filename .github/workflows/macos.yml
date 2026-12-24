@@ -101,7 +101,8 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
   sign:
-    if: inputs.sign
+    # Anywhere else the environment refuses, which again.yml takes for a missing Mac.
+    if: inputs.sign && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     environment: signing
     runs-on: macos-26 # GitHub runs out of these less often
@@ -130,12 +131,14 @@ jobs:
           security set-keychain-settings "$keychain" # it does not lock itself
           security unlock-keychain -p "$password" "$keychain"
           security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          # Before anything touches the app, which comes from a job with other people's packages.
+          rm "$RUNNER_TEMP/certificate.p12"
+          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain"
           mkdir macos-dist
           packaging/macos.sh "$RUNNER_TEMP/Helios.app" 'Developer ID Application' "macos-dist/$(basename unsigned/*.dmg)"
           security delete-keychain "$keychain"
-          rm "$RUNNER_TEMP/certificate.p12"
       - name: Have Apple check it, and attach the answer
         env:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
@@ -184,8 +187,10 @@ jobs:
         if: inputs.sign
         run: |
           xcrun stapler validate macos-dist/*.dmg
-          spctl --assess --verbose=2 --type open --context context:primary-signature macos-dist/*.dmg
-          spctl --assess --verbose=2 --type execute /Applications/Helios.app
+          # The reason counts, not the exit code: with this check switched off, macOS accepts everything.
+          spctl --assess --verbose=2 --type open --context context:primary-signature macos-dist/*.dmg 2>&1 | tee answers
+          spctl --assess --verbose=2 --type execute /Applications/Helios.app 2>&1 | tee -a answers
+          [ "$(grep -cx 'source=Notarized Developer ID' answers)" = 2 ]
       - name: Open it, use it and photograph it
         env:
           GSK_RENDERER: cairo

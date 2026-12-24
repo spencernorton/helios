@@ -69,7 +69,7 @@ jobs:
     permissions:
       contents: read
   macos:
-    needs: checks
+    needs: build # it proves that the tag is on main, before the owner is asked to approve
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
