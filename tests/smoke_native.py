@@ -669,7 +669,9 @@ def draws_every_part(window, _project, _shoot):
         size, drawn = layer.bounds().size, 0
         for tile in layer.sublayers():
             place, shown = tile.frame(), tile.contentsRect().origin
-            left, low = place.origin.x / size.width, 1 - (place.origin.y + place.size.height) / size.height
+            left, low = place.origin.x / size.width, place.origin.y / size.height
+            if tile.affineTransform()[3] < 0:  # OpenGL draws upside down, Cairo does not
+                low = 1 - low - place.size.height / size.height
             assert abs(shown.x - left) + abs(shown.y - low) < 1e-6, f"{after}: the tile at {place} shows {shown}"
             drawn += place.size.width * place.size.height
         assert drawn >= size.width * size.height, f"{after}: some of the window is not drawn"
