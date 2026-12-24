@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-24 — Prepare 0.133.0
+
+- Release the signed Mac app and the notice about new versions. It is the first tag that waits for the owner's approval before it publishes anything.
+- Take *Open Anyway* out of the README. Version 0.132.0 still needs it, but the README describes the latest release.
+
 ## 2026-12-23 — Say when a new version is out, on macOS and Windows
 
 - Ask GitHub for the latest release when a packaged Mac or Windows app starts, at most once a day, and show a notice with a button to the download page. Nothing else brings these two a new version. Linux has APT and the Snap Store, and a run from source has Git, so neither ever asks.

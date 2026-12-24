@@ -94,9 +94,7 @@ distributions and architectures can use the source route.
 
 Download `Helios-VERSION-arm64.dmg` from the
 [latest GitHub release](https://github.com/spencernorton/helios/releases/latest),
-open it and drag Helios to Applications. The app is not notarized by Apple, so
-macOS stops the first start: open System Settings → Privacy & Security and choose
-*Open Anyway*.
+open it and drag Helios to Applications. It is signed and notarized by Apple.
 
 ### Windows 11
 
