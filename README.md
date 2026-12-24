@@ -105,8 +105,8 @@ Download `Helios-VERSION-x64-setup.exe` from the
 and run it. It installs for your account only and needs no administrator. It is
 not signed, so Windows asks first: choose *More info*, then *Run anyway*.
 
-On both systems, install a new version over the old one; settings and
-conversations stay. The [user guide](docs/user-guide.md#macos-and-windows) lists
+On both systems Helios says when a new version is out. Install it over the old
+one; settings and conversations stay. The [user guide](docs/user-guide.md#macos-and-windows) lists
 what differs from Linux.
 
 ### Other distributions — run from source
@@ -191,7 +191,10 @@ by provider.
 `HELIOS_STATE_DIR` relocates only part of the state; use a separate `HOME`
 for a fully isolated trial. Helios sends no telemetry; prompts, selected
 context and tool results go to your chosen providers, whose data-use
-settings apply. See [SECURITY.md](SECURITY.md) for the trust model.
+settings apply. The Mac and Windows apps ask GitHub for the latest version
+number when they start, at most once a day; *Settings → Behavior → Say when a new
+version is out* turns that off. The Debian package, the Snap and a run from
+source never ask. See [SECURITY.md](SECURITY.md) for the trust model.
 
 ## Contributing and support
 

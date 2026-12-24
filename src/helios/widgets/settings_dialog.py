@@ -31,7 +31,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from helios import APP_ID
 from helios.backend import accounts, claude_env, codex_env, model_catalog
-from helios.backend import model_picker, ollama_titles
+from helios.backend import model_picker, ollama_titles, updates
 from helios.backend.process.codex_app_hub import (
     CodexCredentialUpdateInUseError,
     get_shared_hub,
@@ -614,6 +614,20 @@ class SettingsDialog(Adw.PreferencesDialog):
             lambda r, _p: ui.set("notify_on_finish", r.get_active()),
         )
         behavior.add(notify_row)
+
+        if updates.offered():
+            update_row = Adw.SwitchRow()
+            update_row.set_title("Say when a new version is out")
+            update_row.set_subtitle(
+                "Asks GitHub for the latest version when Helios starts, at most once a day. "
+                "Nothing is downloaded."
+            )
+            update_row.set_active(updates.enabled())
+            update_row.connect(
+                "notify::active",
+                lambda r, _p: ui.set(updates.ENABLED_KEY, r.get_active()),
+            )
+            behavior.add(update_row)
 
         self._title_backend_row = Adw.ComboRow()
         self._title_backend_row.set_title("Title Generation Backend")

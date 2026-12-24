@@ -69,7 +69,7 @@ from helios.backend.composite_transcript import (
 )
 from helios.backend.conversation_perms import store as conversation_perms_store
 from helios.backend.latest_worker import LatestTaskRunner
-from helios.backend import switch_telemetry, transcript_fork, worktrees
+from helios.backend import switch_telemetry, transcript_fork, updates, worktrees
 from helios.backend.attachments import mentioned_images
 from helios.backend import projects as _projects
 from helios.backend.projects import (
@@ -1007,6 +1007,7 @@ class MainWindow(
         self._desktop_idle.start()
         self._sync_motion_state()
         GLib.idle_add(self._reconcile_startup_notifications)
+        GLib.idle_add(self._look_for_new_version)
 
         # App-level action so a "session finished" notification can deep-link
         # back to the right session when clicked. Must be on the application
@@ -1133,6 +1134,24 @@ class MainWindow(
             target=worker, name="helios-session-archive", daemon=True
         ).start()
         return repeat
+
+    def _look_for_new_version(self) -> bool:
+        def worker() -> None:
+            if version := updates.newer_version():
+                GLib.idle_add(_tell, version)
+
+        def _tell(version: str) -> bool:
+            if not self._destroyed:
+                # It stays until it is dismissed: the next one comes a day later.
+                self._window_notice.show_message(
+                    f"Helios {version} is out.", timeout=0, kind="info",
+                    action=("Download page", lambda: self._open_external_target(updates.DOWNLOADS)),
+                )
+            return False
+
+        if not self._destroyed and updates.due():
+            threading.Thread(target=worker, name="helios-new-version", daemon=True).start()
+        return False
 
     def _sweep_orphans_async(self) -> bool:
         """Periodic disk-hygiene sweep of CLI-written sidecar-only ghost stubs.

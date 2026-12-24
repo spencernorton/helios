@@ -740,6 +740,36 @@ def test_fable_can_be_picked_while_a_saved_gpt_default_is_still_loading(monkeypa
 
 
 
+@pytest.mark.parametrize("packaged", [True, False])
+def test_new_versions_have_a_switch_only_where_helios_looks_for_them(monkeypatch, packaged):
+    from gi.repository import Adw, Gtk
+
+    if not Gtk.init_check():
+        pytest.skip("GTK display unavailable")
+    Adw.init()
+    updates = settings_module.updates
+    monkeypatch.setattr(updates, "offered", lambda: packaged)
+    dialog = SettingsDialog("default", "fable[1m]")
+    try:
+        queue, rows = [dialog._settings_page], []
+        while queue:
+            widget = queue.pop()
+            if isinstance(widget, Adw.SwitchRow) and widget.get_title() == "Say when a new version is out":
+                rows.append(widget)
+            child = widget.get_first_child()
+            while child is not None:
+                queue.append(child)
+                child = child.get_next_sibling()
+        assert len(rows) == packaged
+        if packaged:
+            assert rows[0].get_active() == updates.enabled()
+            rows[0].set_active(not rows[0].get_active())
+            assert rows[0].get_active() == updates.enabled()
+    finally:
+        settings_module.ui_state_store().set(updates.ENABLED_KEY, True)
+        dialog.force_close()
+
+
 def test_save_chat_defaults_floats_on_the_settings_page_only():
     """Reported: the Save button sat at the very end of a long page."""
     from gi.repository import Adw, Gtk

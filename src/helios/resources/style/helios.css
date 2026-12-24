@@ -577,6 +577,12 @@ window.helios-windows windowcontrols.end > button.close:active {
     border-radius: 7px;
 }
 
+.helios-notice-action {
+    min-height: 26px;
+    padding: 0 10px;
+    border-radius: 7px;
+}
+
 .helios-turn-error {
     margin: 8px 10px;
     padding: 10px 10px 10px 12px;

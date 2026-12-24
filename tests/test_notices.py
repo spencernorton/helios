@@ -59,6 +59,21 @@ def test_replacement_cancels_old_timeout_and_leaves_focus_in_composer():
         window.destroy()
 
 
+def test_an_action_belongs_to_its_own_message_only():
+    if not Gtk.init_check():
+        pytest.skip("GTK display unavailable")
+    notice, done = WindowNotice(), []
+    notice.show_message("Helios 1.0.0 is out.", timeout=0, kind="info", action=("Download page", lambda: done.append(1)))
+    assert notice._button.get_visible() and notice._button.get_label() == "Download page"
+    notice._button.emit("clicked")
+    assert done == [1] and not notice.get_reveal_child()
+
+    notice.show_message("Changes saved", timeout=0, kind="success")
+    assert not notice._button.get_visible()
+    notice._button.emit("clicked")
+    assert done == [1]
+
+
 def test_provider_failure_preserves_literal_copyable_details():
     if not Gtk.init_check():
         pytest.skip("GTK display unavailable")

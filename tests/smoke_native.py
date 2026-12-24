@@ -15,9 +15,11 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from datetime import datetime, timezone
@@ -590,6 +592,45 @@ def previews_html_in_a_reply(window, _project, shoot):
     assert "5.7 : 1" in shown, shown
 
 
+ASKED: list[str] = []
+
+
+def stand_in_for_github(server: socket.socket) -> None:
+    """The app does not carry http.server."""
+    while True:
+        caller, _address = server.accept()
+        with caller:
+            caller.settimeout(2)  # a browser also opens connections that it does not use
+            try:
+                if asked := caller.recv(65536).decode():
+                    ASKED.append(asked)
+                    caller.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 23\r\n\r\n{"tag_name": "v99.0.0"}')
+            except OSError:
+                pass
+
+
+def says_when_a_new_version_is_out(window, _project, shoot):
+    """By itself after the start. The button opens the real browser, so this comes last."""
+    from gi.repository import Gio
+
+    yield from wait_for("The notice", lambda: shows(window, "Helios 99.0.0 is out", window._window_notice))
+    yield 900
+    shoot("new-version")
+    Gio.Application.get_default().activate_action("preferences", None)
+    yield from wait_for("Settings", lambda: window._settings_dialog)
+    dialog = window._settings_dialog
+    dialog.set_visible_page(dialog._settings_page)
+    yield 900
+    dialog._pool_row.grab_focus()  # further down, or the button to save would cover the switch
+    yield 900
+    shoot("new-version-setting")
+    dialog.close()
+    yield from wait_for("Settings closes", lambda: window.get_visible_dialog() is None)
+    assert len(ASKED) == 1 and "User-Agent: Helios\r\n" in ASKED[0], ASKED
+    window._window_notice._button.emit("clicked")
+    yield from wait_for("The download page in the browser", lambda: any("Mozilla" in asked for asked in ASKED))
+
+
 def says_what_it_is(window, _project, _shoot):
     from gi.repository import Adw, Gio
 
@@ -794,7 +835,8 @@ def signs_in_from_a_terminal(window, project, shoot):
 CHECKS = [shows_a_session, runs_an_agent, stops_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page,
           lets_agents_use_the_page, previews_html_in_a_reply, says_what_it_is]
 CHECKS += [turns_translucent, runs_a_shell, fills_the_menu_bar] if MAC else []
-ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal]
+ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal,
+             says_when_a_new_version_is_out]
 
 
 def report_invalid_calls() -> None:
@@ -828,7 +870,7 @@ def run(project: Path, pictures: Path, check) -> None:
 
     from helios import log
     from helios.__main__ import main as launch
-    from helios.backend import ui_state
+    from helios.backend import ui_state, updates
 
     faulthandler.enable()
     if not MAC:
@@ -837,6 +879,12 @@ def run(project: Path, pictures: Path, check) -> None:
     log.install_excepthook()
     ui_state.store().set("color_scheme", "dark")
     ui_state.store().set("model", MODEL)
+    if check is says_when_a_new_version_is_out:
+        github = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=stand_in_for_github, args=(github,), daemon=True).start()
+        updates.LATEST = updates.DOWNLOADS = f"http://127.0.0.1:{github.getsockname()[1]}/"
+    else:
+        ui_state.store().set(updates.CHECKED_KEY, time.time())  # or each check would ask GitHub
     outcome: list[str] = []
 
     def failed(error: BaseException) -> None:
