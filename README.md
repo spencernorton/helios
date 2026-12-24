@@ -28,7 +28,7 @@
 
 <p align="center"><sub>Real app actions in a fictional project; provider replies are staged. <a href="https://www.youtube.com/watch?v=rnsyTwf7WOc">Watch the full narrated tour</a> · <a href="https://norvitech.com/helios/features/">Explore the GIF demos</a></sub></p>
 
-Helios is a free, open-source Linux desktop app for developers who use coding
+Helios is a free, open-source desktop app for developers who use coding
 agents. Run Claude Code, OpenAI Codex, Google Antigravity, Muse Code, Kimi
 Code and OpenRouter from one native GTK4/libadwaita window, with your
 projects, conversations and review tools together. Each provider keeps its

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "helios"
-version = "0.131.0"
-description = "Native Linux desktop for Claude Code, Codex, Antigravity, Muse, Kimi and OpenRouter"
+version = "0.132.0"
+description = "Native desktop app for Linux, macOS and Windows for Claude Code, Codex, Antigravity, Muse, Kimi and OpenRouter"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Spencer Norton" }]
