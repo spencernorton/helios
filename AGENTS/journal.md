@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Prepare 0.132.0
+
+- Release Helios for macOS and Windows together with the Debian package and the Snap. It is the first tag that builds and publishes all four, or nothing.
+- Name all four downloads at the top of the changelog.
+
 ## 2026-12-23 — Read only what a chat file gained
 
 - Follow a chat file instead of reading it again. To know whose chat it is, Helios reads the version markers in all of its lines. It did that anew after every change: every two seconds for the sidebar, and once more when a chat was opened or resumed. An active chat of 142 MB took 360 ms each time, and takes less than 0.1 ms now.

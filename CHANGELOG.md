@@ -1,8 +1,32 @@
 # Changelog
 
 All notable changes to Helios are documented here. Each release is a
-`vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the tagged
-source (`source.tar.gz`) and `SHA256SUMS.txt`.
+`vX.Y.Z` tag on `main`; its GitHub Release carries the `.deb`, the Snap, the
+Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
+`SHA256SUMS.txt`.
+
+## 0.132.0 — 2026-12-23
+
+### Added
+
+- **Helios for macOS and Windows.** The same app now also runs on Macs with Apple silicon (macOS 15 or later) and on Windows 11. Each follows its system's window buttons, shortcuts, colours and notifications. Neither app is signed yet, so macOS and Windows stop the first start; the [install steps](https://github.com/spencernorton/helios#install) show how to allow it. On Windows the terminal opens in its own window. These two apps do not update themselves: install a new version over the old one.
+- **Message a running subagent.** The Agent Dock has a message button for running Muse agents and for Claude agents that work in the background.
+- **Review single checklist items.** In the goal dialog, accept one item or say what is wrong with it. Agents can report what they checked and what they saw. Only you can accept an item.
+
+### Changed
+
+- **One approval dialog for every provider.** It shows the whole command or diff, the agent's reason and what a wider answer covers, with the same buttons everywhere. You can type what the agent should do instead. No answer is selected in advance.
+- Kimi's approvals, plan reviews, checklists and tool rows read like the other providers'. Typed plan changes and answers in your own words go out at once.
+- Long chats need less CPU. Helios reads only what a chat file gained.
+- The Missions window is gone, because nothing in Helios opened it any more. `notify_on_mission_gate`, `HELIOS_TANDEM_BINARY` and `TANDEM_STATE_DIR` have no effect.
+
+### Fixed
+
+- GPT can use MCP tools that change something: Helios asks you. Before, it declined every such request without a word.
+- Messages typed after choosing another model are sent in order once the provider has confirmed the model.
+- *Allow once* covers a whole compound command from Muse. The chat no longer waits for good after its first part.
+- Plans approved in Kimi leave Plan mode, so the edits that follow are no longer declined.
+- A click on a *Claude finished* notification opens that session.
 
 ## 0.131.0 — 2026-12-22
 
