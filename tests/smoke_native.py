@@ -762,6 +762,7 @@ def takes_clicks_and_keys(window, project, shoot):
     box = window._composer._textview
     _found, area = box.compute_bounds(window)
     click(window, area.get_x() + area.get_width() / 2, area.get_y() + area.get_height() / 2)
+    yield from wait_for("The cursor in the message box", box.has_focus)  # until then the page gets the words
     yield 500
     for word in ("tree", "grass"):  # the second replaces the first
         press_keys(window, word)
