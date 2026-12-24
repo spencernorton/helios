@@ -10,7 +10,8 @@ CI passes and a maintainer has reviewed it, an accepted pull request is
 squash-merged, so it lands as one commit credited to you. A release is a
 `vX.Y.Z` tag on `main`: the Release workflow builds the `.deb`, the Snap, the
 Mac app and the Windows app, opens each on a clean machine, and publishes them
-together with the tagged source. If one of them fails, none is published.
+together with the tagged source. If one of them fails, none is published. The Mac
+app is signed on the way, which waits for the owner to approve that run.
 [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 - Keep a pull request to one change, and rebase it onto `main` only.
