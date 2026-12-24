@@ -161,7 +161,9 @@ jobs:
           retention-days: 14
   open:
     needs: [build, sign]
-    if: ${{ !failure() && !cancelled() }} # also when "sign" was not wanted
+    # Also when "sign" was not wanted. A job that got no Mac ends as 'cancelled', which is
+    # not a failure() here: without its app, this one would fail and stop again.yml.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
