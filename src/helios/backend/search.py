@@ -19,9 +19,8 @@ from helios.backend.projects import PROJECTS_DIR, _first_text, decode_project_di
 from helios.backend.title_store import store as title_store
 from helios.backend.transcript import strip_injected_context
 
-# Don't read unbounded — a pathological multi-hundred-MB transcript shouldn't
-# freeze a search. We still find matches in the first slice of any file.
-_MAX_BYTES_PER_FILE = 8 * 1024 * 1024
+# Bound each JSONL record instead of silently dropping the rest of the file.
+_MAX_RECORD_BYTES = 8 * 1024 * 1024
 _SNIPPET_RADIUS = 60  # chars of context shown on each side of the match
 
 
@@ -50,7 +49,7 @@ def _texts(content) -> list[str]:
                 "reasoning_summary",
             ):
                 t = blk.get("text") or blk.get("thinking") or ""
-                if t.strip():
+                if isinstance(t, str) and t.strip():
                     out.append(t)
     return out
 
@@ -83,25 +82,30 @@ def _fallback_title(content) -> str:
     return title[:77] + "..." if len(title) > 80 else title
 
 
-def _first_hit_in_file(path: Path, needle_lower: str, *, want_title: bool = False) -> tuple[str, str]:
-    """Return (first matching snippet, fallback title) for `path`.
+def _records(stream, should_cancel):
+    """Read the entire history with bounded memory and cancellable oversized lines."""
+    skipping = False
+    while True:
+        if should_cancel is not None and should_cancel():
+            return
+        raw = stream.readline(_MAX_RECORD_BYTES + 1)
+        if not raw:
+            return
+        if skipping or len(raw) > _MAX_RECORD_BYTES:
+            skipping = not raw.endswith(b"\n")
+            continue
+        yield raw.decode("utf-8", "replace")
 
-    Both are "" when absent. `want_title` is what keeps the cheap reject below
-    a fast path: a line that cannot contain the needle is only JSON-parsed
-    while we still owe the caller a fallback title, i.e. never for a session
-    that already has a stored one, and only up to the first user message
-    otherwise. Do not drop the flag — ungated, every search parses every line
-    of every transcript up to the byte cap.
-    """
+
+def _first_hit_in_file(
+    path: Path, needle_lower: str, *, want_title: bool = False, should_cancel=None
+) -> tuple[str, str]:
+    """Return the first snippet and optional first-message title, avoiding unrelated JSON parses."""
     snip = ""
     fallback = ""
     try:
-        read = 0
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                read += len(line)
-                if read > _MAX_BYTES_PER_FILE:
-                    break
+        with path.open("rb") as f:
+            for line in _records(f, should_cancel):
                 matched = needle_lower in line.lower()
                 if not matched and not want_title:
                     continue  # cheap reject before the JSON parse
@@ -109,10 +113,12 @@ def _first_hit_in_file(path: Path, needle_lower: str, *, want_title: bool = Fals
                     obj = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(obj, dict) or not isinstance(obj.get("message"), dict):
+                    continue
                 kind = obj.get("type")
                 if kind not in ("user", "assistant"):
                     continue
-                content = (obj.get("message") or {}).get("content")
+                content = obj["message"].get("content")
                 if want_title and kind == "user":
                     fallback = _fallback_title(content)
                     if fallback:
@@ -133,7 +139,7 @@ def _first_hit_in_file(path: Path, needle_lower: str, *, want_title: bool = Fals
 def search_sessions(query: str, *, limit: int = 200, should_cancel=None) -> list[SearchHit]:
     """Search local transcripts for `query` (case-insensitive).
 
-    `should_cancel`, if given, is polled between files; return True from it to
+    `should_cancel`, if given, is polled between files and records; return True from it to
     abandon a superseded search. Returns up to `limit` hits, newest first.
     """
     query = (query or "").strip()
@@ -163,7 +169,7 @@ def search_sessions(query: str, *, limit: int = 200, should_cancel=None) -> list
         if should_cancel is not None and should_cancel():
             break
         title = titles.get(path.stem) or ""
-        snip, fallback = _first_hit_in_file(path, needle, want_title=not title)
+        snip, fallback = _first_hit_in_file(path, needle, want_title=not title, should_cancel=should_cancel)
         if not snip:
             continue
         dirname = path.parent.name

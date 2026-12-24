@@ -26,10 +26,9 @@ CSS = (
 RULES = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
 
 #: Classes that may show what is behind the window. The preference adds the
-#: first. app.py adds the second on macOS and Windows only, where the system's
-#: own material is behind the window. A Linux window without the preference has
-#: neither.
-TRANSLUCENT = ("window.helios-glass", "window.helios-mac:not(.helios-glass)")
+#: first. app.py adds the second on macOS only, where the system's own glass is
+#: behind the window. A Linux window without the preference has neither.
+TRANSLUCENT = ("window.helios-glass", "window.helios-mac")
 
 
 # ── preference coercion (GTK-free) ───────────────────────────────────────
@@ -143,12 +142,17 @@ def test_the_alpha_sits_on_exactly_one_node() -> None:
     # leaving the rule count at one. (That mutation passed an earlier version of
     # this assertion.)
     selectors = [s.strip() for r in alpha_rules for s in r.split(",") if s.strip()]
-    # Mac and Windows have one of their own, on the column, and only while glass
-    # is off, so no window ever shows both.
+    # On a Mac the window itself is clear in every state, and each part beside
+    # another has its own alpha, so no two of them lie on top of each other.
     assert selectors == [
         "window.helios-glass",
-        "window.helios-mac:not(.helios-glass) .helios-session-column",
+        "window.helios-mac.helios-glass .helios-content-column",
+        "window.helios-mac .helios-session-column",
+        "window.helios-mac .helios-session-column:backdrop",
+        "window.helios-mac .helios-session-column + separator:not(:hover)",
     ], f"exactly one node may carry the glass alpha, found {selectors}"
+    mac = re.search(r"(?m)^window\.helios-mac\s*\{([^}]*)\}", RULES)
+    assert mac and "background-color: transparent" in mac.group(1), "the Mac window paints under its parts"
     # The sidebar is the node most likely to be given a second alpha "so it goes
     # glass when unfocused". It must be CLEARED in :backdrop instead, or it
     # composites 0.72 over the window's 0.72 to 92% against the content's 72%.

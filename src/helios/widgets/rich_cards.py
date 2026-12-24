@@ -152,6 +152,7 @@ class CalloutCard(Gtk.Box):
         title.add_css_class("caption-heading")
         title.add_css_class("helios-callout-title")
         title.set_wrap(True)
+        title.set_wrap_mode(2)
         title.set_hexpand(True)
         head.append(title)
         self.append(head)
@@ -189,6 +190,7 @@ class DisclosureCard(Gtk.Box):
         summary = Gtk.Label(label=block.summary or "Details", xalign=0)
         summary.add_css_class("caption-heading")
         summary.set_wrap(True)
+        summary.set_wrap_mode(2)
         summary.set_hexpand(True)
         row.append(summary)
         toggle.set_child(row)
@@ -425,6 +427,7 @@ class BrowserPromptCard(Gtk.Box):
                 xalign=0,
             )
             msg.set_wrap(True)
+            msg.set_wrap_mode(2)
             msg.set_hexpand(True)
             msg.add_css_class("caption")
             gate.append(msg)
@@ -529,6 +532,7 @@ class FilesCard(Gtk.Box):
         if block.description:
             desc = Gtk.Label(label=block.description, xalign=0)
             desc.set_wrap(True)
+            desc.set_wrap_mode(2)
             desc.add_css_class("caption")
             desc.add_css_class("dim-label")
             desc.set_margin_start(12)
@@ -592,6 +596,7 @@ class FilesCard(Gtk.Box):
             note_lbl = Gtk.Label(label=info.description, xalign=0)
             note_lbl.add_css_class("caption")
             note_lbl.set_wrap(True)
+            note_lbl.set_wrap_mode(2)
             text_col.append(note_lbl)
         row.append(text_col)
 
@@ -723,6 +728,7 @@ class MetricsCard(Gtk.Box):
                 det.add_css_class("caption")
                 det.add_css_class("dim-label")
                 det.set_wrap(True)
+                det.set_wrap_mode(2)
                 tile.append(det)
 
             flow.append(tile)
@@ -780,6 +786,7 @@ class StepsCard(Gtk.Box):
             tlbl = Gtk.Label(label=item.title, xalign=0)
             tlbl.add_css_class("heading")
             tlbl.set_wrap(True)
+            tlbl.set_wrap_mode(2)
             tlbl.set_hexpand(True)
             top.append(tlbl)
 
@@ -911,6 +918,7 @@ class ActionsCard(Gtk.Box):
         if block.description:
             dlbl = Gtk.Label(label=block.description, xalign=0)
             dlbl.set_wrap(True)
+            dlbl.set_wrap_mode(2)
             dlbl.add_css_class("dim-label")
             body.append(dlbl)
         if block.body:
@@ -1017,6 +1025,7 @@ class HtmlPreviewCard(Gtk.Box):
             xalign=0,
         )
         lbl.set_wrap(True)
+        lbl.set_wrap_mode(2)
         lbl.add_css_class("caption")
         lbl.add_css_class("dim-label")
         text_col.append(lbl)
@@ -1112,12 +1121,14 @@ class GenericRichCard(Gtk.Box):
                 tlbl = Gtk.Label(label=block.title, xalign=0)
                 tlbl.add_css_class("heading")
                 tlbl.set_wrap(True)
+                tlbl.set_wrap_mode(2)
                 col.append(tlbl)
             if block.subtitle:
                 slbl = Gtk.Label(label=block.subtitle, xalign=0)
                 slbl.add_css_class("caption")
                 slbl.add_css_class("dim-label")
                 slbl.set_wrap(True)
+                slbl.set_wrap_mode(2)
                 col.append(slbl)
             header.append(col)
 
@@ -1162,6 +1173,7 @@ class GenericRichCard(Gtk.Box):
                 kl.add_css_class("dim-label")
                 vl = Gtk.Label(label=v, xalign=0)
                 vl.set_wrap(True)
+                vl.set_wrap_mode(2)
                 vl.set_selectable(True)
                 vl.set_focusable(False)
                 vl.set_can_focus(False)

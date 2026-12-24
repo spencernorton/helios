@@ -52,7 +52,7 @@ def match_system_text(display) -> None:
     settings = Gtk.Settings.get_for_display(display)
     if desktop.WINDOWS:
         pixels *= settings.get_property("gtk-xft-dpi") / 1024 / 96  # its text scale
-        settings.set_property("gtk-icon-theme-name", "HeliosWindows")
+    settings.set_property("gtk-icon-theme-name", "HeliosWindows" if desktop.WINDOWS else "HeliosYaru")
     settings.set_property("gtk-font-name", f"{family} 11")
     settings.set_property("gtk-xft-dpi", round(pixels * 72 / 11 * 1024))
 

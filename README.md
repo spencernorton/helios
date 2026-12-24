@@ -236,6 +236,9 @@ python3-pil python3-setuptools`, and runs `lintian` when available.
 
 [MIT](LICENSE) © Spencer Norton
 
+On macOS and Windows, Helios shows icons from [Yaru](https://github.com/ubuntu/yaru)
+© Sam Hewitt and contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ---
 
 <p align="center">

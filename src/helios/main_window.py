@@ -982,6 +982,9 @@ class MainWindow(
         self._compact_breakpoint.connect("apply", lambda *_: self._set_compact_layout(True))
         self._compact_breakpoint.connect("unapply", lambda *_: self._set_compact_layout(False))
         self.add_breakpoint(self._compact_breakpoint)
+        # The new-chat button is the last to change when the session list opens or closes.
+        for part in (self._compact_new_chat, self._browser):
+            part.connect("notify::visible", self._keep_panes_whole)
 
         # --- Window-level actions ---
         prefs_act = Gio.SimpleAction.new("preferences", None)
@@ -2239,6 +2242,12 @@ class MainWindow(
         if not getattr(self, "_layout_auto_change", False):
             self._ui_state.set(key, active)
             self._wide_sessions_visible = active
+
+    def _keep_panes_whole(self, *_args) -> None:
+        """Adwaita lets a window with a breakpoint get narrower than its contents,
+        and cuts them off. Stop where the open panes no longer fit."""
+        needed = self._middle_paned.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        self.set_property("width-request", min(needed, 1000))
 
     def _set_compact_layout(self, compact: bool) -> None:
         self._compact_layout = compact

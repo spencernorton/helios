@@ -496,6 +496,7 @@ def _render_block(block: _Block, *, cwd: str = "", depth: int = 0) -> Gtk.Widget
         lbl = Gtk.Label(label=markup, xalign=0)
         lbl.set_use_markup(True)
         lbl.set_wrap(True)
+        lbl.set_wrap_mode(2)
         _selectable_text(lbl, markup, cwd=cwd)
         css_class = {
             1: "title-2",
@@ -624,6 +625,22 @@ def _render_list(block: _Block, *, cwd: str = "") -> Gtk.Widget:
     return box
 
 
+class _TableScroller(Gtk.ScrolledWindow):
+    """Shows all of a wide table. GTK would reserve the height of cells that do
+    not wrap, and cut off the last rows when they do."""
+
+    def do_get_request_mode(self) -> Gtk.SizeRequestMode:
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, orientation: Gtk.Orientation, size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL or size < 0:
+            return Gtk.ScrolledWindow.do_measure(self, orientation, size)
+        table = self.get_child()
+        width = max(size, table.measure(Gtk.Orientation.HORIZONTAL, -1).minimum)
+        height = table.measure(orientation, width).natural
+        return height, height, -1, -1
+
+
 def _render_table(block: _Block, *, cwd: str = "") -> Gtk.Widget:
     """Render a pipe table as semantic rows rather than raw Markdown text."""
     table = Gtk.ListBox(accessible_role=Gtk.AccessibleRole.TABLE)
@@ -638,9 +655,8 @@ def _render_table(block: _Block, *, cwd: str = "") -> Gtk.Widget:
     for cells in block.table_rows or []:
         _append_table_row(table, cells, alignments, header=False, cwd=cwd)
     if len(header) >= 5:
-        scroller = Gtk.ScrolledWindow()
+        scroller = _TableScroller()
         scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-        scroller.set_propagate_natural_height(True)
         scroller.set_child(table)
         return scroller
     return table
@@ -673,7 +689,7 @@ def _append_table_row(
         label.set_hexpand(True)
         label.set_halign(Gtk.Align.FILL)
         label.set_valign(Gtk.Align.START)
-        label.set_width_chars(1)
+        label.set_width_chars(8 if len(cells) >= 5 else 1)  # a wide table scrolls instead
         label.set_max_width_chars(48)
         label.set_margin_start(6)
         label.set_margin_end(6)

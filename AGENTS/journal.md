@@ -1,5 +1,17 @@
 # Helios — Session Journal
 
+## 2026-12-24 — Make the Mac app draw, resize and look right
+
+- Draw every part of a Mac window. GTK moved the tiles of a window when a pane opened or closed, but refreshed only some, so the header showed scraps of an old picture. `mac.py` now gives it nothing to move. `docs/gtk4-gotchas.md` 17 has the details.
+- Keep the size macOS gives a window. GTK undid every second change that was not a drag, so tiling and the green button often did nothing.
+- Let a chat get as narrow as its window. The folder in its heading could not shorten, and a deep one kept the whole chat 1,400 pixels wide, cut off on the right. Names, addresses and hashes in replies break now, on every system. A window stops where its open panes no longer fit.
+- Show all rows of a table with five or more columns. GTK reserved the height of cells that do not wrap. Such a table scrolls sideways now before its cells get too narrow to read.
+- Lay out only the turns on screen while the window changes size, and keep the turn someone reads where it is. On a Mac with 140 long turns, resizing went from 29 to 60 frames a second. Open the last 24 turns at first, and use unchanged rows of the session list again instead of building all of them.
+- Search a whole chat, not only its first 8 MB, and stop as soon as someone types on.
+- Show the same icons as on Ubuntu. macOS and Windows have no icon theme, so they fell back to Adwaita's, and the globe beside the name was a drawing of our own. `HeliosYaru` has the ones Helios and GTK use, and a test finds a missing one. Linux keeps the theme of its desktop.
+- Use the system's glass on the Mac: Liquid Glass from macOS 26 on, and the plainer material before. The old material was plain grey as soon as another window was in front. Its tint is measured against a white and a black desktop.
+- Write code in Menlo there. Inside the app, the font that libadwaita asks for turned into Helvetica.
+
 ## 2026-12-24 — Sign on an Intel Mac
 
 - Run the signing job on an Intel Mac. GitHub often has no Mac with an Apple chip. It then starts the job again, and every start needs a new approval by the owner; 0.133.0 needed two. Signing runs nothing of the app, so the chip does not matter. Building the app and opening it stay on Apple's chips.

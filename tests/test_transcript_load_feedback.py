@@ -243,3 +243,29 @@ def test_append_error_and_append_notice_do_not_clear_a_live_streaming_bubble() -
     view.append_notice("Hook PreToolUse · Bash blocked", "reason", "warning")
     assert view._streaming_bubble is bubble
 
+
+
+def test_recent_history_keeps_full_follow_offset_and_pages_back_to_start(tmp_path):
+    import json
+
+    from gi.repository import GLib
+
+    session = _session("long", tmp_path)
+    session.path.write_text("".join(
+        json.dumps({"type": "user", "message": {"role": "user", "content": f"Message {i}"}}) + "\n"
+        for i in range(120)
+    ))
+    view = TranscriptView()
+    view.set_session(session)
+    for _ in range(500):
+        if not view._bulk_loading:
+            break
+        GLib.MainContext.default().iteration(False)
+    assert not view._bulk_loading
+    assert view._follow_offset == session.path.stat().st_size
+    assert view._history_start_index == 96
+    view._on_load_earlier()
+    assert view._history_start_index == 21
+    assert "21 remaining" in view._load_earlier_row.get_first_child().get_label()
+    view._on_load_earlier()
+    assert view._history_start_index == 0 and view._load_earlier_row is None
