@@ -1,7 +1,7 @@
 # GitHub ends a job that gets no machine within 15 minutes, which happens often with
 # its Macs. This starts such jobs again, so that a release does not wait for a person.
-# A job that had a machine and failed stays failed. Only the GitHub API is touched:
-# nothing is checked out.
+# A job that had a machine and failed stays failed, and so does a run whose signing the
+# owner refused. Only the GitHub API is touched: nothing is checked out.
 name: Another machine
 on:
   workflow_run:
@@ -25,7 +25,10 @@ jobs:
           failed=$(gh api --paginate "$RUN/jobs" --jq '.jobs[]
             | select(.conclusion == "failure" or .conclusion == "cancelled")
             | select(.runner_name // "" | . != "") | .name')
-          if [ -n "$failed" ]; then
+          refused=$(gh api "$RUN/approvals" --jq '.[] | select(.state == "rejected") | .user.login')
+          if [ -n "$refused" ]; then
+            printf 'Refused by %s\n' "$refused"
+          elif [ -n "$failed" ]; then
             printf 'Had a machine and failed:\n%s\n' "$failed"
           else
             gh api -X POST "$RUN/rerun-failed-jobs"

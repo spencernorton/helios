@@ -1,10 +1,33 @@
 # Build the Mac app and its disk image on macOS 15, then install and open it on
-# clean machines with macOS 15 and 26. No secrets and no third-party actions:
-# GitHub-owned actions pinned by SHA.
+# clean machines with macOS 15 and 26. A release, or a run started by hand with
+# "sign", also signs it and has Apple check it. Only that job has secrets: they are in
+# the environment "signing", which opens for main and version tags after the owner has
+# approved the run, and the job runs nothing but this repository's script and Apple's
+# tools. No third-party actions: GitHub-owned actions pinned by SHA.
 name: macOS
 on:
   workflow_call:
+    inputs:
+      sign:
+        type: boolean
+        default: false
+    secrets: # they arrive empty, without an error, if the caller does not name them
+      APPLE_CERTIFICATE:
+        required: true
+      APPLE_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_NOTARY_KEY:
+        required: true
+      APPLE_NOTARY_KEY_ID:
+        required: true
+      APPLE_NOTARY_ISSUER:
+        required: true
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign it and have Apple check it (the owner has to approve)
+        type: boolean
+        default: false
   pull_request:
     paths: &paths
       - 'data/icons/**'
@@ -66,25 +89,76 @@ jobs:
         run: |
           python -m PyInstaller --noconfirm --log-level WARN packaging/helios.spec
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/helios/__init__.py)
-          mkdir -p image macos-dist
-          mv dist/Helios.app image/
-          ln -s /Applications image/Applications
-          # "Resource busy": such a machine may still be scanning the new files.
-          for _ in 1 2 3 4 5; do
-            hdiutil create -volname Helios -srcfolder image -format ULMO -ov "macos-dist/Helios-$version-arm64.dmg" && break
-            sleep 5
-          done
+          mkdir -p macos-dist
+          packaging/macos.sh dist/Helios.app - "macos-dist/Helios-$version-arm64.dmg"
           cd macos-dist
           shasum -a 256 -- *.dmg > SHA256SUMS.txt
           ls -lh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: helios-macos-candidate
+          name: ${{ inputs.sign && 'helios-macos-unsigned' || 'helios-macos-candidate' }}
           path: macos-dist/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
-  open:
+  sign:
+    if: inputs.sign
     needs: build
+    environment: signing
+    runs-on: macos-26 # GitHub runs out of these less often
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helios-macos-unsigned
+          path: unsigned
+      - name: Sign the app and its disk image
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          (cd unsigned && shasum -a 256 -c SHA256SUMS.txt)
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" unsigned/*.dmg
+          cp -R "$RUNNER_TEMP/image/Helios.app" "$RUNNER_TEMP/"
+          hdiutil detach -quiet "$RUNNER_TEMP/image"
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          password=$(uuidgen)
+          (umask 077 && base64 --decode <<< "$APPLE_CERTIFICATE" > "$RUNNER_TEMP/certificate.p12")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain" # it does not lock itself
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          mkdir macos-dist
+          packaging/macos.sh "$RUNNER_TEMP/Helios.app" 'Developer ID Application' "macos-dist/$(basename unsigned/*.dmg)"
+          security delete-keychain "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12"
+      - name: Have Apple check it, and attach the answer
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          (umask 077 && printf '%s\n' "$APPLE_NOTARY_KEY" > "$RUNNER_TEMP/notary.p8")
+          account=(--key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER")
+          xcrun notarytool submit macos-dist/*.dmg "${account[@]}" --wait --timeout 45m --output-format json > answer.json
+          xcrun notarytool log "$(plutil -extract id raw answer.json)" "${account[@]}" # names every problem
+          rm "$RUNNER_TEMP/notary.p8"
+          xcrun stapler staple macos-dist/*.dmg # there is nothing to attach if Apple refused it
+          cd macos-dist
+          shasum -a 256 -- *.dmg > SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helios-macos-candidate
+          path: macos-dist/
+          if-no-files-found: error
+          retention-days: 14
+  open:
+    needs: [build, sign]
+    if: ${{ !failure() && !cancelled() }} # also when "sign" was not wanted
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +180,12 @@ jobs:
           cp -R "$RUNNER_TEMP/image/Helios.app" /Applications/
           hdiutil detach -quiet "$RUNNER_TEMP/image"
           codesign --verify --deep --strict /Applications/Helios.app
+      - name: Ask macOS whether it would let a downloaded copy start
+        if: inputs.sign
+        run: |
+          xcrun stapler validate macos-dist/*.dmg
+          spctl --assess --verbose=2 --type open --context context:primary-signature macos-dist/*.dmg
+          spctl --assess --verbose=2 --type execute /Applications/Helios.app
       - name: Open it, use it and photograph it
         env:
           GSK_RENDERER: cairo

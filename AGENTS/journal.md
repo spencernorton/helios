@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Sign the Mac app
+
+- Sign the Mac app with a Developer ID and have Apple check it, so that macOS no longer stops the first start. Only a release does that, or a run of the macOS workflow started by hand with *sign*. The Windows installer stays unsigned.
+- Keep the certificate away from the build. The build job installs packages from Homebrew and PyPI, so it has no secrets. A job of its own signs the finished app, with nothing but `packaging/macos.sh` and Apple's tools. Its secrets are in the environment `signing`, which opens only for `main` and version tags and only after the owner has approved the run.
+- Test Apple's hardened runtime in every build. An unsigned build gets the same limits, so a pull request shows what they break. They stopped the app from compiling search patterns: searching text took five times as long, and the terminal's search failed. `packaging/entitlements.plist` allows that again.
+- Do not ask the owner a second time after a refusal. `again.yml` starts jobs that never had a machine, and a refused one looks the same.
+
 ## 2026-12-23 — Prepare 0.132.0
 
 - Release Helios for macOS and Windows together with the Debian package and the Snap. It is the first tag that builds and publishes all four, or nothing.
