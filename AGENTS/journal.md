@@ -1,5 +1,9 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Start again when there is no Mac
+
+- Open the Mac app only after it was built. Since the signing job came in between, the check also started when the build had found no Mac. It failed without an app, `again.yml` saw a real failure, and nothing started again by itself.
+
 ## 2026-12-23 — Sign the Mac app
 
 - Sign the Mac app with a Developer ID and have Apple check it, so that macOS no longer stops the first start. Only a release does that, or a run of the macOS workflow started by hand with *sign*. The Windows installer stays unsigned.
