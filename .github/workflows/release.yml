@@ -1,8 +1,9 @@
 # On a vX.Y.Z tag: run CI, then build all four versions and open each on a clean
 # machine: the .deb on Ubuntu 26.04, the classic core26 .snap, the Mac disk image
 # and the Windows installer. Only when all of them work, publish one GitHub Release
-# with the four, the exact tagged source (git archive) and SHA256SUMS.txt. No
-# secrets beyond the job token; GitHub-owned actions pinned by commit.
+# with the four, the exact tagged source (git archive) and SHA256SUMS.txt. The Mac
+# app is signed, which waits for the owner's approval (see macos.yml); nothing else
+# here has a secret beyond the job token. GitHub-owned actions pinned by commit.
 name: Release
 on:
   push:
@@ -68,10 +69,18 @@ jobs:
     permissions:
       contents: read
   macos:
-    needs: checks
+    needs: build # it proves that the tag is on main, before the owner is asked to approve
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
+    with:
+      sign: true
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
   windows:
     needs: checks
     uses: ./.github/workflows/windows.yml

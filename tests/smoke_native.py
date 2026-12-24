@@ -617,6 +617,8 @@ def turns_translucent(window, _project, shoot):
 def runs_a_shell(window, _project, shoot):
     from gi.repository import Vte
 
+    if MAC:  # an error here: the app lost its permission to compile patterns
+        Vte.Regex.new_for_match("4+2", -1, 0x400).jit(1)
     window.activate_action("win.toggle-context", None)
     window._right_stack.set_visible_child_name("terminal")
     yield 1500
