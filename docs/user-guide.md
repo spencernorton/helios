@@ -449,6 +449,18 @@ chat), `/effort` sets this conversation's reasoning level.
 
 Everything else in this guide works the same way.
 
+**New versions.** When one of these two apps starts, it asks GitHub for the
+latest version of Helios, at most once a day. If there is a newer one, a message
+at the top edge of the conversation says so, and *Download page* opens it in your
+browser. Helios downloads and installs nothing by itself: install the new version
+over the old one. The request goes to
+`https://api.github.com/repos/spencernorton/helios/releases/latest` and carries
+nothing but the name *Helios*; like every website, GitHub sees your network
+address. Without a network, or when GitHub does not answer, nothing appears. Turn
+it off with Settings → Behavior → *Say when a new version is out*. On Linux,
+APT or the Snap Store brings new versions, so Helios never asks there, and
+neither does a run from source.
+
 ## Settings
 
 **Messages and errors.** Brief confirmations and warnings appear at the top
@@ -472,7 +484,8 @@ for new chats and default working directory (each saved as soon as you
 choose it). A saved default whose provider's models have not loaded yet stays
 listed as a placeholder row until they do. *Appearance* — colour scheme (auto, light, dark) and a
 translucent sessions sidebar. *Behavior* — notifications when a background
-session finishes, the four-choice title backend
+session finishes, the message about new versions (Mac and Windows apps only),
+the four-choice title backend
 (First message is the default), and other machines' sessions. Optional
 Ollama server/model edits are persisted by *Save and check*.
 *Diagnostics* — the log file.
@@ -518,6 +531,7 @@ rewritten whole on every change, so edit it only while Helios is closed.
 | Appearance → Theme | `color_scheme` | `auto` · `light` · `dark` |
 | Appearance → Translucent sessions sidebar | `glass_sidebar` | `true` · `false` |
 | Behavior → Notify when a background session finishes | `notify_on_finish` | `true` (default) · `false` |
+| Behavior → Say when a new version is out (Mac and Windows apps) | `say_new_version` | `true` (default) · `false` |
 | Behavior → Title Generation Backend | `title_backend` | `first_message` (default, no model) · `ollama` · `builtin` · `claude`; unknown values make no model call |
 | Behavior → Built-in Model | `builtin_title_model` | `qwen2.5-0.5b` (default) · `llama-3.2-1b` · `phi-3-mini`; requires installed `llama-cli` |
 | Behavior → Ollama server URL | `ollama_url` | default `http://localhost:11434`; URLs ending in `/v1` use OpenAI-compatible `/v1/models` and `/v1/chat/completions` |

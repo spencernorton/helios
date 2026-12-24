@@ -1,5 +1,13 @@
 # Helios — Session Journal
 
+## 2026-12-23 — Say when a new version is out, on macOS and Windows
+
+- Ask GitHub for the latest release when a packaged Mac or Windows app starts, at most once a day, and show a notice with a button to the download page. Nothing else brings these two a new version. Linux has APT and the Snap Store, and a run from source has Git, so neither ever asks.
+- Send only the name *Helios*. Python would add its version, and GitHub refuses a request without a name.
+- Stay silent without a network, at a limit and after an answer that makes no sense. An attempt that failed counts for its day too.
+- Keep the notice until it is dismissed, because the next one comes a day later. Notices can have a button now.
+- Try it in the installed apps against a stand-in for GitHub. The button opens the real browser there, so that check is the last one.
+
 ## 2026-12-23 — Prepare 0.132.0
 
 - Release Helios for macOS and Windows together with the Debian package and the Snap. It is the first tag that builds and publishes all four, or nothing.

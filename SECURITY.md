@@ -138,6 +138,10 @@ Understanding the trust model helps you judge what is and is not a finding:
   *Generate session titles with Ollama* switched off, the same text goes to
   Anthropic through `claude --print --model haiku` instead. The OpenRouter
   model list is fetched from `openrouter.ai` only once a key is saved.
+  The packaged Mac and Windows apps ask `api.github.com` for the latest
+  release of Helios when they start, at most once a day, unless Settings →
+  Behavior → *Say when a new version is out* is off; the request carries
+  nothing but the name *Helios*, and nothing is downloaded or installed.
   Everything else Helios contacts is local to this machine, and the
   provider CLIs handle their own connectivity. The optional shared-context
   pane talks only to a local endpoint unless configured otherwise (its

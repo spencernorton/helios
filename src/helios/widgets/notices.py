@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Callable, Literal
 
 import gi
 
@@ -72,13 +72,26 @@ class WindowNotice(Gtk.Revealer):
         self._text.set_ellipsize(Pango.EllipsizeMode.END)
         self._card.append(self._text)
 
+        self._button = Gtk.Button(valign=Gtk.Align.START, visible=False)
+        self._button.add_css_class("helios-notice-action")
+        self._button.connect("clicked", self._on_button)
+        self._on_action: Callable[[], None] | None = None
+        self._card.append(self._button)
+
         dismiss = _notice_button("window-close-symbolic", "Dismiss message")
         dismiss.connect("clicked", lambda *_: self.dismiss())
         self._card.append(dismiss)
         self.connect("notify::child-revealed", self._on_child_revealed)
 
-    def show_message(self, text: str, *, timeout: int, kind: NoticeKind) -> None:
+    def show_message(
+        self, text: str, *, timeout: int, kind: NoticeKind,
+        action: tuple[str, Callable[[], None]] | None = None,
+    ) -> None:
+        """``action`` is the label of a button and what it does."""
         self._cancel_timeout()
+        label, self._on_action = action or ("", None)
+        self._button.set_label(label)
+        self._button.set_visible(action is not None)
         self._card.remove_css_class(f"helios-notice-{self._kind}")
         self._kind = kind
         self._card.add_css_class(f"helios-notice-{kind}")
@@ -103,6 +116,12 @@ class WindowNotice(Gtk.Revealer):
         # Also handle dismissal partway through the opening animation, when
         # child-revealed may already be false.
         self._on_child_revealed()
+
+    def _on_button(self, _button: Gtk.Button) -> None:
+        action = self._on_action
+        self.dismiss()
+        if action is not None:
+            action()
 
     def _on_child_revealed(self, *_args) -> None:
         if not self.get_child_revealed() and not self.get_reveal_child():

@@ -410,6 +410,7 @@ The file is written atomically (`ui-state.json.tmp` then rename) with `indent=2,
 | `ollama_url` | string | `"http://localhost:11434"` | `http://` or `https://` URL with a host, no credentials, query or fragment | Ollama server (or `/v1` OpenAI-compatible server) for titles |
 | `ollama_title_model` | string | `"qwen2.5-coder:14b"` | non-empty tag, at most 256 characters, no whitespace | Ollama model for titles |
 | `notify_on_finish` | boolean | `true` | `true`, `false` | Desktop notification when a background session finishes or asks a question |
+| `say_new_version` | boolean | `true` | `true`, `false` | Packaged Mac and Windows apps only: look for a newer Helios at the start (9.3) |
 | `show_pool_sessions` | boolean | `false` | `true`, `false` | Show sessions from an optional shared session pool (`HELIOS_SESSION_POOL`); inert without one |
 | `openrouter_picker_models` | list of strings | `[]` | OpenRouter model ids | OpenRouter's list in the model picker. Empty or absent lists none up front; the catalog stays under *More* and in search |
 | `hidden_models` | list of strings | `[]` | model ids | Default picker models the user moved to *More*; also left out of the Settings default-model list unless selected |
@@ -716,6 +717,7 @@ Antigravity state (read-only, Google sessions only): `~/.gemini/antigravity-cli/
 | `https://openrouter.ai/api/v1/models` | Only with a key: when Settings is opened or a key is saved (force refresh); periodic refreshes read the cache |
 | `https://openrouter.ai/api/v1/key`, `https://openrouter.ai/api/v1/credits` | Only with a key and an OpenRouter model selected: at startup if the sticky `model` is an OpenRouter id, whenever the picker or provider toggle switches to an OpenRouter model from another provider, whenever the key is saved in Settings, and after a completed turn at most once per 60 s |
 | `https://openrouter.ai/api/v1/chat/completions`, `https://openrouter.ai/api/v1/models/{model}/endpoints` | OpenRouter chats (bearer; redirects are refused so it never changes origin) and route pinning (no key, like the catalog fetch) |
+| `https://api.github.com/repos/spencernorton/helios/releases/latest` (GET) | Packaged Mac and Windows apps only, unless `say_new_version` is `false`: when Helios starts, at most once a day (`new_version_checked` in `ui-state.json`), 10 s timeout. Sends only `User-Agent: Helios`; downloads nothing. Never from the Debian package, the Snap or source |
 | `http://127.0.0.1:9101` | Only when the optional shared-context pane is shown; optional, inert unless configured |
 | Anthropic and OpenAI APIs | Contacted by the `claude` and `codex` CLIs themselves, never by Helios |
 
