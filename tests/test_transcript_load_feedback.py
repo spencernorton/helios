@@ -263,9 +263,14 @@ def test_recent_history_keeps_full_follow_offset_and_pages_back_to_start(tmp_pat
         GLib.MainContext.default().iteration(False)
     assert not view._bulk_loading
     assert view._follow_offset == session.path.stat().st_size
-    assert view._history_start_index == 96
-    view._on_load_earlier()
-    assert view._history_start_index == 21
-    assert "21 remaining" in view._load_earlier_row.get_first_child().get_label()
-    view._on_load_earlier()
-    assert view._history_start_index == 0 and view._load_earlier_row is None
+    lines = session.path.read_bytes().splitlines(keepends=True)
+
+    def shown() -> int:
+        return sum(type(child).__name__ == "MessageBubble" for child in view._list)
+
+    for turns, earlier in ((24, 96), (99, 21), (120, 0)):
+        assert shown() == turns
+        assert view._history_start_byte == sum(map(len, lines[:earlier]))
+        assert (view._load_earlier_row is None) == (earlier == 0)
+        view._on_load_earlier()
+    assert shown() == 120

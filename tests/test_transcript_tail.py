@@ -22,9 +22,13 @@ contain that byte, so the per-line decode(errors="replace") is equivalent to
 from __future__ import annotations
 
 import json
+import random
 from pathlib import Path
 
-from helios.backend.transcript import read_transcript_since
+import pytest
+
+from helios.backend import transcript
+from helios.backend.transcript import is_only_results, read_last_turns, read_transcript_since
 
 
 def _record(text: str) -> str:
@@ -174,3 +178,55 @@ def test_wrong_shaped_json_does_not_escape_the_reader(tmp_path: Path) -> None:
         "must still render"
     )
     assert tail.offset == path.stat().st_size
+
+
+def _any_line(chance: random.Random, number: int) -> str:
+    """What a chat file can hold: turns, calls, results, and lines that show nothing."""
+    text = "ä" * chance.randrange(30) + str(number)
+    record = {"type": "user", "uuid": text, "message": {"role": "user", "content": text}}
+    kind = chance.randrange(7)
+    if kind == 0:
+        return chance.choice(["", "null", "{broken", '{"type": "progress"}'])
+    if kind == 1:
+        record["isSidechain"] = True
+    if kind in (2, 3):
+        name, block = ("assistant", {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}) if kind == 2 else (
+            "user", {"type": "tool_result", "tool_use_id": "t", "content": text})
+        record |= {"type": name, "message": {"role": name, "content": [block]}}
+    return json.dumps(record, ensure_ascii=chance.random() < 0.5)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_reading_backwards_page_by_page_finds_what_a_full_reading_does(tmp_path, monkeypatch, seed):
+    chance = random.Random(seed)
+    monkeypatch.setattr(transcript, "_BLOCK", chance.choice([1, 5, 64, 1000, 1 << 20]))
+    path = tmp_path / "s.jsonl"
+    body = "".join(_any_line(chance, i) + chance.choice(["\n", "\n", "\r\n"]) for i in range(chance.randrange(60)))
+    last = _any_line(chance, 60).encode()
+    path.write_bytes(body.encode() + chance.choice([b"", last, last[: len(last) // 2]]))
+
+    whole = read_transcript_since(path)
+    count = chance.randrange(1, 9)
+    page = read_last_turns(path, count)
+    assert page.offset == whole.offset
+    turns = page.turns
+    while page.start:
+        assert len(page.turns) >= count and not is_only_results(page.turns[0])
+        page = read_last_turns(path, count, end=page.start)
+        assert page.turns, "a start above 0 promises an earlier turn"
+        turns = page.turns + turns
+    assert turns == whole.turns
+
+
+def test_only_the_end_of_a_long_chat_is_parsed(tmp_path, monkeypatch):
+    path = tmp_path / "s.jsonl"
+    _write(path, *map(str, range(5000)))
+    parsed = []
+    real = transcript._turn_from_line
+    monkeypatch.setattr(transcript, "_turn_from_line", lambda *a: parsed.append(a) or real(*a))
+    assert len(read_last_turns(path, 24).turns) == 24
+    assert len(parsed) == 25
+
+
+def test_a_missing_chat_has_no_last_turns(tmp_path):
+    assert read_last_turns(tmp_path / "gone.jsonl", 5) == ([], 0, 0)

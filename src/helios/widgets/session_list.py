@@ -1482,6 +1482,7 @@ class SessionList(Gtk.Box):
                             if owner.known and owner.provider == view.provider:
                                 status = SessionStatus(STATE_WORKING, status.last_response_at, view)
                     updates[sid] = status
+                session_providers.save_evidence()
             except Exception as exc:
                 _log.warning("Session status refresh failed: %s", exc)
             GLib.idle_add(self._apply_status_updates, gen, updates, providers, external)

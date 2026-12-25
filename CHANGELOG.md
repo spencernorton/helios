@@ -11,8 +11,10 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 - **The Mac app uses the system's glass.** The session list shows a blurred view of what is behind the window: Liquid Glass on macOS 26 and later, the earlier material on macOS 15. It also stays that way while another window is in front. *Settings → Translucent conversation* does the same for the chat.
 - **The same icons everywhere.** macOS and Windows now show the icons that Helios has on Ubuntu.
+- **Long chats open at once.** Helios reads a chat from its end. A chat of 950 MB opens in 0.2 seconds instead of 3, and the window no longer stands still meanwhile.
 - Resizing a window with a long chat is about twice as smooth. A chat opens with its last 24 turns; *Load earlier* brings the ones before.
 - Search looks through whole chats. It used to stop after the first 8 MB.
+- With many or long chats, a start needs far less CPU, from the second start on.
 
 ### Fixed
 

@@ -18,6 +18,7 @@ callers must require positive, non-conflicting evidence. JSON under
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -55,6 +56,13 @@ MIRROR_PROVIDERS = {
 }
 _CLAUDE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 _LAST_BYTES = 1024
+
+#: What reading the chats found, by path and session, from this run and earlier
+#: ones. Reading gigabytes of chats again kept every start busy for seconds.
+_found: dict[tuple[str, str], tuple] | None = None
+_found_lock = threading.Lock()
+_unsaved = 0  # bytes read since it was last saved
+_SAVE_AFTER = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,8 +116,11 @@ def _load() -> dict[str, str]:
 
 
 def _save(data: dict[str, str]) -> bool:
+    return _write(_path(), json.dumps(data, indent=2, sort_keys=True))
+
+
+def _write(p: Path, text: str) -> bool:
     # See project_names._save for the 0700/0600 rationale.
-    p = _path()
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -117,12 +128,12 @@ def _save(data: dict[str, str]) -> bool:
         except OSError:
             pass
         tmp = p.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         os.chmod(tmp, 0o600)
         tmp.replace(p)
         return True
     except OSError as e:
-        _log.warning("could not save session provider index: %s", e)
+        _log.warning("could not save %s: %s", p.name, e)
         return False
 
 
@@ -136,60 +147,130 @@ def _provider_of_version(version: object) -> str:
     return ""
 
 
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _found_by_now() -> dict[tuple[str, str], tuple]:
+    """Call it with the lock. Anything odd in the file means: read the chats again."""
+    global _found
+    if _found is None:
+        _found = {}
+        try:
+            saved = json.loads((state_dir() / "transcript-evidence.json").read_text(encoding="utf-8"))
+            if saved["markers"] == sorted(MIRROR_PROVIDERS):
+                _found = {
+                    (str(path), str(session_id)): (
+                        tuple(map(int, seen)), int(offset), (int(length), str(digest)),
+                        sorted(_KNOWN_PROVIDERS.intersection(owners)), str(conflict),
+                    )
+                    for path, session_id, seen, offset, (length, digest), owners, conflict in saved["chats"]
+                    if len(seen) == 4
+                }
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return _found
+
+
+def save_evidence() -> None:
+    """Keep what reading the chats found, once that was enough to be worth it.
+    The next start then reads only what they gained."""
+    global _unsaved
+    with _found_lock:
+        if _unsaved < _SAVE_AFTER:
+            return
+        _unsaved = 0
+        found = _found_by_now()
+        for key in [key for key in found if not os.path.exists(key[0])]:
+            del found[key]
+        chats = [[*key, *state] for key, state in found.items()]
+    _write(state_dir() / "transcript-evidence.json", json.dumps({"markers": sorted(MIRROR_PROVIDERS), "chats": chats}))
+
+
 class _TranscriptEvidence:
     """What one chat file says about its owner, read once and then followed.
 
     An active chat grows every few seconds and can have 100 MB, so only what was
     added since the last look is read. That is safe while it is the same file,
     it grew, and the bytes read last are still in their place. A file that was
-    replaced, shortened or rewritten is read again from its start.
+    replaced, shortened or rewritten is read again from its start. The same holds
+    for what an earlier run of Helios left behind.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, earlier: tuple | None = None) -> None:
         self._lock = threading.Lock()
         self._asked: tuple[int, int] | None = None  # mtime and size the caller saw
         self._seen = (0, 0, 0, 0)  # device, inode, mtime and size of what was read
         self._restart()
+        if earlier:
+            self._seen, self._offset, self._before, owners, conflict = earlier
+            self._providers = set(owners)
+            self._result = self._verdict(conflict)
 
     def _restart(self) -> None:
         self._offset = 0  # just past the last complete line
-        self._before = b""  # the bytes in front of it
+        self._before = 0, _digest(b"")  # length and hash of the bytes in front of it
         self._providers: set[str] = set()
         self._result = ProviderResolution()
+
+    def _verdict(self, conflict: str = "") -> ProviderResolution:
+        if conflict:
+            return ProviderResolution(sources=(conflict,), conflicted=True)
+        if not self._providers:
+            return ProviderResolution()
+        return ProviderResolution(provider=next(iter(self._providers)), sources=("transcript",))
 
     def look(self, path_text: str, session_id: str, mtime_ns: int, size: int) -> ProviderResolution:
         with self._lock:
             if self._asked != (mtime_ns, size):
                 try:
                     with open(path_text, "rb") as handle:
-                        self._follow(handle, session_id)
+                        read = self._follow(handle, session_id)
                 except OSError:
                     return ProviderResolution()
                 self._asked = (mtime_ns, size)
+                if read:
+                    self._remember((path_text, session_id), read)
             return self._result
 
-    def _follow(self, handle: BinaryIO, session_id: str) -> None:
+    def _remember(self, key: tuple[str, str], read: int) -> None:
+        global _unsaved
+        conflict = self._result.sources[0] if self._result.conflicted else ""
+        with _found_lock:
+            _found_by_now()[key] = self._seen, self._offset, self._before, sorted(self._providers), conflict
+            _unsaved += read
+
+    def _follow(self, handle: BinaryIO, session_id: str) -> int:
+        """Read what is new, and say how many bytes that were."""
         stat = os.fstat(handle.fileno())
         seen = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
         if seen == self._seen:
-            return
-        handle.seek(self._offset - len(self._before))
+            return 0
+        length, digest = self._before
+        handle.seek(max(0, self._offset - length))
         if (
             seen[:2] != self._seen[:2]
             or stat.st_size <= self._seen[3]
-            or handle.read(len(self._before)) != self._before
+            or _digest(handle.read(length)) != digest
         ):
             self._restart()
             handle.seek(0)
+        read = 1
         if not self._result.conflicted:  # no later line can settle a conflict
-            self._result = self._read(handle, session_id)
+            read = stat.st_size - self._offset
+            self._result, last = self._read(handle, session_id)
+            if last:
+                self._before = len(last), _digest(last)
         self._seen = seen
+        return read
 
-    def _read(self, handle: BinaryIO, session_id: str) -> ProviderResolution:
+    def _read(self, handle: BinaryIO, session_id: str) -> tuple[ProviderResolution, bytes]:
+        """The verdict, and the end of the last complete line."""
+        last = b""
         for line in handle:
             if line.endswith(b"\n"):  # the last line may still be growing
                 self._offset += len(line)
-                self._before = line[-_LAST_BYTES:]
+                last = line[-_LAST_BYTES:]
             if b'"version"' not in line and b'"sessionId"' not in line:
                 continue
             try:
@@ -200,10 +281,7 @@ class _TranscriptEvidence:
                 continue
             recorded_id = record.get("sessionId")
             if isinstance(recorded_id, str) and recorded_id and recorded_id != session_id:
-                return ProviderResolution(
-                    sources=("transcript-session-id-conflict",),
-                    conflicted=True,
-                )
+                return self._verdict("transcript-session-id-conflict"), last
             # A version marker is provider evidence only on a record that
             # explicitly owns this exact native id.  Arbitrary app JSONL
             # files and records without sessionId must remain unknown.
@@ -212,21 +290,14 @@ class _TranscriptEvidence:
             if provider := _provider_of_version(record.get("version")):
                 self._providers.add(provider)
             if len(self._providers) > 1:
-                return ProviderResolution(
-                    sources=("transcript-conflict",),
-                    conflicted=True,
-                )
-        if not self._providers:
-            return ProviderResolution()
-        return ProviderResolution(
-            provider=next(iter(self._providers)),
-            sources=("transcript",),
-        )
+                return self._verdict("transcript-conflict"), last
+        return self._verdict(), last
 
 
 @lru_cache(maxsize=8192)
 def _transcript_evidence(path_text: str, session_id: str) -> _TranscriptEvidence:
-    return _TranscriptEvidence()
+    with _found_lock:
+        return _TranscriptEvidence(_found_by_now().get((path_text, session_id)))
 
 
 def resolve_provider(

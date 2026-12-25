@@ -422,6 +422,8 @@ def main() -> None:
         demo(home)
         for check in CHECKS + ON_SCREEN:  # in an app of its own, so that a crash hides nothing
             name = check.__name__
+            if not MAC and check in ON_SCREEN:  # GitHub's Windows 11 offers to install Linux, over everything
+                subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
             try:
                 done = subprocess.run([program, "-ISc", again, __file__, home, pictures, name], timeout=100, text=True,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")

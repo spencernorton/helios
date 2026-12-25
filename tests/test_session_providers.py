@@ -391,6 +391,65 @@ def test_a_chat_that_grows_while_it_is_opened_is_not_read_twice(tmp_path, parsed
     assert _look(path).known and len(parsed) == 21
 
 
+@pytest.fixture
+def start_again(monkeypatch, parsed):
+    """Helios ends and starts: only what is on the disk is left."""
+    monkeypatch.setattr(providers, "_found", {})
+    monkeypatch.setattr(providers, "_SAVE_AFTER", 1)
+
+    def again() -> None:
+        providers.save_evidence()
+        providers._transcript_evidence.cache_clear()
+        monkeypatch.setattr(providers, "_found", None)
+        parsed.clear()
+
+    yield again
+    providers._transcript_evidence.cache_clear()
+
+
+def _records(parsed) -> int:
+    return sum(line.startswith('{"sessionId"') for line in parsed)
+
+
+def test_a_new_start_reads_only_what_a_chat_gained(tmp_path, parsed, start_again):
+    path = _transcript(tmp_path, "growing", *["2.1.17"] * 50)
+    assert _look(path).provider == "anthropic" and _records(parsed) == 50
+    start_again()
+    assert _look(path).provider == "anthropic" and _records(parsed) == 0
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(_record("growing", "2.1.17"))
+    assert _look(path).provider == "anthropic" and _records(parsed) == 1
+    start_again()
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(_record("growing", "helios-codex"))
+    assert _look(path).conflicted and _records(parsed) == 1
+    start_again()
+    assert _look(path).conflicted and _records(parsed) == 0
+
+
+def test_a_new_start_does_not_trust_a_changed_chat_or_a_damaged_note(tmp_path, parsed, start_again):
+    path = _transcript(tmp_path, "rewritten", *["2.1.17"] * 4)
+    assert _look(path).provider == "anthropic"
+    start_again()
+    _transcript(tmp_path, "rewritten", *["helios-gemini"] * 5)
+    assert _look(path).provider == "google" and _records(parsed) == 5
+    start_again()
+    note = providers.state_dir() / "transcript-evidence.json"
+    saved = json.loads(note.read_text(encoding="utf-8"))
+    for damaged in ("", "[]", '{"markers": []}', json.dumps({**saved, "markers": ["older"]}),
+                    json.dumps({**saved, "chats": [["path", "session", [1, 2], "x"]]})):
+        start_again()
+        note.write_text(damaged, encoding="utf-8")
+        assert _look(path).provider == "google" and _records(parsed) == 5, damaged
+
+
+def test_small_changes_are_not_worth_a_note(tmp_path, monkeypatch):
+    monkeypatch.setattr(providers, "_unsaved", 0)
+    assert _look(_transcript(tmp_path, "small", "2.1.17")).known
+    providers.save_evidence()
+    assert not (providers.state_dir() / "transcript-evidence.json").exists()
+
+
 def test_a_chat_that_cannot_be_read_is_unknown_until_it_can(tmp_path, monkeypatch):
     path = _transcript(tmp_path, "unreadable", "2.1.17")
     with monkeypatch.context() as patch:
