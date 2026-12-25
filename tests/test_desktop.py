@@ -135,6 +135,19 @@ def test_a_message_bus_that_never_answers_does_not_keep_helios_from_opening():
     assert time.monotonic() - began >= 5, "it was turned away at once, so nothing was tested"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such limit")
+@pytest.mark.parametrize("before", [256, 1 << 20])
+def test_a_mac_app_may_keep_the_files_that_macos_plans_for_open(monkeypatch, before):
+    import resource
+
+    given = []
+    monkeypatch.setattr(desktop, "MAC", True)
+    monkeypatch.setattr(resource, "getrlimit", lambda _what: (before, 1 << 62))
+    monkeypatch.setattr(resource, "setrlimit", lambda _what, limits: given.append(limits[0]))
+    desktop.set_file_limit()
+    assert given == [10240]
+
+
 @pytest.mark.skipif(desktop.MAC, reason="The trash there is the user's own, whatever HOME says")
 def test_the_trash_takes_files_and_folders_and_says_when_it_cannot(tmp_path):
     pytest.importorskip("gi")

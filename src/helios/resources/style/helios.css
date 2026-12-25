@@ -205,22 +205,16 @@ window.helios-mac .helios-content-column {
 }
 
 window.helios-mac.helios-glass .helios-content-column {
-    background-color: alpha(@window_bg_color, 0.6);
+    background: none;
 }
 
 window.helios-mac .helios-session-column,
-window.helios-mac .helios-session-column:backdrop {
-    background-color: alpha(@sidebar_bg_color, 0.45);
-}
-
+window.helios-mac .helios-session-column:backdrop,
 window.helios-mac .helios-session-list,
-window.helios-mac .helios-session-list list {
-    background-color: transparent;
-}
-
-/* Nothing lies between this divider and the glass, so it would shine. */
+window.helios-mac .helios-session-list list,
 window.helios-mac .helios-session-column + separator:not(:hover) {
-    background: alpha(@sidebar_bg_color, 0.45);
+    background: none;
+    box-shadow: none;
 }
 
 /* ── Windows ──────────────────────────────────────────────────────
@@ -1594,6 +1588,16 @@ paned > separator:hover {
    below keep resting opacity and shape cues intact while paused. */
 .helios-window:backdrop *,
 .helios-window.animations-paused * { animation: none; }
+/* What is not shown rests: see rest_while_hidden() in widgets/_motion.py. */
+.helios-hidden, .helios-hidden * { animation: none; }
+
+/* The spinner goes on in an unfocused window: people keep one in view to see that
+   work goes on. It stops when nobody can see it. */
+.helios-spinner,
+.helios-window:not(.covered):not(.reduced-motion) .helios-spinner {
+    animation: helios-spin 1000ms steps(12) infinite;
+}
+@keyframes helios-spin { to { transform: rotate(1turn); } }
 
 .helios-window.reduced-motion .helios-pulse-dot,
 .helios-window:backdrop .helios-pulse-dot,

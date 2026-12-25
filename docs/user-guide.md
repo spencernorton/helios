@@ -450,7 +450,8 @@ chat), `/effort` sets this conversation's reasoning level.
 |---|---|---|
 | App menu | In the menu bar at the top of the screen | In the header, as on Linux |
 | Terminal | In the workspace pane, as on Linux | Opens in its own window, in the chat's folder |
-| Translucency | Settings → *Translucent conversation* | Not available |
+| Translucency | The session list always; Settings → *Translucent conversation* adds the chat | Not available |
+| While an agent works | The Mac does not fall asleep by itself | No change |
 | Agents controlling other desktop apps | Not available | Not available |
 | Agent CLIs | Found where your login shell finds them | Found on your `PATH` |
 

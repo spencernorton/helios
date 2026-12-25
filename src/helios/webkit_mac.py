@@ -41,6 +41,7 @@ from Foundation import (
     NSURLErrorCancelled,
     NSURLErrorDomain,
     NSURLRequest,
+    NSUserDefaults,
 )
 from gi.repository import GLib, GObject
 from WebKit import (
@@ -76,6 +77,11 @@ from helios.webkit import (  # noqa: F401  the panes use these names from the en
     network_error,
     network_error_quark,
 )
+
+# Not even offered: before macOS 27, the bubble with the offer takes the events of the
+# whole app for itself, and the next click or shortcut has no effect. Who wants it:
+# defaults write dev.norvi.Helios WebAutomaticSpellingCorrectionEnabled -bool true
+NSUserDefaults.standardUserDefaults().registerDefaults_({"WebAutomaticSpellingCorrectionEnabled": False})
 
 _WEB_SCHEMES = {"http", "https", "file", "about", "data", "blob"}
 _TALLEST_PICTURE = 16_000

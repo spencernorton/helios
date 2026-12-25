@@ -8,6 +8,19 @@
 - Forget what was removed three seconds later, when the stopped agent has certainly exited. Until Helios closed, it removed a chat again that someone had put back.
 - Keep a chat that the trash refuses, and say so. Some network and system drives have no trash.
 
+## 2026-12-24 — Let macOS draw its own sidebar
+
+- Put a real, empty macOS window behind the GTK one: a split view with a sidebar item. Its blur is the system's by construction, for every version and setting, and no longer a glass of ours under a tint. Measured beside a sidebar made only from Apple's parts, at the same place and size, no colour differs by more than 2 of 255: dark, light and unfocused.
+- Say in the program that it was built for macOS 27 (`packaging/helios.spec`). PyInstaller's program says 15, and for such a program macOS keeps the look of that time: another sidebar, other menus and dialogs.
+- Turn the spinner beside the message box in twelve steps a second. GTK's redraws at the display's rate, 120 times a second on many Macs. It was a third of the work at the start of an answer.
+- Lay a streaming answer out once a second while the window is covered, and at once when it shows again. macOS tells which windows are covered. An answer of 3,900 characters in eight seconds took 17 % of a core before, visible or not, and takes 13 % visible and 7 % covered now. What is left is mostly the layout of the growing text.
+- Stop endless CSS animations of what is not shown (`rest_while_hidden` in `_motion.py`). GTK runs them behind a closed revealer and on the other pages of a stack, even before they were ever shown. The pulsing dot of the activity line had every active window redrawn 120 times a second on a Mac: 5 % of a core at rest in the test window, 10 to 14 % in the real app, 0.4 % now. An inactive window pauses its animations and hid this in every measurement so far. Measure with `is_active()` true.
+- Keep the Mac awake while an agent works. When it fell asleep, the agent stopped. A chat that waits for an answer does not count, nor one that only left a server running.
+- Never run foreign code as Helios. The Mac app takes `-ISc CODE` and `-m MODULE` like Python, and macOS gives what the user allowed Helios to whatever runs that way, if somebody opens the app with it. `own_code.py` refuses that. Helios's own modules still run, and so does code from a shell, with the shell's permissions.
+- Show on the Dock icon how many chats wait for an answer, as Mail does with new messages.
+- Switch off corrections in web pages (`WebAutomaticSpellingCorrectionEnabled` in `webkit_mac.py`). Before macOS 27, the bubble that offers one runs an event loop of its own inside the app. On macOS 26 it put the click that closed it in front of the older movements of the pointer, so GTK gave the click to the page. On macOS 15 the next Command+A had no effect and Helios could not quit. Putting the events back in order helped on 26 only. The click check had failed for this once before, which looked like a slow machine: a window that always redraws rarely left macOS the time to show the bubble.
+- Set the limit for open files on a Mac. An app from the Dock gets 256. Started from a shell that allows a million, the terminal pane crashed as it opened: VTE reserves room on the stack for each file that could be open.
+
 ## 2026-12-24 — Make the Mac app draw, resize and look right
 
 - Draw every part of a Mac window. GTK moved the tiles of a window when a pane opened or closed, but refreshed only some, so the header showed scraps of an old picture. `mac.py` now gives it nothing to move. `docs/gtk4-gotchas.md` 17 has the details.

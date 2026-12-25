@@ -14,9 +14,10 @@ def main() -> int:
     if not enforce_runtime_versions():
         return 1
 
-    from helios.desktop import WINDOWS, adopt_login_path
+    from helios.desktop import WINDOWS, adopt_login_path, set_file_limit
 
     adopt_login_path()
+    set_file_limit()
     if WINDOWS:
         from helios.windows import join_bus, share_console
 

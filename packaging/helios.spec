@@ -73,6 +73,12 @@ exe = EXE(
     console=False,
     contents_directory="_internal" if MAC else ".",
 )
+if MAC:
+    # PyInstaller's program says that it was built for macOS 15. For such a program macOS keeps
+    # its look of that time, in the sidebar, the menus and the dialogs. The code is the same.
+    subprocess.run(["vtool", "-set-build-version", "macos", "11.0", "27.0", "-replace",
+                    "-output", exe.name, exe.name], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", exe.name], check=True)  # the old signature is void now
 files = COLLECT(exe, analysis.binaries, analysis.datas, name="Helios")
 if MAC:
     BUNDLE(
