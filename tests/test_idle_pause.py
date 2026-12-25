@@ -229,7 +229,7 @@ def test_pulsing_dots_halt_with_the_window_and_resume() -> None:
         pytest.skip("GTK display unavailable")
     Adw.init()
 
-    from helios.widgets._pulse import STEPS, pulse, still
+    from helios.widgets._pulse import BEAT, STEPS, pulse, still
 
     win = Gtk.Window()
     win.set_default_size(320, 480)
@@ -237,18 +237,19 @@ def test_pulsing_dots_halt_with_the_window_and_resume() -> None:
     win.add_css_class("animations-paused")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     dots = [Gtk.Label(label="·") for _ in range(24)]
-    for idx, dot in enumerate(dots):
-        pulse(dot, 1 + idx % 3, 0.45)
+    for dot in dots:
+        pulse(dot, 0.45)
         box.append(dot)
     win.set_child(box)
     ctx = GLib.MainContext.default()
-    paints = [0]
+    paints, seen, beat = [0], set(), len(BEAT) / STEPS
     last = 1 if sys.platform == "darwin" else 0  # GDK draws one last frame there
 
     def pump(seconds: float) -> None:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             ctx.iteration(False)
+            seen.add(round(dots[0].get_opacity(), 2))
             time.sleep(0.005)
 
     try:
@@ -265,13 +266,13 @@ def test_pulsing_dots_halt_with_the_window_and_resume() -> None:
         pump(0.5)
         assert paints[0] <= last, f"expected 0 paints while paused, got {paints[0]}"
 
-        # Resume on unlock/focus, within a second. All dots share one slow beat.
+        # Resume on unlock/focus, within a second. All dots share one beat of six pictures.
         win.remove_css_class("animations-paused")
         pump(1.2)
         paints[0] = 0
-        pump(1)
-        assert 2 < paints[0] <= STEPS + 1, f"expected at most {STEPS} paints a second, got {paints[0]}"
-        assert min(dot.get_opacity() for dot in dots) < 1
+        pump(beat)
+        assert 3 < paints[0] < 9, f"expected six paints for all dots, got {paints[0]}"
+        assert min(seen) < 0.5 and max(seen) == 1
 
         # Unfocused (:backdrop): steady state must halt animation paints.
         win.set_state_flags(Gtk.StateFlags.BACKDROP, False)
@@ -285,7 +286,7 @@ def test_pulsing_dots_halt_with_the_window_and_resume() -> None:
         win.unset_state_flags(Gtk.StateFlags.BACKDROP)
         pump(1.2)
         paints[0] = 0
-        pump(0.5)
+        pump(beat)
         assert paints[0] > 1, "expected animation paints after clearing :backdrop"
 
         # Pause again (lock / PowerSaveMode != 0 / unmap): paints stop cleanly.

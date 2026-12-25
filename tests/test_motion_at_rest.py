@@ -53,7 +53,7 @@ def test_the_spinner_goes_on_in_an_unfocused_window_until_nobody_sees_it():
     window = Gtk.Window(child=box)
     turned = set()
     try:
-        _pulse.pulse(dot, 1, 0.45)
+        _pulse.pulse(dot, 0.45)
         window.present()
         run(0.3)
         window.set_state_flags(Gtk.StateFlags.BACKDROP, False)

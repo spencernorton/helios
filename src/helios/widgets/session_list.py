@@ -1933,13 +1933,13 @@ _DOT_STATE_CLASS = {
 # instead of a surprise modal. Overrides the disk-derived state while pending.
 _QUESTION_DOT_CLASS = "helios-status-question"
 
-# What is in motion or wants you pulses: how many seconds, and how far it fades. The ring
-# of a question stays easier to see, because only its shape tells it from "awaiting".
+# What is in motion or wants you pulses, down to this opacity. The ring of a question
+# stays easier to see, because only its shape tells it from "awaiting".
 _DOT_PULSE = {
-    "helios-status-working": (1.8, 0.45),
-    "helios-status-awaiting": (2.2, 0.45),
-    "helios-status-errored": (2.2, 0.45),
-    _QUESTION_DOT_CLASS: (2.2, 0.6),
+    "helios-status-working": 0.45,
+    "helios-status-awaiting": 0.45,
+    "helios-status-errored": 0.45,
+    _QUESTION_DOT_CLASS: 0.6,
 }
 
 # Every state class a dot can carry — used to clear stale classes before
@@ -2424,8 +2424,8 @@ class _SessionRow(Gtk.ListBoxRow):
             self._dot.set_tooltip_text(
                 _DOT_TOOLTIP.get(self.status.state, self.status.state)
             )
-        if how := next((how for cls, how in _DOT_PULSE.items() if self._dot.has_css_class(cls)), None):
-            pulse(self._dot, *how)
+        if lowest := next((lowest for cls, lowest in _DOT_PULSE.items() if self._dot.has_css_class(cls)), None):
+            pulse(self._dot, lowest)
         else:
             still(self._dot)
 

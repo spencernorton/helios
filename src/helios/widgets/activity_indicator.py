@@ -36,7 +36,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 from helios.widgets._motion import BASE_MS
-from helios.widgets._pulse import pulse, still
+from helios.widgets._pulse import BEAT, pulse, still
 
 
 # Semantic activity states. Order doesn't matter — keyed by string.
@@ -291,8 +291,8 @@ class ActivityIndicator(Gtk.Revealer):
         self._detail.set_text(_shorten(detail, 80))
 
         if state in _DOT_STATES:
-            pulse(self._pulse_dot, 1.4, 0.45)
-            pulse(self._title, 2.8, 0.55)  # out of step with the dot, so the strip does not blink as one
+            pulse(self._pulse_dot, 0.45)
+            pulse(self._title, 0.55, late=len(BEAT) // 2)  # so the strip does not blink as one
         else:
             self._rest()
 

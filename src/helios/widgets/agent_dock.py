@@ -376,7 +376,7 @@ class AgentDock(Gtk.Revealer):
             for activity in snapshot.activities
         )
         if has_running:
-            pulse(self._aggregate_icon, 2.2, 0.52)  # one for all, instead of every node on its own
+            pulse(self._aggregate_icon, 0.52)  # one for all, instead of every node on its own
         else:
             still(self._aggregate_icon)
 

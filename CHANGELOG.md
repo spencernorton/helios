@@ -13,7 +13,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 - **The Mac app has the system's own sidebar.** macOS itself draws what lies behind the session list, so its blur is that of Finder or Notes: in every version of macOS, in light and dark, and flat when another window is in front. *Settings → Appearance* can make the conversation see-through as well.
 - **Less work while an agent writes.** For a long answer Helios needs a quarter less CPU on a Mac, and 60 % less while nobody can see the window, for example behind a full-screen app. The spinner beside the message box alone redrew 120 times a second.
 - **An open window rests when nothing in it moves.** A dot that was not even shown had Helios draw its window at the full rate of the display while you worked in it, 120 times a second on many Macs. That is gone on every system.
-- **Pulsing dots and the spinner need a third of the CPU they took,** measured on a Mac. They now move twelve times a second instead of following the display. The glow around a dot holds still and fades with it.
+- **Pulsing dots hardly need any CPU,** and a running turn needs a third less. On a Mac, a single dot had the window redrawn 120 times a second and took 6 % of a processor core or more. Now all dots share one calm beat with three new pictures a second. Their glow holds still and fades with them.
 - A Mac app opened from the Dock may keep 10,240 files open instead of 256, which many agents at once could use up.
 - On a Mac, the icon in the Dock shows how many chats wait for your answer.
 - **A Mac stays awake while an agent works,** and may sleep when all are done or wait for your answer. Closing the lid still puts it to sleep.
