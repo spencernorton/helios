@@ -3,6 +3,7 @@ and the empty-dir sweep."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import helios.backend.projects as P
@@ -99,7 +100,6 @@ def test_is_throwaway_cwd():
 
 
 def _write_session(proj_dir, name: str, cwd: str, mtime: float) -> None:
-    import os
     proj_dir.mkdir(parents=True, exist_ok=True)
     f = proj_dir / f"{name}.jsonl"
     f.write_text(
@@ -266,6 +266,19 @@ def test_archive_skips_multi_transcript(tmp_path, monkeypatch):
     _write_session(d, "s2", gone_cwd, _OLD)
     assert P.archive_stale_throwaways(now=_NOW) == 0
     assert d.exists()
+
+
+def test_archive_skips_a_chat_of_claudes_own_app(tmp_path, monkeypatch):
+    projects, _ = _archive_env(tmp_path, monkeypatch)
+    gone_cwd = str(tmp_path / "_tmp_desktop")
+    d = projects / P.encode_project_dirname(gone_cwd)
+    _write_session(d, "s1", gone_cwd, _OLD)
+    chat = d / "s1.jsonl"
+    chat.write_text('{"type":"user","entrypoint":"claude-desktop"}\n' + chat.read_text(encoding="utf-8"),
+                    encoding="utf-8")
+    os.utime(chat, (_OLD, _OLD))
+    assert P.archive_stale_throwaways(now=_NOW) == 0
+    assert chat.exists()
 
 
 def test_archive_skips_live_cwd(tmp_path, monkeypatch):

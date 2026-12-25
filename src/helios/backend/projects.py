@@ -25,6 +25,7 @@ from typing import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
 
+from helios import desktop
 from helios.desktop import MAC, WINDOWS
 from helios.paths import bind_state_paths
 from helios.backend.transcript import (
@@ -509,15 +510,19 @@ def archive_stale_throwaways(*, now: float | None = None) -> int:
       * last activity is older than `STALE_THROWAWAY_AGE_S` (14 days)
       * the cwd itself no longer exists on disk — a live dir means the
         work may still be in flight
+      * Claude's own app did not start its chat, which it still lists
 
     Local projects only; pool copies belong to their origin host. Returns
     the count moved. Safe to call on startup."""
+    from helios.backend.session_origin import is_claude_app_transcript  # lazy: startup cycles
+
     now_ts = time.time() if now is None else now
     moved = 0
     for proj in discover_projects(include_pool=False):
         if not is_throwaway_cwd(proj.cwd):
             continue
-        if len(proj.load_sessions()) > 1:
+        sessions = proj.load_sessions()
+        if len(sessions) > 1 or any(is_claude_app_transcript(s.path) for s in sessions):
             continue
         if now_ts - proj.last_modified < STALE_THROWAWAY_AGE_S:
             continue
@@ -642,16 +647,18 @@ def drop_empty_sessions(
 
 
 def delete_session_files(session: Session) -> None:
-    """Unlink a session transcript and its same-named auxiliary directory.
+    """Move a session transcript and its same-named folder to the trash.
 
-    Raises OSError when the transcript itself cannot be removed; a missing
-    file is not an error. The aux dir (claude sometimes keeps partial state
-    there) is best-effort."""
-    session.path.unlink(missing_ok=True)
+    They are the only copy, and the same files Claude's own app shows, so they
+    are never unlinked. Raises OSError when the transcript cannot be moved; a
+    missing file is not an error. The folder (subagents, tool output) is
+    best-effort."""
+    if os.path.lexists(session.path):
+        desktop.trash(session.path)
     aux = session.path.with_suffix("")
     if aux.is_dir():
         try:
-            shutil.rmtree(aux)
+            desktop.trash(aux)
         except OSError:
             pass
 
@@ -670,13 +677,13 @@ def purge_removed_sessions(
     that came back.
 
     Stopping a session's process is asynchronous: ``claude`` exits up to the
-    driver's SIGKILL backstop after Helios unlinks (or archives) its
+    driver's SIGKILL backstop after Helios trashes (or archives) its
     transcript, and on the way out it appends its exit trailer
     (``last-prompt``/``atis-latch``/``cost-state``, sometimes the in-flight
     turn). That recreates ``<id>.jsonl`` and the row returned as a dead
     "Session <id>" shell. ``removed`` maps each removed id to how it was
     removed (``REMOVED_BY_DELETE`` / ``REMOVED_BY_ARCHIVE``); the late file
-    gets the same treatment — unlinked, or moved into the archive beside the
+    gets the same treatment — trashed, or moved into the archive beside the
     original — and the row is never shown, whatever the file holds.
 
     Only LOCAL writable sessions are touched. A file that cannot be removed

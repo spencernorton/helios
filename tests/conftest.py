@@ -132,6 +132,24 @@ def pytest_collection_modifyitems(items):
 
 
 @pytest.fixture(autouse=True)
+def own_trash(tmp_path, monkeypatch):
+    """A Mac and Windows have one trash per user, whatever HOME says."""
+    import helios.desktop
+
+    folder = tmp_path / "trash"
+
+    def trash(path):
+        folder.mkdir(exist_ok=True)
+        target = folder / Path(path).name
+        while target.exists():
+            target = target.with_name(f"again-{target.name}")
+        os.rename(path, target)
+
+    monkeypatch.setattr(helios.desktop, "trash", trash)
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def isolate_state_dir(tmp_path, monkeypatch):
     """Redirect all Helios state I/O to a per-test temp directory.
 

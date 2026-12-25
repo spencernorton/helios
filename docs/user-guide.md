@@ -95,11 +95,18 @@ to cancel the turn, use `Esc` in that chat.
 **Archive.** Local sessions whose transcript is older than four days are moved
 (never deleted) from `~/.claude/projects/<encoded-cwd>/` to
 `~/.helios/session-archive/<encoded-cwd>/<id>.jsonl`, 15 s after launch and
-every 24 h, at most 8 per run; a session with a live agent process is skipped.
+every 24 h, at most 8 per run; a session with a live agent process and a chat
+from Claude's own app are skipped.
 A row's inline *Archive* moves that one session the same way, immediately, and
 select mode's *Archive* moves every selected session.
 Claude Code's own `claude --resume` no longer sees an archived session; `mv`
 the file back into `~/.claude/projects/<encoded-cwd>/` to restore it.
+
+**Delete.** A row's inline *Delete* and select mode's *Delete* move a session's
+transcript and its folder to the desktop's trash, from where you can put them
+back. Claude's own app and `claude --resume` use the same files, so a Claude
+chat loses its history there too. A session that is open in another app is
+left alone: close it there first.
 
 **Titles.** Settings → Behavior → *Title Generation Backend* defaults to
 *First message (no model)*. Optional choices are *Ollama* (a separately

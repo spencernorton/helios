@@ -79,6 +79,12 @@ def is_headless_transcript(path: Path) -> bool:
     return transcript_entrypoint(path).startswith(HEADLESS_ENTRYPOINT_PREFIX)
 
 
+def is_claude_app_transcript(path: Path) -> bool:
+    """Claude's own app started this chat. It keeps listing the chat, without
+    its history once the file is gone, so Helios never moves one unasked."""
+    return transcript_entrypoint(path) == "claude-desktop"
+
+
 # Native ids (any binding generation, any provider) whose Work Helios has
 # sent at least one turn in.
 _OWNED_SQL = """
