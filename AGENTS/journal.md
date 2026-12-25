@@ -1,5 +1,10 @@
 # Helios — Session Journal
 
+## 2026-12-25 — Move what pulses with one slow timer
+
+- Replace the eight endless CSS animations with one timer, twelve steps a second (`widgets/_pulse.py`). GTK works on an endless animation at the full rate of the display, and `steps()` only changes its picture less often. On a Mac with a 120 Hz display one pulsing dot took 6.1 % of a core and three took 8.1 %. Now they take 2.0 % and 2.4 %, and a running turn with dot, activity line and spinner 3.0 % instead of 8.7 %. The rest is the price of handing twelve pictures a second to the graphics chip.
+- Fade the opacity only. The glow around a dot used to grow as the dot faded; it holds still now. `rest_while_hidden` is gone again, because the timer leaves alone what is not mapped, and a test forbids endless CSS animations.
+
 ## 2026-12-24 — Let macOS draw its own sidebar
 
 - Put a real, empty macOS window behind the GTK one: a split view with a sidebar item. Its blur is the system's by construction, for every version and setting, and no longer a glass of ours under a tint. Measured beside a sidebar made only from Apple's parts, at the same place and size, no colour differs by more than 2 of 255: dark, light and unfocused.

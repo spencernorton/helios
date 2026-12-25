@@ -38,8 +38,6 @@ def still(widget: Gtk.Widget) -> None:
 class Spinner(Gtk.Image):
     """Turns while it is shown. Gtk.Spinner redraws at the full rate of the display."""
 
-    __gtype_name__ = "HeliosSpinner"
-
     def __init__(self) -> None:
         super().__init__(icon_name="helios-spinner-symbolic", pixel_size=20)
         self._turned = 0
