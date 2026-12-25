@@ -655,6 +655,25 @@ def turns_translucent(window, _project, shoot):
     apply_glass(window, False)
 
 
+def has_the_systems_sidebar(window, _project, _shoot):
+    """macOS draws the sidebar behind the session list (see dress() in mac.py). It
+    has to be exactly as wide, and go when the list goes."""
+    pane = window.system_split.splitView().arrangedSubviews()[1]
+    paned = window.session_split
+
+    def matches() -> bool:
+        x = paned.get_end_child().compute_bounds(window)[1].get_x()
+        return abs(pane.frame().origin.x - x) <= 1 and pane.frame().size.height == window.get_height()
+
+    yield from wait_for("The system's sidebar beside the list", matches)
+    paned.set_position(paned.get_position() + 60)
+    yield from wait_for("The system's sidebar after a drag", matches)
+    window.activate_action("win.toggle-sessions", None)
+    yield from wait_for("No sidebar without a list", lambda: pane.frame().origin.x <= 1)
+    window.activate_action("win.toggle-sessions", None)
+    yield from wait_for("The sidebar again", matches)
+
+
 def draws_every_part(window, _project, _shoot):
     """macOS shows a GTK window as tiles. Each must show its own part of the
     picture (see _set_opaque_region in mac.py), at every size the system gives."""
@@ -872,7 +891,8 @@ def signs_in_from_a_terminal(window, project, shoot):
 
 CHECKS = [shows_a_session, runs_an_agent, stops_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page,
           lets_agents_use_the_page, previews_html_in_a_reply, says_what_it_is]
-CHECKS += [turns_translucent, draws_every_part, runs_a_shell, fills_the_menu_bar] if MAC else []
+CHECKS += [turns_translucent, has_the_systems_sidebar, draws_every_part, runs_a_shell,
+           fills_the_menu_bar] if MAC else []
 ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal,
              says_when_a_new_version_is_out]
 

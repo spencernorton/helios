@@ -173,8 +173,10 @@ class Composer(Gtk.Box):
         self._send_slot.set_child(self._send_btn)
 
         # Spinner shown while generation is in progress.
-        self._spinner = Gtk.Spinner()
-        self._spinner.set_size_request(20, 20)
+        # Not Gtk.Spinner: that one redraws at the display's full rate for as long as
+        # an agent works. helios.css turns this one in twelve steps a second.
+        self._spinner = Gtk.Image(icon_name="helios-spinner-symbolic", pixel_size=20)
+        self._spinner.add_css_class("helios-spinner")
         self._spinner.set_visible(False)
         self._spinner.set_valign(Gtk.Align.END)
         self._spinner.set_margin_end(2)
@@ -278,10 +280,6 @@ class Composer(Gtk.Box):
         self._busy = busy
         self._stop_btn.set_visible(busy)
         self._spinner.set_visible(busy)
-        if busy:
-            self._spinner.start()
-        else:
-            self._spinner.stop()
         self._textview.set_editable(not self._read_only)
         self._refresh_placeholder()
         self._update_send_enabled()
