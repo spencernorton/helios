@@ -422,8 +422,6 @@ def main() -> None:
         demo(home)
         for check in CHECKS + ON_SCREEN:  # in an app of its own, so that a crash hides nothing
             name = check.__name__
-            if not MAC and check in ON_SCREEN:  # GitHub's Windows 11 offers to install Linux, over everything
-                subprocess.run(["taskkill", "/F", "/IM", "wsl.exe"], capture_output=True)
             try:
                 done = subprocess.run([program, "-ISc", again, __file__, home, pictures, name], timeout=100, text=True,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
@@ -664,7 +662,7 @@ def draws_every_part(window, _project, _shoot):
     from helios.app import apply_glass
 
     ns = mac.handle(window)
-    corner = ns.frame().origin
+    room = ns.screen().visibleFrame()  # macOS shrinks what does not fit
 
     def check(after: str) -> None:
         layer = ns.contentView().layer()
@@ -680,11 +678,13 @@ def draws_every_part(window, _project, _shoot):
 
     for glass in (False, True):
         apply_glass(window, glass)
-        for width, height in ((900, 600), (1100, 700)):
-            ns.setFrame_display_((corner, (width, height)), True)
+        for share in (0.7, 0.95):
+            wanted = round(room.size.width * share), round(room.size.height * share)
+            ns.setFrame_display_((room.origin, wanted), True)
             yield 500
-            assert (window.get_width(), window.get_height()) == (width, height), "The window took its old size again"
-            check(f"{width} x {height}")
+            taken = window.get_width(), window.get_height()
+            assert taken == wanted, f"macOS made the window {wanted}, and it went to {taken}"
+            check(f"{wanted}")
         for action in ("win.toggle-context", "win.toggle-context", "win.toggle-sessions", "win.toggle-sessions"):
             window.activate_action(action, None)
             yield 500
