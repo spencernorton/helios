@@ -19,7 +19,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Fixed
 
-- **Chats open in Claude's app are safe.** Helios did not see that they were running, so it could delete or archive them.
+- **Chats of Claude's app are safe.** Helios did not see that one was open there, so it could delete or archive it. It also archived chats after four days, and that app then showed them without their history. Helios no longer moves chats from Claude's app by itself.
 - **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
 - **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
 - **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.

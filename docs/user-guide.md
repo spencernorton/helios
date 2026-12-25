@@ -95,7 +95,8 @@ to cancel the turn, use `Esc` in that chat.
 **Archive.** Local sessions whose transcript is older than four days are moved
 (never deleted) from `~/.claude/projects/<encoded-cwd>/` to
 `~/.helios/session-archive/<encoded-cwd>/<id>.jsonl`, 15 s after launch and
-every 24 h, at most 8 per run; a session with a live agent process is skipped.
+every 24 h, at most 8 per run; a session with a live agent process and a chat
+from Claude's own app are skipped.
 A row's inline *Archive* moves that one session the same way, immediately, and
 select mode's *Archive* moves every selected session.
 Claude Code's own `claude --resume` no longer sees an archived session; `mv`

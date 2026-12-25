@@ -4,6 +4,7 @@
 
 - Move a deleted chat to the trash. Helios unlinked its transcript and its folder. They are the only copy, and Claude's own app uses the same ones, so *Select all* and *Delete* erased the history of every chat in both apps.
 - See the chats that are open in Claude's app. Helios refuses to delete or archive a chat that another process runs, but it looked for the id on the command line, and the app starts `claude` with `--args-from-env`. A plain `claude` in a terminal has no id there either. Claude keeps `sessions/<pid>.json` for each process, so Helios reads the id from that too.
+- Leave the chats of Claude's app where they are. The archiving after four days and the clean-up of old throwaway projects moved them too, and that app then listed them without their history. Its transcripts say `claude-desktop` in their first `entrypoint`.
 - Forget what was removed three seconds later, when the stopped agent has certainly exited. Until Helios closed, it removed a chat again that someone had put back.
 - Keep a chat that the trash refuses, and say so. Some network and system drives have no trash.
 

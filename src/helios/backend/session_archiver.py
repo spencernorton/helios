@@ -136,8 +136,8 @@ def archive_old_sessions(
             continue
         if max(s.mtime for s in group) >= cutoff:
             continue
-        if any(session_origin.transcript_entrypoint(s.path) == "claude-desktop" for s in group):
-            continue  # Claude's own app still lists it, and would show it without its history
+        if any(session_origin.is_claude_app_transcript(s.path) for s in group):
+            continue
         archivable = [s for s in group if s.session_id not in non_exclusive]
         if not archivable:
             continue

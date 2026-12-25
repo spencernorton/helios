@@ -510,15 +510,19 @@ def archive_stale_throwaways(*, now: float | None = None) -> int:
       * last activity is older than `STALE_THROWAWAY_AGE_S` (14 days)
       * the cwd itself no longer exists on disk — a live dir means the
         work may still be in flight
+      * Claude's own app did not start its chat, which it still lists
 
     Local projects only; pool copies belong to their origin host. Returns
     the count moved. Safe to call on startup."""
+    from helios.backend.session_origin import is_claude_app_transcript  # lazy: startup cycles
+
     now_ts = time.time() if now is None else now
     moved = 0
     for proj in discover_projects(include_pool=False):
         if not is_throwaway_cwd(proj.cwd):
             continue
-        if len(proj.load_sessions()) > 1:
+        sessions = proj.load_sessions()
+        if len(sessions) > 1 or any(is_claude_app_transcript(s.path) for s in sessions):
             continue
         if now_ts - proj.last_modified < STALE_THROWAWAY_AGE_S:
             continue
