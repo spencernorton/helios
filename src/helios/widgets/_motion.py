@@ -23,14 +23,3 @@ BASE_MS = 220  # everything else: revealers, hovers, stack and label crossfades
 SLOW_MS = 320  # deliberate: the context arc sweep (arrives with M-3b's 420/440)
 
 DURATIONS = (FAST_MS, BASE_MS, SLOW_MS)
-
-
-def rest_while_hidden(widget) -> None:
-    """Stop the endless CSS animations of ``widget`` while it is not shown.
-
-    GTK runs them behind a closed revealer and on the other pages of a stack, too,
-    and draws the window for that at the full rate of the display.
-    """
-    widget.add_css_class("helios-hidden")
-    widget.connect("unmap", lambda shown: shown.add_css_class("helios-hidden"))
-    widget.connect("map", lambda shown: shown.remove_css_class("helios-hidden"))

@@ -22,7 +22,8 @@ from helios.backend.agent_activity import (
 # should read identically to the root turn that spawned it, and two spellings
 # of a duration in one column is how they drift.
 from helios.widgets.activity_indicator import _format_elapsed
-from helios.widgets._motion import BASE_MS, rest_while_hidden
+from helios.widgets._motion import BASE_MS
+from helios.widgets._pulse import pulse, still
 
 
 _MAX_COLLAPSED_NODES = 8
@@ -156,7 +157,6 @@ class AgentDock(Gtk.Revealer):
         self._aggregate_icon = Gtk.Image.new_from_icon_name("system-users-symbolic")
         self._aggregate_icon.set_pixel_size(15)
         self._aggregate_icon.add_css_class("helios-agent-aggregate-icon")
-        rest_while_hidden(self._aggregate_icon)
         summary.append(self._aggregate_icon)
 
         self._nodes_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -376,9 +376,9 @@ class AgentDock(Gtk.Revealer):
             for activity in snapshot.activities
         )
         if has_running:
-            self._aggregate_icon.add_css_class("helios-agent-running-pulse")
+            pulse(self._aggregate_icon, 0.52)  # one for all, instead of every node on its own
         else:
-            self._aggregate_icon.remove_css_class("helios-agent-running-pulse")
+            still(self._aggregate_icon)
 
         # Armed only while something can still change. An all-terminal snapshot
         # has frozen durations, so a tick would burn a wakeup a second to

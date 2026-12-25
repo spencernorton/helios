@@ -8,8 +8,8 @@
  *   * Colors source from libadwaita's @-named tokens so dark/light follows
  *     the system.
  *   * Hover states use subtle background fades, not size jumps.
- *   * The activity indicator and pulsing dot are CSS keyframe animations
- *     (1.4s loop, ease-in-out).
+ *   * Nothing here moves without an end. What pulses or turns for as long as
+ *     work goes on is in widgets/_pulse.py, which says why.
  */
 
 /* Standard easings used everywhere. */
@@ -356,8 +356,8 @@ window.helios-windows windowcontrols.end > button.close:active {
  * Steady vs blinking is the second channel, and it is deliberately not
  * decoration: a settled state holds still, anything in motion or wanting you
  * blinks. That survives greyscale and colour-blindness, where hue does not.
- * The blink is opacity + glow together — glow alone was invisible against a
- * bright wallpaper once the sidebar went translucent.
+ * The blink is a change of opacity (widgets/_pulse.py). The glow is part of the
+ * dot and fades with it; alone it is invisible against a bright wallpaper.
  *
  * Everything except WORKING still sources from libadwaita's semantic palette
  * so high-contrast themes get their own colours rather than fighting hardcoded
@@ -366,7 +366,6 @@ window.helios-windows windowcontrols.end > button.close:active {
 .helios-status-dot.helios-status-working {
     background-color: @helios_working;
     box-shadow: 0 0 8px alpha(@helios_working, 0.55);
-    animation: helios-dot-blink-working 1800ms steps(36) infinite;
 }
 
 /* READY — the turn finished and the process is still alive, waiting for the
@@ -396,7 +395,6 @@ window.helios-windows windowcontrols.end > button.close:active {
 .helios-status-dot.helios-status-awaiting {
     background-color: @warning_color;
     box-shadow: 0 0 8px alpha(@warning_color, 0.55);
-    animation: helios-dot-blink-warning 2200ms steps(44) infinite;
 }
 
 /* NEEDS YOU — a background session asked a question and is waiting on your
@@ -409,13 +407,11 @@ window.helios-windows windowcontrols.end > button.close:active {
     box-shadow:
         inset 0 0 0 3px @warning_color,
         0 0 8px alpha(@warning_color, 0.60);
-    animation: helios-question-dot-glow 2200ms steps(44) infinite;
 }
 
 .helios-status-dot.helios-status-errored {
     background-color: @error_color;
     box-shadow: 0 0 8px alpha(@error_color, 0.55);
-    animation: helios-dot-blink-error 2200ms steps(44) infinite;
 }
 
 /* Inline per-row delete button — dim until you hover (or keyboard-focus) the
@@ -479,66 +475,6 @@ window.helios-windows windowcontrols.end > button.close:active {
 .helios-session-row.helios-row-confirming:not(:selected) {
     background-color: alpha(@error_color, 0.07);
 }
-
-/* One blink per colour. `alpha()` cannot take a variable hue, so a shared
- * keyframe would pulse every dot in whatever colour was baked into it — which
- * is exactly the bug the old amber twin was written to work around, back when
- * there was one green set. Now that three states blink, they are spelled out
- * rather than shared.
- *
- * Opacity AND glow, not glow alone: the sidebar can be translucent over a
- * bright wallpaper, where a box-shadow halo washes out completely and the
- * "blink" the user was promised does not happen. 0.45 is a breath, not a
- * strobe — the dots sit in peripheral vision for hours. */
-@keyframes helios-dot-blink-working {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        box-shadow: 0 0 6px alpha(@helios_working, 0.40);
-    }
-    50% {
-        opacity: 0.45;
-        box-shadow: 0 0 14px alpha(@helios_working, 0.85);
-    }
-}
-
-@keyframes helios-dot-blink-warning {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        box-shadow: 0 0 6px alpha(@warning_color, 0.45);
-    }
-    50% {
-        opacity: 0.45;
-        box-shadow: 0 0 14px alpha(@warning_color, 0.90);
-    }
-}
-
-@keyframes helios-dot-blink-error {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        box-shadow: 0 0 6px alpha(@error_color, 0.45);
-    }
-    50% {
-        opacity: 0.45;
-        box-shadow: 0 0 14px alpha(@error_color, 0.90);
-    }
-}
-
-/* The question dot's fill is `transparent` — its disc IS an inset box-shadow —
- * so this one animates the glow only. Blinking its opacity would fade the ring
- * itself out, taking the shape channel with it. */
-@keyframes helios-question-dot-glow {
-    0%, 13%, 87%, 100% {
-        box-shadow:
-            inset 0 0 0 3px @warning_color,
-            0 0 6px alpha(@warning_color, 0.45);
-    }
-    50% {
-        box-shadow:
-            inset 0 0 0 3px @warning_color,
-            0 0 14px alpha(@warning_color, 0.90);
-    }
-}
-
 
 /* ── Banner above transcript ──────────────────────────────────── */
 
@@ -861,39 +797,12 @@ window.helios-windows windowcontrols.end > button.close:active {
 }
 
 /* The pulsing dot — Apple Music / iOS-style "in progress" indicator.
-   A faint expanding halo (box-shadow) rides on top of the opacity pulse so
-   the dot reads as alive even in peripheral vision. */
+   widgets/_pulse.py fades it. */
 .helios-pulse-dot {
     min-width: 8px;
     min-height: 8px;
     border-radius: 100%;
     background-color: @accent_color;
-    animation: helios-pulse 1400ms steps(28) infinite;
-}
-
-@keyframes helios-pulse {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        background-color: @accent_color;
-        box-shadow: 0 0 0 0 alpha(@accent_color, 0.35);
-    }
-    50% {
-        opacity: 0.45;
-        background-color: alpha(@accent_color, 0.8);
-        box-shadow: 0 0 0 4px alpha(@accent_color, 0);
-    }
-}
-
-/* Soft breathing on the title while Thinking/Responding — text-only, no
-   layout shift. Slightly out of phase with the dot so the strip doesn't
-   blink as one rigid unit. */
-.helios-activity-breathe {
-    animation: helios-title-breathe 2800ms steps(56) infinite;
-}
-
-@keyframes helios-title-breathe {
-    0%, 13%, 87%, 100% { opacity: 1; }
-    50% { opacity: 0.55; }
 }
 
 /* Right-aligned live metrics: elapsed · ~tokens · Esc hint. */
@@ -925,23 +834,6 @@ window.helios-windows windowcontrols.end > button.close:active {
 
 .helios-agent-aggregate-icon {
     color: @accent_color;
-}
-
-/* One aggregate pulse communicates concurrent work without making every
-   child node blink independently. */
-.helios-agent-running-pulse {
-    animation: helios-agent-shared-pulse 2200ms steps(44) infinite;
-}
-
-@keyframes helios-agent-shared-pulse {
-    0%, 13%, 87%, 100% {
-        opacity: 1;
-        color: @accent_color;
-    }
-    50% {
-        opacity: 0.52;
-        color: alpha(@accent_color, 0.78);
-    }
 }
 
 .helios-agent-node {
@@ -1572,9 +1464,8 @@ paned > separator:hover {
 /*
  * GTK Settings::gtk-enable-animations is set by GNOME's accessibility
  * Animations toggle. When it's off, MainWindow flips a `.reduced-motion`
- * class onto the window. Both keyframe loops opt out (the activity-strip
- * dot and the active-session glow); other transitions are short enough
- * to leave alone.
+ * class onto the window. Keyframes opt out here, and what widgets/_pulse.py
+ * moves holds still; other transitions are short enough to leave alone.
  */
 
 /* Blanket: no keyframe animation survives reduced motion. The rules below
@@ -1588,80 +1479,13 @@ paned > separator:hover {
    below keep resting opacity and shape cues intact while paused. */
 .helios-window:backdrop *,
 .helios-window.animations-paused * { animation: none; }
-/* What is not shown rests: see rest_while_hidden() in widgets/_motion.py. */
-.helios-hidden, .helios-hidden * { animation: none; }
 
-/* The spinner goes on in an unfocused window: people keep one in view to see that
-   work goes on. It stops when nobody can see it. */
-.helios-spinner,
-.helios-window:not(.covered):not(.reduced-motion) .helios-spinner {
-    animation: helios-spin 1000ms steps(12) infinite;
-}
-@keyframes helios-spin { to { transform: rotate(1turn); } }
-
-.helios-window.reduced-motion .helios-pulse-dot,
-.helios-window:backdrop .helios-pulse-dot,
-.helios-window.animations-paused .helios-pulse-dot {
-    animation: none;
-    opacity: 1;
-    box-shadow: none;
-}
-
-.helios-window.reduced-motion .helios-activity-breathe,
-.helios-window:backdrop .helios-activity-breathe,
-.helios-window.animations-paused .helios-activity-breathe {
-    animation: none;
-    opacity: 1;
-}
-
-.helios-window.reduced-motion .helios-agent-running-pulse,
 .helios-window.reduced-motion .helios-agent-terminal-arrival,
-.helios-window:backdrop .helios-agent-running-pulse,
 .helios-window:backdrop .helios-agent-terminal-arrival,
-.helios-window.animations-paused .helios-agent-running-pulse,
 .helios-window.animations-paused .helios-agent-terminal-arrival {
     animation: none;
     opacity: 1;
     box-shadow: none;
-}
-
-/* The three blinking dots animate `opacity`, so their resting state has to be
-   restated here or the blanket leaves them wherever the killed keyframe had
-   them. `opacity: 1` is the load-bearing declaration; the box-shadow just
-   keeps the halo at its mid value. */
-.helios-window.reduced-motion .helios-status-dot.helios-status-working,
-.helios-window:backdrop .helios-status-dot.helios-status-working,
-.helios-window.animations-paused .helios-status-dot.helios-status-working {
-    animation: none;
-    opacity: 1;
-    box-shadow: 0 0 6px alpha(@helios_working, 0.55);
-}
-
-.helios-window.reduced-motion .helios-status-dot.helios-status-awaiting,
-.helios-window:backdrop .helios-status-dot.helios-status-awaiting,
-.helios-window.animations-paused .helios-status-dot.helios-status-awaiting {
-    animation: none;
-    opacity: 1;
-    box-shadow: 0 0 6px alpha(@warning_color, 0.55);
-}
-
-.helios-window.reduced-motion .helios-status-dot.helios-status-errored,
-.helios-window:backdrop .helios-status-dot.helios-status-errored,
-.helios-window.animations-paused .helios-status-dot.helios-status-errored {
-    animation: none;
-    opacity: 1;
-    box-shadow: 0 0 6px alpha(@error_color, 0.55);
-}
-
-/* Amber disc vs amber ring is all that separates AWAITING from QUESTION once
-   the blink is gone, so the ring has to be restated. */
-.helios-window.reduced-motion .helios-status-dot.helios-status-question,
-.helios-window:backdrop .helios-status-dot.helios-status-question,
-.helios-window.animations-paused .helios-status-dot.helios-status-question {
-    animation: none;
-    box-shadow:
-        inset 0 0 0 3px @warning_color,
-        0 0 6px alpha(@warning_color, 0.60);
 }
 
 .helios-window.reduced-motion .helios-send-button.helios-send-accepted,

@@ -1,5 +1,12 @@
 # Helios — Session Journal
 
+## 2026-12-25 — Move what pulses with one slow timer
+
+- Replace the eight endless CSS animations with one timer (`widgets/_pulse.py`). GTK works on an endless animation at the full rate of the display, and `steps()` only changes its picture less often.
+- Let all pulses share one beat: two seconds with six new pictures, because they fade in three steps and hold still in between. A smooth fade with twelve pictures a second still took 2 % more than nothing. On a Mac a new picture costs about 2 ms of CPU, whatever moves in it and however big the window is, so only fewer pictures help. In a window of 1700 by 1200 with glass, one dot took 6 to 9 % of a core and three as much; now 1.7 % and 1.4 %, with 0.9 % at rest. A running turn went from 10 % to 6.6 %: twelve pictures a second for the spinner, and the change of the word every few seconds.
+- Fade the opacity only. The glow around a dot used to grow as the dot faded; it holds still now. `rest_while_hidden` is gone again, because the timer leaves alone what is not mapped, and a test forbids endless CSS animations.
+- Measure in the running app, too, and not in its first minute: compiling shaders tripled the price of a picture there.
+
 ## 2026-12-25 — Make deleting a chat recoverable
 
 - Move a deleted chat to the trash. Helios unlinked its transcript and its folder. They are the only copy, and Claude's own app uses the same ones, so *Select all* and *Delete* erased the history of every chat in both apps.

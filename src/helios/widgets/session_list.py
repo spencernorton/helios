@@ -68,6 +68,7 @@ from helios.backend.ui_state import store as ui_state_store
 from helios.desktop import short_path
 from helios.log import get_logger
 from helios.widgets._motion import BASE_MS
+from helios.widgets._pulse import pulse, still
 from helios.widgets._signals import weak_callback
 
 _log = get_logger("sessions")
@@ -1932,6 +1933,15 @@ _DOT_STATE_CLASS = {
 # instead of a surprise modal. Overrides the disk-derived state while pending.
 _QUESTION_DOT_CLASS = "helios-status-question"
 
+# What is in motion or wants you pulses, down to this opacity. The ring of a question
+# stays easier to see, because only its shape tells it from "awaiting".
+_DOT_PULSE = {
+    "helios-status-working": 0.45,
+    "helios-status-awaiting": 0.45,
+    "helios-status-errored": 0.45,
+    _QUESTION_DOT_CLASS: 0.6,
+}
+
 # Every state class a dot can carry — used to clear stale classes before
 # applying the current one on a live update.
 _ALL_DOT_CLASSES = tuple(_DOT_STATE_CLASS.values()) + (_QUESTION_DOT_CLASS, "helios-status-waiting")
@@ -2414,6 +2424,10 @@ class _SessionRow(Gtk.ListBoxRow):
             self._dot.set_tooltip_text(
                 _DOT_TOOLTIP.get(self.status.state, self.status.state)
             )
+        if lowest := next((lowest for cls, lowest in _DOT_PULSE.items() if self._dot.has_css_class(cls)), None):
+            pulse(self._dot, lowest)
+        else:
+            still(self._dot)
 
     def set_pending_question(self, on: bool) -> None:
         if self._pending_question == on:

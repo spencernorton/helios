@@ -108,17 +108,6 @@ def test_question_dot_differs_from_awaiting_by_more_than_colour() -> None:
     )
 
 
-def test_question_dot_keeps_its_shape_channel_under_reduced_motion() -> None:
-    """The reduced-motion override is what created the bug: it strips the
-    animation, so the shape channel has to be restated here or the two amber
-    states collapse into one indistinguishable disc."""
-    decls = _declarations_for(_body(), ".helios-status-question", reduced_motion=True)
-    assert "inset" in decls, (
-        "the reduced-motion .helios-status-question override drops the inset "
-        "ring, flattening it back into a plain @warning_color disc."
-    )
-
-
 # ── A-4c: white text on a brand fill must clear AA ───────────────────────
 
 
@@ -192,19 +181,11 @@ def test_reduced_motion_kills_animation_before_any_per_class_rule() -> None:
     )
 
 
-def test_endless_animations_step_instead_of_following_the_display() -> None:
-    """An endless eased animation redraws at the display's refresh rate.
-
-    On a 120 Hz screen that is 120 window updates a second, for the window and
-    for the compositor, for as long as a dot pulses.
-    """
-    endless = re.findall(r"animation\s*:\s*([\w-]+)\s+(\d+)ms\s+([^;]*?)\s+infinite\s*;", _body())
-    assert len(endless) == _body().count("infinite"), "write endless animations as `name <n>ms steps(<n>) infinite`"
-    too_fast = [
-        name for name, ms, timing in endless
-        if not (m := re.fullmatch(r"steps\((\d+)\)", timing)) or int(m.group(1)) * 1000 > 20 * int(ms)
-    ]
-    assert not too_fast, f"use steps() with at most 20 steps a second: {too_fast}"
+def test_no_css_animation_runs_without_an_end() -> None:
+    """GTK works on one at the display's full rate, 120 times a second on many
+    screens, even if steps() changes the picture less often. ``_pulse`` has one slow
+    timer for all of them."""
+    assert "infinite" not in _body()
 
 
 # ── T-2: styled classes and applied classes must be the same set ─────────
