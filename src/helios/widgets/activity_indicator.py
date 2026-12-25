@@ -35,7 +35,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
-from helios.widgets._motion import BASE_MS, rest_while_hidden
+from helios.widgets._motion import BASE_MS
+from helios.widgets._pulse import pulse, still
 
 
 # Semantic activity states. Order doesn't matter — keyed by string.
@@ -166,14 +167,6 @@ class _CrossfadeLabel(Gtk.Stack):
         self._text = text
         self._labels[self._current].set_label(text)
 
-    def add_label_css_class(self, css: str) -> None:
-        for lbl in self._labels:
-            lbl.add_css_class(css)
-
-    def remove_label_css_class(self, css: str) -> None:
-        for lbl in self._labels:
-            lbl.remove_css_class(css)
-
 
 class ActivityIndicator(Gtk.Revealer):
     """Slim "Claude is doing X" strip. See module docstring."""
@@ -198,13 +191,11 @@ class ActivityIndicator(Gtk.Revealer):
         self._icon_stack.set_transition_duration(BASE_MS)
         self._icon_stack.set_size_request(18, 18)
 
-        # The pulsing dot — animated entirely via CSS keyframes on the class.
         self._pulse_dot = Gtk.Box()
         self._pulse_dot.add_css_class("helios-pulse-dot")
         self._pulse_dot.set_valign(Gtk.Align.CENTER)
         self._pulse_dot.set_halign(Gtk.Align.CENTER)
         self._icon_stack.add_named(self._pulse_dot, "dot")
-        rest_while_hidden(self._pulse_dot)
 
         for state, icon_name in _STATE_ICONS.items():
             img = Gtk.Image.new_from_icon_name(icon_name)
@@ -238,7 +229,6 @@ class ActivityIndicator(Gtk.Revealer):
         outer.append(self._metrics)
 
         self.set_child(outer)
-        rest_while_hidden(outer)
 
         # Turn-scoped live state.
         self._state = STATE_IDLE
@@ -300,11 +290,11 @@ class ActivityIndicator(Gtk.Revealer):
         self._title.set_text(title)
         self._detail.set_text(_shorten(detail, 80))
 
-        # Soft breathing on the title only while the dot states are showing.
         if state in _DOT_STATES:
-            self._title.add_label_css_class("helios-activity-breathe")
+            pulse(self._pulse_dot, 1.4, 0.45)
+            pulse(self._title, 2.8, 0.55)  # out of step with the dot, so the strip does not blink as one
         else:
-            self._title.remove_label_css_class("helios-activity-breathe")
+            self._rest()
 
         self._state = state
         if first_reveal:
@@ -323,11 +313,16 @@ class ActivityIndicator(Gtk.Revealer):
             return
         self._state = STATE_IDLE
         self.set_reveal_child(False)
+        self._rest()
         self._stop_tick()
         self._turn_started = 0.0
         self._token_estimate = 0
 
     # ── Internals ──────────────────────────────────────────────────────
+
+    def _rest(self) -> None:
+        still(self._pulse_dot)
+        still(self._title)
 
     def _ensure_tick(self) -> None:
         if not self._tick_id:
@@ -342,6 +337,7 @@ class ActivityIndicator(Gtk.Revealer):
         """Stop the 1s tick so it can't fire against a finalizing widget on
         window close, and refuse further ``set_activity`` calls. Idempotent."""
         self._destroyed = True
+        self._rest()
         self._stop_tick()
 
     def _on_tick(self) -> bool:

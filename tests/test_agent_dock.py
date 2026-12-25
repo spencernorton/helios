@@ -14,6 +14,7 @@ if not Gtk.init_check():
     pytest.skip("no display available", allow_module_level=True)
 
 from helios.backend.agent_activity import AgentActivityModel, AgentActivityScope  # noqa: E402
+from helios.widgets import _pulse  # noqa: E402
 from helios.widgets._motion import BASE_MS  # noqa: E402
 from helios.widgets.agent_dock import AgentDock, ask_agent_message  # noqa: E402
 
@@ -261,7 +262,7 @@ def test_unknown_status_is_observed_and_never_working_or_pulsing() -> None:
     dock._summary_button.set_active(True)
 
     assert dock._summary_label._text == "4 observed"
-    assert not dock._aggregate_icon.has_css_class("helios-agent-running-pulse")
+    assert dock._aggregate_icon not in _pulse._moving
     labels = [
         child.get_label()
         for child in _descendants(dock._details)
@@ -343,7 +344,7 @@ def test_shutdown_refuses_late_projection() -> None:
     assert dock._nodes == {}
 
 
-def test_reduced_motion_disables_both_agent_keyframes() -> None:
+def test_reduced_motion_disables_the_agent_keyframe() -> None:
     css = (
         Path(__file__).resolve().parents[1]
         / "src"
@@ -352,11 +353,7 @@ def test_reduced_motion_disables_both_agent_keyframes() -> None:
         / "style"
         / "helios.css"
     ).read_text(encoding="utf-8")
-    selector = (
-        ".helios-window.reduced-motion .helios-agent-running-pulse,\n"
-        ".helios-window.reduced-motion .helios-agent-terminal-arrival"
-    )
-    assert selector in css
+    assert ".helios-window.reduced-motion .helios-agent-terminal-arrival" in css
 
 
 def _spend(delegated: int, total: int):

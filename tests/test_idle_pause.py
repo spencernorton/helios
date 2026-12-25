@@ -43,23 +43,6 @@ def test_backdrop_and_animations_paused_blanket_precede_restores() -> None:
         assert blanket.start() < min(restores)
 
 
-def test_question_dot_keeps_shape_ring_when_backdrop_or_paused() -> None:
-    body = _css_body()
-    rules = [
-        (" ".join(m.group(1).split()), m.group(2))
-        for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", body)
-    ]
-    for marker in (".helios-window:backdrop", ".helios-window.animations-paused"):
-        matches = [
-            decls
-            for sel, decls in rules
-            if marker in sel and ".helios-status-dot.helios-status-question" in sel
-        ]
-        assert len(matches) == 1, f"expected one question restore rule for {marker}"
-        assert "animation: none" in matches[0]
-        assert "inset" in matches[0]
-
-
 def test_views_reader_reuses_connection_ends_tx_and_reopens_on_replace(tmp_path) -> None:
     db_path = tmp_path / "work.db"
     ws = WorkStore(db_path)
@@ -236,43 +219,31 @@ def test_session_list_refresh_mode_pauses_backs_off_and_flushes(monkeypatch) -> 
         assert sl._views_reader._closed is True
 
 
-def test_paused_animations_halt_frame_clock_paints_and_resume() -> None:
+def test_pulsing_dots_halt_with_the_window_and_resume() -> None:
     gi = pytest.importorskip("gi")
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+    from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
     if not Gtk.init_check():
         pytest.skip("GTK display unavailable")
     Adw.init()
 
-    provider = Gtk.CssProvider()
-    provider.load_from_string(_CSS.read_text(encoding="utf-8"))
-    display = Gdk.Display.get_default()
-    Gtk.StyleContext.add_provider_for_display(
-        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-    )
+    from helios.widgets._pulse import STEPS, pulse, still
 
     win = Gtk.Window()
     win.set_default_size(320, 480)
     win.add_css_class("helios-window")
     win.add_css_class("animations-paused")
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-    for idx in range(24):
-        dot = Gtk.Box()
-        dot.set_size_request(8, 8)
-        dot.add_css_class("helios-status-dot")
-        if idx % 3 == 0:
-            dot.add_css_class("helios-status-errored")
-        elif idx % 3 == 1:
-            dot.add_css_class("helios-status-awaiting")
-        else:
-            dot.add_css_class("helios-status-question")
+    dots = [Gtk.Label(label="·") for _ in range(24)]
+    for idx, dot in enumerate(dots):
+        pulse(dot, 1 + idx % 3, 0.45)
         box.append(dot)
     win.set_child(box)
     ctx = GLib.MainContext.default()
     paints = [0]
-    still = 1 if sys.platform == "darwin" else 0  # GDK draws one last frame there
+    last = 1 if sys.platform == "darwin" else 0  # GDK draws one last frame there
 
     def pump(seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -292,23 +263,27 @@ def test_paused_animations_halt_frame_clock_paints_and_resume() -> None:
         # Paused (.animations-paused): steady state must produce zero animation paints.
         paints[0] = 0
         pump(0.5)
-        assert paints[0] <= still, f"expected 0 paints while paused, got {paints[0]}"
+        assert paints[0] <= last, f"expected 0 paints while paused, got {paints[0]}"
 
-        # Resume on unlock/focus: animations must tick again.
+        # Resume on unlock/focus, within a second. All dots share one slow beat.
         win.remove_css_class("animations-paused")
+        pump(1.2)
         paints[0] = 0
-        pump(0.5)
-        assert paints[0] > 1, "expected animation paints after resuming"
+        pump(1)
+        assert 2 < paints[0] <= STEPS + 1, f"expected at most {STEPS} paints a second, got {paints[0]}"
+        assert min(dot.get_opacity() for dot in dots) < 1
 
         # Unfocused (:backdrop): steady state must halt animation paints.
         win.set_state_flags(Gtk.StateFlags.BACKDROP, False)
         pump(0.3)
         paints[0] = 0
         pump(0.5)
-        assert paints[0] <= still, f"expected 0 paints in :backdrop, got {paints[0]}"
+        assert paints[0] <= last, f"expected 0 paints in :backdrop, got {paints[0]}"
+        assert all(dot.get_opacity() == 1 for dot in dots), "a dot at rest is fully visible"
 
         # Focus regained: animations resume.
         win.unset_state_flags(Gtk.StateFlags.BACKDROP)
+        pump(1.2)
         paints[0] = 0
         pump(0.5)
         assert paints[0] > 1, "expected animation paints after clearing :backdrop"
@@ -318,8 +293,9 @@ def test_paused_animations_halt_frame_clock_paints_and_resume() -> None:
         pump(0.3)
         paints[0] = 0
         pump(0.5)
-        assert paints[0] <= still, f"expected 0 paints after re-pausing, got {paints[0]}"
+        assert paints[0] <= last, f"expected 0 paints after re-pausing, got {paints[0]}"
         clock.disconnect(hid)
     finally:
+        for dot in dots:
+            still(dot)
         win.close()
-        Gtk.StyleContext.remove_provider_for_display(display, provider)

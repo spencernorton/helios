@@ -28,6 +28,7 @@ from helios.backend.process.env_scrub import scrub_helios_env
 from helios.backend.transcript import ImageRef
 from helios.desktop import MAC, WINDOWS, keys
 from helios.resources.icons import LAUNCH_ICON_NAME
+from helios.widgets._pulse import Spinner
 from helios.widgets.image_strip import ImageStrip
 from helios.widgets.slash_popover import SlashPopover
 
@@ -173,10 +174,7 @@ class Composer(Gtk.Box):
         self._send_slot.set_child(self._send_btn)
 
         # Spinner shown while generation is in progress.
-        # Not Gtk.Spinner: that one redraws at the display's full rate for as long as
-        # an agent works. helios.css turns this one in twelve steps a second.
-        self._spinner = Gtk.Image(icon_name="helios-spinner-symbolic", pixel_size=20)
-        self._spinner.add_css_class("helios-spinner")
+        self._spinner = Spinner()
         self._spinner.set_visible(False)
         self._spinner.set_valign(Gtk.Align.END)
         self._spinner.set_margin_end(2)
