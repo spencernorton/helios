@@ -661,10 +661,15 @@ def has_the_systems_sidebar(window, _project, _shoot):
     item, side = window.system_split.splitViewItems()[0], window.system_split.splitView().arrangedSubviews()[0]
     paned = window.session_split
 
+    seen = set()
+
     def matches() -> bool:
         x, box = paned.get_end_child().compute_bounds(window)[1].get_x(), side.frame()
-        # macOS 26 leaves a margin around it.
-        return not item.isCollapsed() and x - 12 <= box.origin.x + box.size.width <= x + 1
+        now = f"list to {x:g}, sidebar {box.origin.x:g} to {box.origin.x + box.size.width:g}, gone: {item.isCollapsed()}"
+        if now not in seen:
+            seen.add(now)
+            print(now, flush=True)
+        return not item.isCollapsed() and abs(box.origin.x + box.size.width - x) <= 1
 
     yield from wait_for("The system's sidebar beside the list", matches)
     paned.set_position(paned.get_position() + 60)

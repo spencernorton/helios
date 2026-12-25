@@ -206,12 +206,20 @@ def dress(window: Gtk.Window) -> None:
     column = paned.get_start_child()
     divider = column.get_next_sibling().measure(Gtk.Orientation.HORIZONTAL, -1).natural
 
-    def follow(*_args) -> None:
-        width = paned.get_position() + divider
+    def end_at(width: float) -> float:
         sidebar.setMinimumThickness_(width)
         sidebar.setMaximumThickness_(width)
+        back.layoutSubtreeIfNeeded()
+        box = split.splitView().arrangedSubviews()[0].frame()
+        return box.origin.x + box.size.width
+
+    def follow(*_args) -> None:
         sidebar.setCollapsed_(not column.get_visible())
         seen_through.setHidden_(not window.has_css_class("helios-glass"))
+        width = paned.get_position() + divider
+        beyond = end_at(width) - width
+        if beyond > 0 and column.get_visible():  # macOS 26 adds a margin around the sidebar
+            end_at(width - beyond)
 
     for part, change in ((paned, "position"), (column, "visible"), (window, "css-classes")):
         part.connect(f"notify::{change}", follow)
