@@ -819,6 +819,7 @@ def takes_clicks_and_keys(window, project, shoot):
     yield from page_has(f"`${{{field}.selectionStart}} ${{{field}.selectionEnd}}`", "0 5")
     press_keys(window, "seeds")
     yield from field_has("seeds")
+    yield 700  # macOS may offer "Seeds" in a bubble, which then gets the next click first
     shoot("typed")
 
     box = window._composer._textview

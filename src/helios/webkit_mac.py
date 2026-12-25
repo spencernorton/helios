@@ -12,6 +12,7 @@ from AppKit import (
     NSApplication,
     NSBitmapImageFileTypePNG,
     NSBitmapImageRep,
+    NSEventMaskMouseMoved,
     NSEventTypeFlagsChanged,
     NSEventTypeKeyDown,
     NSEventTypeKeyUp,
@@ -33,6 +34,7 @@ from AppKit import (
 from Foundation import (
     NSURL,
     NSData,
+    NSDate,
     NSDefaultRunLoopMode,
     NSError,
     NSHTTPURLResponse,
@@ -125,11 +127,28 @@ def _for_a_page(event) -> bool:
 def _share_events() -> None:
     original = NSApplication.instanceMethodForSelector_(_NEXT_EVENT)
 
+    def movement_before(app, press):
+        """The pointer's last one, if it still waits behind the press. On macOS 26, the
+        bubble that corrects a word in a page takes the click that closes it and puts it
+        back in front. GTK would give that click to whatever the pointer was over before."""
+        def moved(dequeue):
+            return original(app, NSEventMaskMouseMoved, NSDate.distantPast(), NSDefaultRunLoopMode, dequeue)
+
+        last = None
+        while (waiting := moved(False)) is not None and waiting.timestamp() <= press.timestamp():
+            last = moved(True)
+        return last
+
     def next_event(app, mask, until, mode, dequeue):
         event = original(app, mask, until, mode, dequeue)
-        if event is not None and dequeue and _shown and mode == NSDefaultRunLoopMode and _for_a_page(event):
+        if event is None or not dequeue or not _shown or mode != NSDefaultRunLoopMode:
+            return event
+        if _for_a_page(event):
             app.sendEvent_(event)
             return None  # GTK asks again
+        if event.type() in _PRESSES and (movement := movement_before(app, event)) is not None:
+            app.postEvent_atStart_(event, True)
+            return movement
         return event
 
     objc.classAddMethods(NSApplication, [
