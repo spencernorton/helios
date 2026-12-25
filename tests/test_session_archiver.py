@@ -75,6 +75,17 @@ def test_skips_recent_and_live_sessions(monkeypatch, tmp_path):
     assert path.exists()
 
 
+def test_a_chat_of_claudes_own_app_stays_where_that_app_finds_it(monkeypatch, tmp_path):
+    _redirect(monkeypatch, tmp_path)
+    now, path = _session(tmp_path)
+    for made_with, stays in (("claude-desktop", True), ("cli", False)):
+        path.write_text(json.dumps({**json.loads(_record("user", "fix auth")), "entrypoint": made_with}) + "\n")
+        os.utime(path, (now - 10 * 86400, now - 10 * 86400))
+        session_archiver.session_origin._entrypoint_cache.clear()
+        assert bool(session_archiver.archive_old_sessions(now=now).archived) is not stays
+        assert path.exists() is stays
+
+
 def test_automatic_archival_writes_no_summary(monkeypatch, tmp_path):
     _redirect(monkeypatch, tmp_path)
     now, path = _session(tmp_path)
