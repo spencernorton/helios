@@ -9,7 +9,13 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Changed
 
-- **The Mac app uses the system's glass.** The session list shows a blurred view of what is behind the window: Liquid Glass on macOS 26 and later, the earlier material on macOS 15. It also stays that way while another window is in front. *Settings → Translucent conversation* does the same for the chat.
+- **The Mac app has the system's own sidebar.** macOS itself draws what lies behind the session list, so its blur is that of Finder or Notes: in every version of macOS, in light and dark, and flat when another window is in front. *Settings → Appearance* can make the conversation see-through as well.
+- **Less work while an agent writes.** For a long answer Helios needs a quarter less CPU on a Mac, and 60 % less while nobody can see the window, for example behind a full-screen app. The spinner beside the message box alone redrew 120 times a second.
+- **An open window rests when nothing in it moves.** A dot that was not even shown had Helios draw its window at the full rate of the display while you worked in it, 120 times a second on many Macs. That is gone on every system.
+- A Mac app opened from the Dock may keep 10,240 files open instead of 256, which many agents at once could use up.
+- On a Mac, the icon in the Dock shows how many chats wait for your answer.
+- **A Mac stays awake while an agent works,** and may sleep when all are done or wait for your answer. Closing the lid still puts it to sleep.
+- The Mac app no longer runs other programs' code with the permissions you gave Helios.
 - **The same icons everywhere.** macOS and Windows now show the icons that Helios has on Ubuntu.
 - **Long chats open at once.** Helios reads a chat from its end. A chat of 950 MB opens in 0.2 seconds instead of 3, and the window no longer stands still meanwhile.
 - Resizing a window with a long chat is about twice as smooth. A chat opens with its last 24 turns; *Load earlier* brings the ones before.
@@ -20,6 +26,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 - **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
 - **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
+- **Mac: no click or shortcut gets lost after typing in a page.** On macOS 26 and earlier, a bubble that offered to correct a word took the next one for itself. Pages in Helios get no such offers now. The red line under a misspelled word stays.
 - **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.
 - Tables with five or more columns show all of their rows when their text wraps.
 - Mac: code is in a font with equal widths again.

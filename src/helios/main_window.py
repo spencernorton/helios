@@ -970,6 +970,7 @@ class MainWindow(
         self._middle_paned.set_end_child(toolbar)
 
         self.set_content(self._middle_paned)
+        self.session_split = self._middle_paned  # mac.py puts the system's sidebar behind its first half
         # Let the conversation use the available width on smaller displays.
         # The session toggle remains available, and resizing restores the
         # user's wide-layout preference rather than persisting auto-collapse.
@@ -3695,6 +3696,12 @@ class MainWindow(
         if self._destroyed:
             return False  # drop the timer
         self._driver_manager.reap_idle()
+        if MAC:
+            from helios import mac
+
+            # Not for one that waits for an answer, or only left a server running.
+            asking = {q[0] for q in self._question_queue} | {(self._question_active_key or (None,))[0]}
+            mac.stay_awake(any(drv.is_busy and drv not in asking for drv in self._driver_manager.drivers_for_shutdown()))
         now = time.monotonic()
         for drv in self._driver_manager.drivers_for_shutdown():
             self._check_quiet_turn(drv, now)
@@ -6807,6 +6814,11 @@ class MainWindow(
         sessions = getattr(self, "_sessions", None)
         if sessions is not None:
             sessions.set_pending_questions(pending)
+        if MAC:
+            from helios import mac
+
+            shown = getattr((self._question_active_key or (None,))[0], "session_id", "")  # out of the queue
+            mac.badge(len(pending | {shown} - {""}))
         # Withdraw 'needs your answer' notifications for sessions whose question
         # has since left the queue (answered / resolved / now visible), so the
         # notification never outlives the question it announced.

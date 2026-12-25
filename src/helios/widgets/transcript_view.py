@@ -151,6 +151,7 @@ class TranscriptView(Gtk.Box):
         # a single 60ms timer.
         self._streaming_latest = None
         self._streaming_flush_id: int = 0
+        self._covered = False
         self._idle_source_ids: set[int] = set()
 
         # While True, the sticky-bottom handler does NOT scroll on content
@@ -655,6 +656,7 @@ class TranscriptView(Gtk.Box):
     # 60ms ≈ 16.6 fps, well below the perceptual threshold for "smooth" and
     # well above what claude emits structurally meaningful state at.
     _STREAM_RENDER_INTERVAL_MS = 60
+    _COVERED_RENDER_INTERVAL_MS = 1000  # nobody sees it: laying out a long answer is most of the work
 
     def show_streaming_assistant(self, streaming) -> None:
         """Stash the latest streaming snapshot; flush via the coalescing
@@ -674,8 +676,15 @@ class TranscriptView(Gtk.Box):
         )
         if self._streaming_flush_id == 0:
             self._streaming_flush_id = GLib.timeout_add(
-                self._STREAM_RENDER_INTERVAL_MS, self._flush_streaming
+                self._COVERED_RENDER_INTERVAL_MS if self._covered else self._STREAM_RENDER_INTERVAL_MS,
+                self._flush_streaming,
             )
+
+    def set_covered(self, covered: bool) -> None:
+        self._covered = covered
+        if self._streaming_flush_id and not covered:
+            GLib.source_remove(self._streaming_flush_id)
+            self._flush_streaming()
 
     def _flush_streaming(self) -> bool:
         self._streaming_flush_id = 0

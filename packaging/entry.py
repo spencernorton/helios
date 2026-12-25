@@ -22,6 +22,8 @@ elif sys.platform == "darwin":
         ssl.SSLContext.set_default_verify_paths = lambda context: context.load_verify_locations("/etc/ssl/cert.pem")
 
 args = sys.argv[1:]
+if sys.platform == "darwin" and args[:1] in (["-m"], ["-ISc"]):
+    runpy.run_path(os.path.join(sys._MEIPASS, "helios/own_code.py"))["check"](args)
 if args[:1] == ["-m"]:
     sys.argv = args[1:]
     runpy.run_module(args[1], run_name="__main__", alter_sys=True)

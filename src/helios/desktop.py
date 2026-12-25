@@ -69,6 +69,19 @@ def adopt_login_path() -> None:
     os.environ["PATH"] = ":".join(dict.fromkeys(filter(None, folders)))
 
 
+def set_file_limit() -> None:
+    """Let Helios have 10,240 files open on a Mac, the number that macOS plans for.
+
+    An app from the Dock may have 256, which several agents at once can use up. A
+    shell can allow a million, and VTE then runs out of stack as it starts a shell.
+    """
+    if MAC:
+        import resource
+
+        most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(10240, most), most))
+
+
 # Commands for a terminal window, as text: shell on Linux and the Mac, lines of a
 # .cmd file on Windows.
 
