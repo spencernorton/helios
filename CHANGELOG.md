@@ -9,6 +9,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Changed
 
+- **Deleted chats go to the trash.** Helios used to erase their files at once, and with them the history that Claude's own app shows. Now you can put them back.
 - **The Mac app uses the system's glass.** The session list shows a blurred view of what is behind the window: Liquid Glass on macOS 26 and later, the earlier material on macOS 15. It also stays that way while another window is in front. *Settings → Translucent conversation* does the same for the chat.
 - **The same icons everywhere.** macOS and Windows now show the icons that Helios has on Ubuntu.
 - **Long chats open at once.** Helios reads a chat from its end. A chat of 950 MB opens in 0.2 seconds instead of 3, and the window no longer stands still meanwhile.
@@ -18,6 +19,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Fixed
 
+- **Chats open in Claude's app are safe.** Helios did not see that they were running, so it could delete or archive them.
 - **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
 - **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
 - **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.

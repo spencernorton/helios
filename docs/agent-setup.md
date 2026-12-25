@@ -693,7 +693,8 @@ Elsewhere: `$XDG_DATA_HOME/helios/tool_snapshot.json` and `codex_mcp_snapshot.js
 
 | Path | Read / written | Purpose |
 |---|---|---|
-| `projects/<encoded-cwd>/*.jsonl` | R | Claude Code transcripts: the sessions in the sidebar |
+| `projects/<encoded-cwd>/*.jsonl` | R, move | Claude Code transcripts: the sessions in the sidebar. *Archive* moves one and its same-stem directory to the session archive, *Delete* moves them to the desktop's trash |
+| `sessions/<pid>.json` | R | Claude Code's own record of a running `claude`, read for its `sessionId`. Helios neither deletes nor archives a session that is open there |
 | `projects/<encoded-cwd>/memory/`, `CLAUDE.md` | R/W | Memory and context files shown in the editor |
 | `projects/<encoded-cwd>/` | W (mkdir) | Created for `default_cwd` at startup and for any directory added as a project |
 | `projects/<encoded-cwd>/<thread_id>.jsonl` with version tag `helios-codex` or `helios-openrouter` | W | Mirrors of GPT and OpenRouter conversations so they appear beside Claude's. Codex's authoritative history stays in `~/.codex/sessions`, which Helios never writes |

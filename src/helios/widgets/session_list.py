@@ -1682,17 +1682,16 @@ class SessionList(Gtk.Box):
         if n == 1:
             heading = "Delete this session?"
             title = sessions[0].display_title
-            body = (
-                f"“{title[:80]}” will be permanently deleted. "
-                "This cannot be undone."
-            )
+            body = f"“{title[:80]}” will be moved to the trash."
             delete_label = "Delete"
         else:
             heading = f"Delete {n} sessions?"
-            body = (
-                f"Permanently remove {n} transcript files. This cannot be undone."
-            )
+            body = f"The files of {n} sessions will be moved to the trash."
             delete_label = f"Delete {n}"
+        body += (
+            "\n\nClaude's own app uses the same files, so Claude chats lose "
+            "their history there too."
+        )
 
         dlg = Adw.AlertDialog.new(heading, body)
         dlg.add_response("cancel", "Cancel")
@@ -1777,16 +1776,19 @@ class SessionList(Gtk.Box):
             for s in discover_local_sessions()
         ):
             self.reload(preserve_selection=True, rescan_pool=False)
+        # From here on a file that returns was put back by the user.
+        self._removed_sessions.clear()
         return False
 
     def _on_delete_response(self, _dlg, response: str, sessions: list[Session]) -> None:
-        """Remove ``sessions``: response "delete" unlinks, "archive" moves the
-        transcripts into the session archive; anything else is a cancel."""
+        """Remove ``sessions``: response "delete" moves the transcripts to
+        the trash, "archive" into the session archive; anything else is a
+        cancel."""
         if response not in ("delete", "archive"):
             return
         archive = response == "archive"
-        # A `claude` process Helios does not own (a script, a terminal) keeps
-        # appending to its transcript, so unlinking it only resurrects the row
+        # A `claude` process Helios does not own (Claude's app, a terminal) keeps
+        # appending to its transcript, so removing it only resurrects the row
         # as "Session <id>" on the next write. Refuse those; Helios-owned
         # drivers are stopped through sessions-deleting first.
         coalesced_map = getattr(self, "_coalesced_by_rep_id", None)
@@ -1853,7 +1855,7 @@ class SessionList(Gtk.Box):
         sessions = [s for s in sessions if s.session_id not in external]
         self.emit("sessions-deleting", [s.session_id for s in sessions])
         deleted_ids: list[str] = []
-        touched_projects = set()
+        failed = ""
         for s in sessions:
             if archive:
                 # Moves the auxiliary directory along with the transcript.
@@ -1861,13 +1863,14 @@ class SessionList(Gtk.Box):
                     session_archiver.archive_session(s)
                     deleted_ids.append(s.session_id)
                 except OSError as e:
+                    failed = str(e)
                     _log.warning("failed to archive %s: %s", s.path, e)
                 continue
             try:
                 delete_session_files(s)
                 deleted_ids.append(s.session_id)
-                touched_projects.add(id(s.project))
             except OSError as e:
+                failed = str(e)
                 _log.warning("failed to delete %s: %s", s.path, e)
         how = REMOVED_BY_ARCHIVE if archive else REMOVED_BY_DELETE
         for session_id in deleted_ids:
@@ -1894,15 +1897,25 @@ class SessionList(Gtk.Box):
             rescan_pool=False,
         )
         root = self.get_root()
-        if held and root is not None:
+        notices = []
+        if held:
             n = len(held)
-            verb = "archiving" if archive else "deleting"
-            dlg = Adw.AlertDialog.new(
-                "Still running elsewhere",
-                f"{n} session{'s are' if n != 1 else ' is'} still running in a "
-                f"different process, so {verb} would only bring "
-                f"{'them' if n != 1 else 'it'} back. Stop that process first.",
-            )
+            notices.append((
+                "Still open in another app",
+                f"{n} session{'s are' if n != 1 else ' is'} open in another app, "
+                "such as Claude or a terminal, and "
+                f"{'were' if n != 1 else 'was'} left alone. Close "
+                f"{'them' if n != 1 else 'it'} there first.",
+            ))
+        if failed:
+            n = len(sessions) - len(deleted_ids)
+            notices.append((
+                f"Could not {'archive' if archive else 'delete'} "
+                f"{n} session{'s' if n != 1 else ''}",
+                f"{'They stay' if n != 1 else 'It stays'} in the list. {failed}",
+            ))
+        for heading, body in notices if root is not None else ():
+            dlg = Adw.AlertDialog.new(heading, body)
             dlg.add_response("ok", "OK")
             dlg.present(root)
 
@@ -2103,7 +2116,7 @@ class _SessionRow(Gtk.ListBoxRow):
         delete.add_css_class("destructive-action")
         delete.add_css_class("helios-row-confirm")
         delete.set_valign(Gtk.Align.CENTER)
-        delete.set_tooltip_text("Permanently delete this transcript")
+        delete.set_tooltip_text("Move this transcript to the trash")
         delete.connect("clicked", weak_callback(self, lambda row, *_: row._confirm_removal(row._on_delete)))
 
         archive = Gtk.Button.new_with_label("Archive")

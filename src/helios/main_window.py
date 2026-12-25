@@ -6894,7 +6894,7 @@ class MainWindow(
         if not deleted_ids:
             return
         n = len(deleted_ids)
-        self._toast(f"Deleted {n} session{'s' if n != 1 else ''}.")
+        self._toast(f"Moved {n} session{'s' if n != 1 else ''} to the trash.")
         # Stop any live driver bound to a deleted session (could be background).
         for sid in deleted_ids:
             resolution = session_providers.resolve_provider(

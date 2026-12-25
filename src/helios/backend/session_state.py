@@ -17,7 +17,7 @@ from helios.backend import session_providers
 from helios.backend.execution_activity import ExecutionView, read_views
 from helios.backend.process import child_registry, host
 from helios.backend.process.message_queue import QUIET_TURN_NOTICE_SECONDS
-from helios.backend.projects import Session
+from helios.backend.projects import CLAUDE_HOME, Session
 from helios.backend.transcript import TranscriptRevision, transcript_revision
 
 
@@ -177,6 +177,7 @@ class LinuxProcActiveSessionProbe:
                 continue
             argv = [a for a in raw.split(b"\x00") if a]
             ids |= _session_ids_in([a.decode("utf-8", errors="replace") for a in argv])
+            ids |= _recorded_session_id(int(pid))
         return ids
 
 
@@ -191,7 +192,7 @@ class NativeActiveSessionProbe:
                 continue
             ident = child_registry.read_process_identity(pid)
             if ident and ident.uid == os.getuid() and ident.state != "Z":
-                ids |= _session_ids_in(host.argv(pid))
+                ids |= _session_ids_in(host.argv(pid)) | _recorded_session_id(pid)
         return ids
 
 
@@ -208,6 +209,17 @@ def _session_ids_in(argv: list[str]) -> set[str]:
         elif a.startswith("--resume=") or a.startswith("--session-id="):
             ids.add(a.split("=", 1)[1])
     return ids
+
+
+def _recorded_session_id(pid: int) -> set[str]:
+    """The chat Claude's own record names for a running ``claude``. Neither its
+    app nor a plain ``claude`` puts the id on the command line."""
+    try:
+        record = json.loads((CLAUDE_HOME / "sessions" / f"{pid}.json").read_bytes())
+    except (OSError, ValueError):
+        return set()
+    sid = record.get("sessionId") if isinstance(record, dict) else None
+    return {sid} if sid and isinstance(sid, str) else set()
 
 
 # Process-wide default probe — substitute via dependency injection for

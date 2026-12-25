@@ -16,6 +16,8 @@ import pytest
 from helios import desktop
 from helios.backend.process.env_scrub import scrubbed_child_env
 
+_the_real_trash = desktop.trash  # conftest.py puts another in its place
+
 
 def test_agents_do_not_inherit_the_libraries_the_app_carries(monkeypatch, tmp_path):
     bundle, own = str(tmp_path / "Helios"), str(tmp_path / "share")
@@ -131,3 +133,17 @@ def test_a_message_bus_that_never_answers_does_not_keep_helios_from_opening():
                  "DBUS_SESSION_BUS_ADDRESS": f"tcp:host=127.0.0.1,port={bus.getsockname()[1]}"})
     assert helios.stdout.split() == ["True", "None"], helios.stderr
     assert time.monotonic() - began >= 5, "it was turned away at once, so nothing was tested"
+
+
+@pytest.mark.skipif(desktop.MAC, reason="The trash there is the user's own, whatever HOME says")
+def test_the_trash_takes_files_and_folders_and_says_when_it_cannot(tmp_path):
+    pytest.importorskip("gi")
+    chat, folder = tmp_path / "chat.jsonl", tmp_path / "chat"
+    chat.write_text("{}")
+    folder.mkdir()
+    (folder / "output.txt").write_text("x")
+    for path in (chat, folder):
+        _the_real_trash(path)
+        assert not path.exists()
+    with pytest.raises(OSError):
+        _the_real_trash(chat)

@@ -8,7 +8,12 @@ text) and by whether a live process is bound. These tests pin that.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from helios.backend import session_state as ss
 from helios.backend.projects import Project, Session
@@ -155,3 +160,31 @@ def test_bad_envelopes_do_not_mask_the_last_valid_record(tmp_path):
     ])
     assert ss.status_for(_session(path), set()).state == ss.STATE_AWAITING
     assert ss.context_fill_for(_session(path)) == 0
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """The process id of a ``claude`` that got no arguments naming its chat."""
+    monkeypatch.setattr(ss, "CLAUDE_HOME", tmp_path)
+    (tmp_path / "sessions").mkdir()
+    if ss.host.NATIVE:  # macOS kills copies of its programs, so the tests play Claude
+        monkeypatch.setattr(ss.host, "pids", lambda: [os.getpid()])
+        monkeypatch.setattr(ss, "_is_claude", lambda _exe: True)
+        yield os.getpid()
+        return
+    program = shutil.copy(shutil.which("sleep"), tmp_path / "claude")
+    with subprocess.Popen([program, "60"]) as running:
+        yield running.pid
+        running.kill()
+
+
+@pytest.mark.parametrize("record, found", [
+    ('{"sessionId": "open-in-claude"}', {"open-in-claude"}),
+    ('{"sessionId": 7}', set()), ("[]", set()), ("{", set()), (None, set()),
+])
+def test_a_chat_open_in_claudes_own_app_counts_as_running(tmp_path, claude, record, found):
+    if record is not None:
+        (tmp_path / "sessions" / f"{claude}.json").write_text(record)
+    (tmp_path / "sessions" / "1.json").write_text('{"sessionId": "no-longer-open"}')
+    assert ss.DEFAULT_ACTIVE_PROBE.detect() >= found
+    assert not ss.DEFAULT_ACTIVE_PROBE.detect() & {"no-longer-open", 7}
