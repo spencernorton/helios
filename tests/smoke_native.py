@@ -657,19 +657,20 @@ def turns_translucent(window, _project, shoot):
 
 def has_the_systems_sidebar(window, _project, _shoot):
     """macOS draws the sidebar behind the session list (see dress() in mac.py). It
-    has to be exactly as wide, and go when the list goes."""
-    pane = window.system_split.splitView().arrangedSubviews()[1]
+    has to end where the list ends, and go when the list goes."""
+    item, side = window.system_split.splitViewItems()[0], window.system_split.splitView().arrangedSubviews()[0]
     paned = window.session_split
 
     def matches() -> bool:
-        x = paned.get_end_child().compute_bounds(window)[1].get_x()
-        return abs(pane.frame().origin.x - x) <= 1 and pane.frame().size.height == window.get_height()
+        x, box = paned.get_end_child().compute_bounds(window)[1].get_x(), side.frame()
+        # macOS 26 leaves a margin around it.
+        return not item.isCollapsed() and x - 12 <= box.origin.x + box.size.width <= x + 1
 
     yield from wait_for("The system's sidebar beside the list", matches)
     paned.set_position(paned.get_position() + 60)
     yield from wait_for("The system's sidebar after a drag", matches)
     window.activate_action("win.toggle-sessions", None)
-    yield from wait_for("No sidebar without a list", lambda: pane.frame().origin.x <= 1)
+    yield from wait_for("No sidebar without a list", item.isCollapsed)
     window.activate_action("win.toggle-sessions", None)
     yield from wait_for("The sidebar again", matches)
 
