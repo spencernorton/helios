@@ -819,7 +819,11 @@ def takes_clicks_and_keys(window, project, shoot):
     yield from page_has(f"`${{{field}.selectionStart}} ${{{field}.selectionEnd}}`", "0 5")
     press_keys(window, "seeds")
     yield from field_has("seeds")
-    yield 700  # macOS may offer "Seeds" in a bubble, which then gets the next click first
+    yield 700  # long enough for macOS to offer "Seeds" in a bubble. It would take the next click for itself
+    if MAC:
+        from AppKit import NSApp
+
+        assert not any("Correction" in w.className() and w.isVisible() for w in NSApp.windows()), "A correction is offered"
     shoot("typed")
 
     box = window._composer._textview

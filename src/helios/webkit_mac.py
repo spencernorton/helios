@@ -12,7 +12,6 @@ from AppKit import (
     NSApplication,
     NSBitmapImageFileTypePNG,
     NSBitmapImageRep,
-    NSEventMaskMouseMoved,
     NSEventTypeFlagsChanged,
     NSEventTypeKeyDown,
     NSEventTypeKeyUp,
@@ -34,7 +33,6 @@ from AppKit import (
 from Foundation import (
     NSURL,
     NSData,
-    NSDate,
     NSDefaultRunLoopMode,
     NSError,
     NSHTTPURLResponse,
@@ -43,6 +41,7 @@ from Foundation import (
     NSURLErrorCancelled,
     NSURLErrorDomain,
     NSURLRequest,
+    NSUserDefaults,
 )
 from gi.repository import GLib, GObject
 from WebKit import (
@@ -78,6 +77,11 @@ from helios.webkit import (  # noqa: F401  the panes use these names from the en
     network_error,
     network_error_quark,
 )
+
+# Not even offered: before macOS 27, the bubble with the offer takes the events of the
+# whole app for itself, and the next click or shortcut has no effect. Who wants it:
+# defaults write dev.norvi.Helios WebAutomaticSpellingCorrectionEnabled -bool true
+NSUserDefaults.standardUserDefaults().registerDefaults_({"WebAutomaticSpellingCorrectionEnabled": False})
 
 _WEB_SCHEMES = {"http", "https", "file", "about", "data", "blob"}
 _TALLEST_PICTURE = 16_000
@@ -127,28 +131,11 @@ def _for_a_page(event) -> bool:
 def _share_events() -> None:
     original = NSApplication.instanceMethodForSelector_(_NEXT_EVENT)
 
-    def movement_before(app, press):
-        """The pointer's last one, if it still waits behind the press. On macOS 26, the
-        bubble that corrects a word in a page takes the click that closes it and puts it
-        back in front. GTK would give that click to whatever the pointer was over before."""
-        def moved(dequeue):
-            return original(app, NSEventMaskMouseMoved, NSDate.distantPast(), NSDefaultRunLoopMode, dequeue)
-
-        last = None
-        while (waiting := moved(False)) is not None and waiting.timestamp() <= press.timestamp():
-            last = moved(True)
-        return last
-
     def next_event(app, mask, until, mode, dequeue):
         event = original(app, mask, until, mode, dequeue)
-        if event is None or not dequeue or not _shown or mode != NSDefaultRunLoopMode:
-            return event
-        if _for_a_page(event):
+        if event is not None and dequeue and _shown and mode == NSDefaultRunLoopMode and _for_a_page(event):
             app.sendEvent_(event)
             return None  # GTK asks again
-        if event.type() in _PRESSES and (movement := movement_before(app, event)) is not None:
-            app.postEvent_atStart_(event, True)
-            return movement
         return event
 
     objc.classAddMethods(NSApplication, [

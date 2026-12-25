@@ -26,7 +26,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 - **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
 - **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
-- **Mac: a click into the message box counts at once.** On macOS 26, the first one did nothing if the system was offering a correction in the page beside the chat.
+- **Mac: no click or shortcut gets lost after typing in a page.** On macOS 26 and earlier, a bubble that offered to correct a word took the next one for itself. Pages in Helios get no such offers now. The red line under a misspelled word stays.
 - **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.
 - Tables with five or more columns show all of their rows when their text wraps.
 - Mac: code is in a font with equal widths again.
