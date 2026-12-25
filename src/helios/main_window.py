@@ -3699,7 +3699,9 @@ class MainWindow(
         if MAC:
             from helios import mac
 
-            mac.stay_awake(bool(working_session_ids(self._driver_manager)))
+            # Not for one that waits for an answer, or only left a server running.
+            asking = {q[0] for q in self._question_queue} | {(self._question_active_key or (None,))[0]}
+            mac.stay_awake(any(drv.is_busy and drv not in asking for drv in self._driver_manager.drivers_for_shutdown()))
         now = time.monotonic()
         for drv in self._driver_manager.drivers_for_shutdown():
             self._check_quiet_turn(drv, now)
@@ -6815,7 +6817,8 @@ class MainWindow(
         if MAC:
             from helios import mac
 
-            mac.badge(len(pending) + bool(self._question_active_key))
+            shown = getattr((self._question_active_key or (None,))[0], "session_id", "")  # out of the queue
+            mac.badge(len(pending | {shown} - {""}))
         # Withdraw 'needs your answer' notifications for sessions whose question
         # has since left the queue (answered / resolved / now visible), so the
         # notification never outlives the question it announced.

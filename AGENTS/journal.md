@@ -4,9 +4,10 @@
 
 - Put a real, empty macOS window behind the GTK one: a split view with a sidebar item. Its blur is the system's by construction, for every version and setting, and no longer a glass of ours under a tint. Measured beside a sidebar made only from Apple's parts, at the same place and size, no colour differs by more than 2 of 255: dark, light and unfocused.
 - Say in the program that it was built for macOS 27 (`packaging/helios.spec`). PyInstaller's program says 15, and for such a program macOS keeps the look of that time: another sidebar, other menus and dialogs.
-- Turn the spinner beside the message box in twelve steps a second. GTK's redraws at the display's rate, 120 times a second on many Macs, and ignores the style sheet. It was a third of the work at the start of an answer.
+- Turn the spinner beside the message box in twelve steps a second. GTK's redraws at the display's rate, 120 times a second on many Macs. It was a third of the work at the start of an answer.
 - Lay a streaming answer out once a second while the window is covered, and at once when it shows again. macOS tells which windows are covered. An answer of 3,900 characters in eight seconds took 17 % of a core before, visible or not, and takes 13 % visible and 7 % covered now. What is left is mostly the layout of the growing text.
-- Keep the Mac awake while an agent works. When it fell asleep, the agent stopped.
+- Keep the Mac awake while an agent works. When it fell asleep, the agent stopped. A chat that waits for an answer does not count, nor one that only left a server running.
+- Never run foreign code as Helios. The Mac app takes `-ISc CODE` and `-m MODULE` like Python, and macOS gives what the user allowed Helios to whatever runs that way, if somebody opens the app with it. `own_code.py` refuses that. Helios's own modules still run, and so does code from a shell, with the shell's permissions.
 - Show on the Dock icon how many chats wait for an answer, as Mail does with new messages.
 - Set the limit for open files on a Mac. An app from the Dock gets 256. Started from a shell that allows a million, the terminal pane crashed as it opened: VTE reserves room on the stack for each file that could be open.
 

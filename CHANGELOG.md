@@ -13,7 +13,8 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 - **Less work while an agent writes.** For a long answer Helios needs a quarter less CPU on a Mac, and 60 % less while nobody can see the window, for example behind a full-screen app. The spinner beside the message box alone redrew 120 times a second.
 - A Mac app opened from the Dock may keep 10,240 files open instead of 256, which many agents at once could use up.
 - On a Mac, the icon in the Dock shows how many chats wait for your answer.
-- **A Mac stays awake while an agent works,** and may sleep again when all are done. Closing the lid still puts it to sleep.
+- **A Mac stays awake while an agent works,** and may sleep when all are done or wait for your answer. Closing the lid still puts it to sleep.
+- The Mac app no longer runs other programs' code with the permissions you gave Helios.
 - **The same icons everywhere.** macOS and Windows now show the icons that Helios has on Ubuntu.
 - **Long chats open at once.** Helios reads a chat from its end. A chat of 950 MB opens in 0.2 seconds instead of 3, and the window no longer stands still meanwhile.
 - Resizing a window with a long chat is about twice as smooth. A chat opens with its last 24 turns; *Load earlier* brings the ones before.

@@ -434,11 +434,8 @@ class WindowWorkspaceMixin:
             self._sync_motion_state()
 
     def set_covered(self, covered: bool) -> None:
-        """Whether nobody can see the window. Only the Mac says so."""
-        if self._destroyed:
-            return
-        (self.add_css_class if covered else self.remove_css_class)("covered")
-        self._transcript.set_covered(covered)
+        """Whether other windows hide this one. Only the Mac says so."""
+        self._covered = covered
         self._sync_motion_state()
 
     def _sync_motion_state(self) -> None:
@@ -450,7 +447,11 @@ class WindowWorkspaceMixin:
         desktop_idle = bool(monitor.idle_blanked) if monitor is not None else False
         mapped = bool(self.get_mapped())
         active = bool(self.is_active())
-        pause_anim = desktop_idle or not mapped or not active or self.has_css_class("covered")
+        unseen = desktop_idle or not mapped or getattr(self, "_covered", False)
+        (self.add_css_class if unseen else self.remove_css_class)("covered")
+        if (transcript := getattr(self, "_transcript", None)) is not None:
+            transcript.set_covered(unseen)
+        pause_anim = unseen or not active
         has_paused = self.has_css_class("animations-paused")
         if pause_anim and not has_paused:
             self.add_css_class("animations-paused")
