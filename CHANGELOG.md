@@ -9,6 +9,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Changed
 
+- **Deleted chats go to the trash.** Helios used to erase their files at once, and with them the history that Claude's own app shows. Now you can put them back.
 - **The Mac app has the system's own sidebar.** macOS itself draws what lies behind the session list, so its blur is that of Finder or Notes: in every version of macOS, in light and dark, and flat when another window is in front. *Settings → Appearance* can make the conversation see-through as well.
 - **Less work while an agent writes.** For a long answer Helios needs a quarter less CPU on a Mac, and 60 % less while nobody can see the window, for example behind a full-screen app. The spinner beside the message box alone redrew 120 times a second.
 - **An open window rests when nothing in it moves.** A dot that was not even shown had Helios draw its window at the full rate of the display while you worked in it, 120 times a second on many Macs. That is gone on every system.
@@ -25,6 +26,7 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 
 ### Fixed
 
+- **Chats of Claude's app are safe.** Helios did not see that one was open there, so it could delete or archive it. It also archived chats after four days, and that app then showed them without their history. Helios no longer moves chats from Claude's app by itself.
 - **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
 - **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
 - **Mac: no click or shortcut gets lost after typing in a page.** On macOS 26 and earlier, a bubble that offered to correct a word took the next one for itself. Pages in Helios get no such offers now. The red line under a misspelled word stays.

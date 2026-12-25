@@ -69,7 +69,7 @@ def _no_archive(_s):
 # ── purge_removed_sessions (GTK-free) ────────────────────────────────────────
 
 
-def test_a_rewritten_deleted_transcript_is_hidden_and_unlinked(tmp_path):
+def test_a_rewritten_deleted_transcript_is_hidden_and_trashed(tmp_path, own_trash):
     project = _project(tmp_path)
     ghost = _session(project, "doomed", EXIT_TRAILER)
     aux = ghost.path.with_suffix("")
@@ -82,6 +82,7 @@ def test_a_rewritten_deleted_transcript_is_hidden_and_unlinked(tmp_path):
 
     assert [s.session_id for s in out] == ["kept"]
     assert not ghost.path.exists() and not aux.exists()
+    assert sorted(p.name for p in own_trash.iterdir()) == ["doomed", "doomed.jsonl"]
     assert kept.path.exists()
 
 
@@ -211,3 +212,37 @@ def test_the_recheck_clears_the_rewrite_without_another_reload(tmp_path, sidebar
 
     assert not (d / "doomed.jsonl").exists()
     assert _listed(sidebar) == {"kept"}
+
+
+def test_a_chat_put_back_from_the_trash_stays(tmp_path, sidebar, own_trash):
+    d = _seed(tmp_path)
+    sidebar.reload(rescan_pool=False)
+    sidebar._on_delete_response(None, "delete", [_doomed(sidebar)])
+    sidebar._recheck_removed_sessions()
+
+    (own_trash / "doomed.jsonl").rename(d / "doomed.jsonl")
+    sidebar.reload(rescan_pool=False)
+
+    assert _listed(sidebar) == {"kept", "doomed"}
+
+
+def test_a_chat_the_trash_refuses_is_kept_and_said(tmp_path, sidebar, monkeypatch):
+    from gi.repository import Adw, Gtk
+
+    d = _seed(tmp_path)
+    (d / "doomed").mkdir()
+    sidebar.reload(rescan_pool=False)
+    shown = []
+    monkeypatch.setattr(Adw.AlertDialog, "present", lambda dlg, _root: shown.append(dlg))
+
+    def refuse(_path):
+        raise OSError("no trash here")
+
+    monkeypatch.setattr(P.desktop, "trash", refuse)
+    monkeypatch.setattr(sidebar, "get_root", lambda: Gtk.Box())
+    sidebar._on_delete_response(None, "delete", [_doomed(sidebar)])
+
+    assert (d / "doomed.jsonl").exists() and (d / "doomed").is_dir()
+    assert _listed(sidebar) == {"kept", "doomed"}
+    assert [dlg.get_heading() for dlg in shown] == ["Could not delete 1 session"]
+    assert "no trash here" in shown[0].get_body()

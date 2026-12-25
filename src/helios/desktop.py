@@ -124,6 +124,16 @@ def direct(argv: list[str]) -> list[str]:
     return argv
 
 
+def trash(path: str | os.PathLike[str]) -> None:
+    """Move a file or a folder to the desktop's trash, or raise OSError and leave it."""
+    from gi.repository import Gio, GLib
+
+    try:
+        Gio.File.new_for_path(os.fspath(path)).trash(None)
+    except GLib.Error as exc:
+        raise OSError(exc.message) from exc
+
+
 def on_network(path: str) -> bool:
     """Whether even looking at this path could leave the computer.
 

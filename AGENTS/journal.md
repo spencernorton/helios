@@ -5,6 +5,14 @@
 - Replace the eight endless CSS animations with one timer, twelve steps a second (`widgets/_pulse.py`). GTK works on an endless animation at the full rate of the display, and `steps()` only changes its picture less often. On a Mac with a 120 Hz display one pulsing dot took 6.1 % of a core and three took 8.1 %. Now they take 2.0 % and 2.4 %, and a running turn with dot, activity line and spinner 3.0 % instead of 8.7 %. The rest is the price of handing twelve pictures a second to the graphics chip.
 - Fade the opacity only. The glow around a dot used to grow as the dot faded; it holds still now. `rest_while_hidden` is gone again, because the timer leaves alone what is not mapped, and a test forbids endless CSS animations.
 
+## 2026-12-25 — Make deleting a chat recoverable
+
+- Move a deleted chat to the trash. Helios unlinked its transcript and its folder. They are the only copy, and Claude's own app uses the same ones, so *Select all* and *Delete* erased the history of every chat in both apps.
+- See the chats that are open in Claude's app. Helios refuses to delete or archive a chat that another process runs, but it looked for the id on the command line, and the app starts `claude` with `--args-from-env`. A plain `claude` in a terminal has no id there either. Claude keeps `sessions/<pid>.json` for each process, so Helios reads the id from that too.
+- Leave the chats of Claude's app where they are. The archiving after four days and the clean-up of old throwaway projects moved them too, and that app then listed them without their history. Its transcripts say `claude-desktop` in their first `entrypoint`.
+- Forget what was removed three seconds later, when the stopped agent has certainly exited. Until Helios closed, it removed a chat again that someone had put back.
+- Keep a chat that the trash refuses, and say so. Some network and system drives have no trash.
+
 ## 2026-12-24 — Let macOS draw its own sidebar
 
 - Put a real, empty macOS window behind the GTK one: a split view with a sidebar item. Its blur is the system's by construction, for every version and setting, and no longer a glass of ours under a tint. Measured beside a sidebar made only from Apple's parts, at the same place and size, no colour differs by more than 2 of 255: dark, light and unfocused.

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from helios.backend import projects, session_providers, work_store
+from helios.backend import projects, session_origin, session_providers, work_store
 from helios.backend.projects import Session
 from helios.backend.session_state import discover_active_session_ids
 from helios.log import get_logger
@@ -135,6 +135,8 @@ def archive_old_sessions(
             report.skipped_live += sum(1 for s in group if s.session_id in live_ids)
             continue
         if max(s.mtime for s in group) >= cutoff:
+            continue
+        if any(session_origin.is_claude_app_transcript(s.path) for s in group):
             continue
         archivable = [s for s in group if s.session_id not in non_exclusive]
         if not archivable:
