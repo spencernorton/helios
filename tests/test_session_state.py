@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -164,18 +162,19 @@ def test_bad_envelopes_do_not_mask_the_last_valid_record(tmp_path):
 
 @pytest.fixture
 def claude(tmp_path, monkeypatch):
-    """The process id of a ``claude`` that got no arguments naming its chat."""
-    monkeypatch.setattr(ss, "CLAUDE_HOME", tmp_path)
+    """This process, taken for a ``claude`` that got no arguments naming its chat."""
     (tmp_path / "sessions").mkdir()
-    if ss.host.NATIVE:  # macOS kills copies of its programs, so the tests play Claude
+    monkeypatch.setattr(ss, "CLAUDE_HOME", tmp_path)
+    monkeypatch.setattr(ss, "_is_claude", lambda _exe: True)
+    if ss.host.NATIVE:
         monkeypatch.setattr(ss.host, "pids", lambda: [os.getpid()])
-        monkeypatch.setattr(ss, "_is_claude", lambda _exe: True)
         yield os.getpid()
         return
-    program = shutil.copy(shutil.which("sleep"), tmp_path / "claude")
-    with subprocess.Popen([program, "60"]) as running:
-        yield running.pid
-        running.kill()
+    name = Path("/proc/self/comm")
+    before = name.read_text().strip()
+    name.write_text("claude")
+    yield os.getpid()
+    name.write_text(before)
 
 
 @pytest.mark.parametrize("record, found", [
