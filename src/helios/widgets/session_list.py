@@ -1101,8 +1101,13 @@ class SessionList(Gtk.Box):
         for sid, row in self._rows_by_id.items():
             if row.provider_resolution is not None or sid not in prior_providers:
                 prior_providers[sid] = row.provider_resolution
-        while (row := self._listbox.get_first_child()) is not None:
-            self._listbox.remove(row)
+        # Only unchanged rows can keep their GTK subtree. Use the displayed
+        # identity, never the Work's additional lookup aliases.
+        reusable = {}
+        if preserve_selection and not self._select_mode:
+            for row in self._rows_by_id.values():
+                if not row._removing and not getattr(row.session, "pending", False):
+                    reusable[row._render_key] = row
 
         # Discovery supersedes a pending row the moment its transcript
         # exists; hand the pending title (the first message, captured at
@@ -1134,12 +1139,15 @@ class SessionList(Gtk.Box):
         self._coalesced_by_rep_id = coalesced_meta
 
         if not sessions:
+            while (row := self._listbox.get_first_child()) is not None:
+                self._listbox.remove(row)
             self._rows_by_id.clear()
             self._subtitle.set_label("no sessions")
             self._scroller.set_child(self._empty)
             return
 
-        self._scroller.set_child(self._listbox)
+        if self._listbox.get_parent() is None:
+            self._scroller.set_child(self._listbox)
 
         # Reuse the last status while the worker reads fresh evidence. Leave
         # an unknown response time at zero so sorting uses the current mtime.
@@ -1183,6 +1191,7 @@ class SessionList(Gtk.Box):
         # via TitleGenerator filling in cache misses in the background.
         self._rows_by_id.clear()
         # The host chip is redundant when the filter already pins that host.
+        ordered = []
         show_host_chips = not self._filter.startswith("host:")
         for s in sessions:
             cached = self._title_store.get(s.session_id)
@@ -1190,18 +1199,28 @@ class SessionList(Gtk.Box):
                 s.title = cached
                 s.first_message_loaded = True
             cinfo = coalesced_meta.get(s.session_id)
-            row = _SessionRow(
-                s,
-                statuses[s.session_id],
-                on_delete=self._row_delete_one,
-                on_archive=self._row_archive_one,
-                on_confirm_changed=self._on_row_confirm_changed,
-                on_stop=lambda sess: self.emit("session-stop-requested", sess.session_id),
-                show_host_chip=show_host_chips,
-                provider=prior_providers.get(s.session_id),
-                continuity_model_count=(cinfo.model_count if cinfo is not None else 0),
-                continuity_tooltip=(cinfo.tooltip if cinfo is not None else ""),
-            )
+            count = cinfo.model_count if cinfo else 0
+            tooltip = cinfo.tooltip if cinfo else ""
+            key = (s.session_id, s.path, s.mtime, s.size, s.project.cwd, s.project.origin,
+                   s.project.read_only, getattr(s, "pending", False), show_host_chips,
+                   count, tooltip)
+            row = reusable.pop(key, None)
+            status = statuses[s.session_id]
+            if row is None:
+                row = _SessionRow(
+                    s, status,
+                    on_delete=self._row_delete_one,
+                    on_archive=self._row_archive_one,
+                    on_confirm_changed=self._on_row_confirm_changed,
+                    on_stop=lambda sess: self.emit("session-stop-requested", sess.session_id),
+                    show_host_chip=show_host_chips,
+                    provider=prior_providers.get(s.session_id),
+                    continuity_model_count=count,
+                    continuity_tooltip=tooltip,
+                )
+                row._render_key = key
+            else:
+                row.rebind(s, status)
             live = self._live_activity.get(s.session_id)
             if not live and cinfo is not None:
                 for msid in cinfo.member_session_ids:
@@ -1210,15 +1229,28 @@ class SessionList(Gtk.Box):
                         break
             if statuses[s.session_id].external:
                 live = statuses[s.session_id].external.caption(compact=True)
-            if live:
-                row.set_live_activity(live)
+            row.set_live_activity(live or "")  # a row that is used again may still say something
             self._rows_by_id[s.session_id] = row
             if cinfo is not None:
                 for msid in cinfo.member_session_ids:
                     self._rows_by_id.setdefault(msid, row)
-            self._listbox.append(row)
+            ordered.append(row)
             if s.session_id == self._confirming_id:
                 row.reveal_confirm(animate=False)
+
+        retained = set(ordered)
+        child = self._listbox.get_first_child()
+        while child is not None:
+            following = child.get_next_sibling()
+            if child not in retained:
+                self._listbox.remove(child)
+            child = following
+        for index, row in enumerate(ordered):
+            if self._listbox.get_row_at_index(index) == row:
+                continue
+            if row.get_parent() == self._listbox:
+                self._listbox.remove(row)
+            self._listbox.insert(row, index)
 
         # Resolve the chips (and statuses) now rather than up to
         # _STATUS_REFRESH_MS later. Queued as an idle so it lands after
@@ -1306,7 +1338,11 @@ class SessionList(Gtk.Box):
         Runs on a BACKGROUND THREAD: pooled sessions usually live on a
         network mount where each open can take a second or more. Row label
         updates are marshalled back to the main thread via idle_add."""
-        pending = [s for s in sessions if not self._title_store.get(s.session_id)]
+        for s in sessions:  # opening a chat at the start reads its title before the row can show it
+            row = self._rows_by_id.get(s.session_id)
+            if row is not None and s.first_message_loaded and row._title.get_label() != row.session.display_title:
+                row.refresh_title()
+        pending = [s for s in sessions if not s.first_message_loaded and not self._title_store.get(s.session_id)]
         if not pending:
             return
         gen = self._reload_gen
@@ -1446,6 +1482,7 @@ class SessionList(Gtk.Box):
                             if owner.known and owner.provider == view.provider:
                                 status = SessionStatus(STATE_WORKING, status.last_response_at, view)
                     updates[sid] = status
+                session_providers.save_evidence()
             except Exception as exc:
                 _log.warning("Session status refresh failed: %s", exc)
             GLib.idle_add(self._apply_status_updates, gen, updates, providers, external)
@@ -2318,6 +2355,20 @@ class _SessionRow(Gtk.ListBoxRow):
         title_store().set(self.session.session_id, new_title)
         self.session.title = new_title
         self.refresh_title()
+
+    def rebind(self, session: Session, status: SessionStatus) -> None:
+        """Reuse presentation only. Callbacks and provider checks use the fresh session."""
+        if not session.title and self.session.first_message_loaded:
+            session.title = self.session.title
+            session.first_message_loaded = True
+        self.session = session
+        if self._title.get_label() != session.display_title:
+            self.refresh_title()
+        self.set_pending_question(False)
+        if self.status.state == status.state and self.status.external == status.external:
+            self.update_age(status)
+        else:
+            self.update_status(status)
 
     def refresh_title(self) -> None:
         self._title.set_label(self.session.display_title)

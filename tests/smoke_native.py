@@ -655,6 +655,43 @@ def turns_translucent(window, _project, shoot):
     apply_glass(window, False)
 
 
+def draws_every_part(window, _project, _shoot):
+    """macOS shows a GTK window as tiles. Each must show its own part of the
+    picture (see _set_opaque_region in mac.py), at every size the system gives."""
+    from helios import mac
+    from helios.app import apply_glass
+
+    ns = mac.handle(window)
+    room = ns.screen().visibleFrame()  # macOS shrinks what does not fit
+
+    def check(after: str) -> None:
+        layer = ns.contentView().layer()
+        size, drawn = layer.bounds().size, 0
+        for tile in layer.sublayers():
+            place, shown = tile.frame(), tile.contentsRect().origin
+            left, low = place.origin.x / size.width, place.origin.y / size.height
+            if tile.affineTransform()[3] < 0:  # OpenGL draws upside down, Cairo does not
+                low = 1 - low - place.size.height / size.height
+            assert abs(shown.x - left) + abs(shown.y - low) < 1e-6, f"{after}: the tile at {place} shows {shown}"
+            drawn += place.size.width * place.size.height
+        assert drawn >= size.width * size.height, f"{after}: some of the window is not drawn"
+
+    for glass in (False, True):
+        apply_glass(window, glass)
+        for share in (0.7, 0.95):
+            wanted = round(room.size.width * share), round(room.size.height * share)
+            ns.setFrame_display_((room.origin, wanted), True)
+            yield 500
+            taken = window.get_width(), window.get_height()
+            assert taken == wanted, f"macOS made the window {wanted}, and it went to {taken}"
+            check(f"{wanted}")
+        for action in ("win.toggle-context", "win.toggle-context", "win.toggle-sessions", "win.toggle-sessions"):
+            window.activate_action(action, None)
+            yield 500
+            check(action)
+    apply_glass(window, False)
+
+
 def runs_a_shell(window, _project, shoot):
     from gi.repository import Vte
 
@@ -835,7 +872,7 @@ def signs_in_from_a_terminal(window, project, shoot):
 
 CHECKS = [shows_a_session, runs_an_agent, stops_an_agent, keeps_a_draft, starts_agents_clean, shows_a_page,
           lets_agents_use_the_page, previews_html_in_a_reply, says_what_it_is]
-CHECKS += [turns_translucent, runs_a_shell, fills_the_menu_bar] if MAC else []
+CHECKS += [turns_translucent, draws_every_part, runs_a_shell, fills_the_menu_bar] if MAC else []
 ON_SCREEN = [takes_clicks_and_keys, notifies, picks_a_folder, signs_in_from_a_terminal,
              says_when_a_new_version_is_out]
 

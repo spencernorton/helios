@@ -66,3 +66,21 @@ def test_search_imports_without_pygobject():
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
     subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_search_includes_tail_beyond_old_cap_and_skips_giant_records(tmp_path, monkeypatch):
+    path = tmp_path / "long.jsonl"
+    first = json.dumps({"type": "user", "message": {"content": "first question"}})
+    last = json.dumps({"type": "assistant", "message": {"content": "latest answer"}})
+    monkeypatch.setattr(search, "_MAX_RECORD_BYTES", 96)
+    path.write_text(first + "\n" + ("x" * 97) + last + "\n" + ("{}\n" * 100) + last)
+    assert search._first_hit_in_file(path, "latest", want_title=True) == ("latest answer", "first question")
+    path.write_text(("x" * 97) + last + "\n")
+    assert search._first_hit_in_file(path, "latest") == ("", "")
+
+
+def test_cancel_superseded_search_inside_long_session(tmp_path):
+    path = tmp_path / "long.jsonl"
+    path.write_text("{}\n" * 30 + json.dumps({"type": "user", "message": {"content": "needle"}}))
+    polls = iter([False] * 5 + [True])
+    assert search._first_hit_in_file(path, "needle", should_cancel=lambda: next(polls)) == ("", "")

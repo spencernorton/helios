@@ -1123,6 +1123,7 @@ def _files_changed_label(tool_uses: list[ToolUse]) -> Gtk.Widget | None:
         text += f" +{len(paths) - 6}"
     label = Gtk.Label(label=text, xalign=0)
     label.set_wrap(True)
+    label.set_wrap_mode(2)
     label.add_css_class("caption")
     label.add_css_class("dim-label")
     label.add_css_class("helios-files-changed")

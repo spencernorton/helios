@@ -130,7 +130,11 @@ jobs:
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           # GitHub's Windows 11 machine starts with the first-use questions of Windows over
-          # everything, and with a window that offers to update Linux.
+          # everything, and with a window that offers to update Linux. That one comes back
+          # and takes the clicks and keys of a check, so Windows starts a program that does
+          # nothing in its place.
+          New-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe' -Force |
+            New-ItemProperty -Name Debugger -Value systray.exe | Out-Null
           Get-Process WWAHost, WebExperienceHostApp, UserOOBEBroker, CloudExperienceHostBroker,
             StartMenuExperienceHost, SearchHost, wsl -ErrorAction Ignore |
             Stop-Process -Force

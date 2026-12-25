@@ -1,0 +1,11 @@
+[Icon Theme]
+Name=HeliosYaru
+Comment=The symbols Ubuntu shows, for desktops that have no icon theme
+Inherits=Adwaita
+Directories=symbolic
+
+[symbolic]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable

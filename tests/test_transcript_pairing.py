@@ -21,7 +21,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from helios.backend.projects import Project, Session  # noqa: E402
-from helios.backend.transcript import ToolResult, ToolUse, Turn  # noqa: E402
+from helios.backend.transcript import ToolResult, ToolUse, Turn, iter_transcript, read_last_turns  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble  # noqa: E402
 from helios.widgets.transcript_view import TranscriptView  # noqa: E402
 
@@ -209,7 +209,7 @@ def test_load_earlier_pairs_within_its_own_batch(tmp_path) -> None:
     # Already on screen: a NEWER call carrying the same id, still unresolved.
     view.append_turn(_call_turn("dup"))
     view._session = session
-    view._history_start_index = 3
+    view._history_start_byte = session.path.stat().st_size
     view._on_load_earlier()
 
     bubbles = _bubbles(view)
@@ -260,7 +260,7 @@ def test_a_batch_cut_never_splits_a_call_from_its_results(tmp_path) -> None:
     for i in range(6):
         records += [call(i), result(i)]
     session = _session(tmp_path, *records)  # 12 turns: c0 r0 c1 r1 ... c5 r5
-    turns = list(tv.iter_transcript(session.path))
+    turns = list(iter_transcript(session.path))
     # A cut at index 3 lands on r1; the aligned cut is c1 at index 2.
     assert tv._aligned_start(turns, 3) == 2
     assert tv._aligned_start(turns, 2) == 2
@@ -268,18 +268,20 @@ def test_a_batch_cut_never_splits_a_call_from_its_results(tmp_path) -> None:
 
     view = TranscriptView()
     view._session = session
-    # Tail starts on r4 (index 9) — a split — then one Load-earlier batch of 3
-    # would start on r2 (index 5): another split. Both must self-align.
-    view._history_start_index = tv._aligned_start(turns, 9)
-    assert view._history_start_index == 8
-    for turn in turns[view._history_start_index:]:
+    # The last 3 turns start on r4 — a split — then one Load-earlier batch of 3
+    # would start on r2: another split. Both must self-align.
+    tail = read_last_turns(session.path, 3)
+    assert len(tail.turns) == 4
+    view._history_start_byte = tail.start
+    for turn in tail.turns:
         view._append_turn_bubble(turn)
     tv.OLDER_TURN_BATCH, saved = 3, tv.OLDER_TURN_BATCH
     try:
-        while view._history_start_index > 0:
+        while view._history_start_byte > 0:
             view._on_load_earlier()
     finally:
         tv.OLDER_TURN_BATCH = saved
+    assert len(_bubbles(view)) == 6, "every call is there once, with its result"
 
     standalone = [
         b

@@ -142,8 +142,14 @@ def test_a_rebuild_carries_the_last_resolution_forward(sidebar, tmp_path) -> Non
     sidebar._render(preserve_selection=True)
 
     rebuilt = sidebar._rows_by_id["codexrow"]
-    assert rebuilt is not row
+    assert rebuilt is row
     assert rebuilt._provider_lbl.get_label() == "GPT"
+    # A changed transcript has to rebuild, and still preserves the paint hint.
+    sidebar._local_sessions[0].size += 1
+    sidebar._render(preserve_selection=True)
+    fresh = sidebar._rows_by_id["codexrow"]
+    assert fresh is not row
+    assert fresh._provider_lbl.get_label() == "GPT"
 
 
 def test_render_kicks_a_tick_without_waiting_for_the_timer(sidebar, tmp_path) -> None:
@@ -308,3 +314,28 @@ def test_pool_row_exposed_after_same_generation_resolves_without_restatting_prio
         assert seen[2] == ["localrow"]
     finally:
         SL.session_providers.resolve_provider = real
+
+
+def test_sidebar_keeps_unchanged_rows_through_sort_and_removal(sidebar, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(sidebar._title_gen, "request", lambda *_: None)
+    a = _session(tmp_path, "first", "helios-codex")
+    b = _session(tmp_path, "second", "helios-codex")
+    sidebar._local_sessions = [a, b]
+    sidebar._render(preserve_selection=False)
+    row = sidebar._rows_by_id["first"]
+    sidebar._listbox.select_row(row)
+    newer = replace(a, title="renamed", first_message_loaded=True)
+    sidebar._local_sessions = [newer, replace(b, mtime=a.mtime - 1000)]
+    sidebar._render(preserve_selection=True)
+    assert sidebar._listbox.get_row_at_index(0) is row
+    assert sidebar._listbox.get_selected_row() is row
+    assert row.session is newer and row._title.get_label() == "renamed"
+    sidebar._local_sessions = [newer]
+    sidebar._render(preserve_selection=True)
+    assert sidebar._listbox.get_row_at_index(0) is row
+    assert sidebar._listbox.get_row_at_index(1) is None
+    sidebar._local_sessions = []
+    sidebar._render(preserve_selection=True)
+    assert row.get_parent() is None

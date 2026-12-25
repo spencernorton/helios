@@ -5,6 +5,13 @@ Source: https://github.com/spencernorton/helios
 Files: *
 Copyright: 2026 Spencer Norton
 License: MIT
+
+Files: src/helios/resources/icons/HeliosYaru/symbolic/*
+Copyright: 2018 Sam Hewitt and the Yaru contributors
+License: CC-BY-SA-4.0
+Comment: Part of https://github.com/ubuntu/yaru. Only spaces between numbers were added.
+
+License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal
  in the Software without restriction, including without limitation the rights

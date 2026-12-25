@@ -16,8 +16,8 @@ import sys
 MAC = sys.platform == "darwin"
 WINDOWS = sys.platform == "win32"
 
-#: Ubuntu's icon theme draws this name as a globe. Elsewhere Helios brings its own.
-GLOBE_ICON = "globe-symbolic" if MAC or WINDOWS else "network-workgroup-symbolic"
+#: Ubuntu's icon theme draws this name as a globe, and so does Helios's copy of it.
+GLOBE_ICON = "network-workgroup-symbolic"
 
 #: Pango's own "Sans" is an older font on a Mac and on Windows. helios.css has the font
 #: for code on Windows once more.

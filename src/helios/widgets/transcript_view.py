@@ -15,16 +15,19 @@ from helios.backend.composite_transcript import (
     HandoffBoundary,
 )
 from helios.backend.projects import Session
-from helios.backend.transcript import Turn, iter_transcript, read_transcript_since
+from helios.backend.transcript import Turn, is_only_results, read_last_turns, read_transcript_since
 from helios.widgets._signals import weak_callback  # noqa: E402
 from helios.widgets._motion import FAST_MS  # noqa: E402
 from helios.widgets.message_bubble import MessageBubble, StreamingBubble  # noqa: E402
 from helios.widgets.notices import TurnError  # noqa: E402
 from helios.widgets.precaution_card import PrecautionCard  # noqa: E402
+from helios.widgets.transcript_rows import AnchoredScroller, TranscriptRows
 from helios.widgets import smooth_scroll  # noqa: E402
 
 
-INITIAL_TURN_LIMIT = 150
+# Three eight-item frames before revealing the recent conversation. Older
+# turns remain pageable and the follow cursor still tracks the complete read.
+INITIAL_TURN_LIMIT = 24
 OLDER_TURN_BATCH = 75
 
 
@@ -40,7 +43,7 @@ def _aligned_start(turns, start: int) -> int:
     """
     while 0 < start < len(turns):
         turn = turns[start]
-        if isinstance(turn, Turn) and turn.role == "tool" and turn.tool_results and not turn.tool_uses:
+        if isinstance(turn, Turn) and is_only_results(turn):
             start -= 1
             continue
         break
@@ -67,7 +70,7 @@ class TranscriptView(Gtk.Box):
         # nothing" — and the natural response, clicking again, used to restart
         # the render. Overlay a spinner so the wait is legible instead.
         self._loading_overlay = Gtk.Overlay()
-        self._loading_overlay.set_child(self._scroller)
+        self._loading_overlay.set_child(AnchoredScroller(self._scroller))
         self._spinner = Gtk.Spinner()
         self._spinner.set_size_request(32, 32)
         self._spinner.set_halign(Gtk.Align.CENTER)
@@ -94,7 +97,7 @@ class TranscriptView(Gtk.Box):
         self._clamp.set_maximum_size(900)
         self._clamp.set_tightening_threshold(700)
 
-        self._list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self._list = TranscriptRows(self._scroller.get_vadjustment())
         self._list.add_css_class("helios-transcript-list")
         self._list.set_margin_top(16)
         self._list.set_margin_bottom(48)
@@ -133,6 +136,7 @@ class TranscriptView(Gtk.Box):
         # line rendered. Always set by the same read that produced the turns.
         self._follow_offset = 0
         self._history_start_index = 0
+        self._history_start_byte = 0
         self._load_earlier_row: Gtk.Widget | None = None
         self._streaming_bubble: StreamingBubble | None = None
         # Queued messages (typed mid-turn, awaiting auto-send), qid -> row.
@@ -188,6 +192,7 @@ class TranscriptView(Gtk.Box):
         if self._destroyed:
             return
         self._destroyed = True
+        self._list.shutdown()
         self._render_token += 1  # invalidates render + landing idle chains
         self._landing_remaining = 0
         smooth_scroll.cancel(self._scroller)
@@ -723,6 +728,8 @@ class TranscriptView(Gtk.Box):
             smooth_scroll.cancel(self._scroller)
         dist_from_bottom = adj.get_upper() - adj.get_page_size() - adj.get_value()
         self._set_pinned(dist_from_bottom <= self.SCROLL_PIN_SLACK)
+        if not self._pinned_to_bottom:
+            self._list.finish_resize()
 
     def _on_vadj_changed(self, adj) -> None:
         """Content size changed. If pinned, scroll to the new bottom."""
@@ -735,10 +742,13 @@ class TranscriptView(Gtk.Box):
         # batch lands.
         if self._bulk_loading:
             return
-        if not self._pinned_to_bottom:
-            return
-        # Defer one tick so any in-progress layout settles before we read upper.
-        self._queue_idle(self._follow_end, adj)
+        anchor = self._list.take_anchor()
+        if self._pinned_to_bottom:
+            # The viewport has committed its new bounds. Follow before this
+            # frame paints, otherwise a width change flashes an earlier turn.
+            self._follow_end(adj)
+        elif anchor is not None and not smooth_scroll.is_gliding(self._scroller):
+            self._set_scroll_value(adj, anchor)
 
     def _follow_end(self, adj) -> bool:
         """Sticky-bottom follow, unless a glide owns the view.
@@ -758,15 +768,18 @@ class TranscriptView(Gtk.Box):
         if self._destroyed:
             return False
         smooth_scroll.cancel(self._scroller)
+        self._set_scroll_value(adj, adj.get_upper() - adj.get_page_size())
+        return False
+
+    def _set_scroll_value(self, adj, value) -> None:
         # Suppress the value-changed handler while we programmatically move
         # the scrollbar — otherwise our own move would trigger the pin logic
         # before layout is complete and could flicker.
         adj.handler_block(self._vadj_value_handler)
         try:
-            adj.set_value(adj.get_upper() - adj.get_page_size())
+            adj.set_value(value)
         finally:
             adj.handler_unblock(self._vadj_value_handler)
-        return False
 
     def _on_jump_to_bottom(self, _btn: Gtk.Button) -> None:
         if self._destroyed:
@@ -1019,6 +1032,7 @@ class TranscriptView(Gtk.Box):
         self._rendered_turns = 0
         self._follow_offset = 0
         self._history_start_index = 0
+        self._history_start_byte = 0
         self._load_earlier_row = None
         self._cancel_pending_stream_flush()
         self._clear_streaming_bubble()
@@ -1101,6 +1115,7 @@ class TranscriptView(Gtk.Box):
         # cursor pointing into a file we are no longer showing.
         self._follow_offset = 0
         self._history_start_index = 0
+        self._history_start_byte = 0
         self._load_earlier_row = None
         self._cancel_pending_stream_flush()
         # The clear below already removed every child; just drop the stale
@@ -1133,26 +1148,21 @@ class TranscriptView(Gtk.Box):
         self._set_pinned(True)  # final state when load completes
         self._set_loading(True)
 
-        # Build only the recent tail as widgets. Older turns stay available via
-        # the "Load earlier" row, which avoids constructing hundreds of GTK
-        # subtrees when opening long sessions.
-        # The follow cursor is a FILE position, not a render position: this
-        # reads to EOF even though only the last INITIAL_TURN_LIMIT turns
-        # become widgets. The offset must come from the same read that
-        # produced the turns, never from a second stat that can race it.
-        tail = read_transcript_since(session.path)
-        turns = tail.turns
+        # Read and build only the recent tail. Older turns stay available via
+        # the "Load earlier" row. Reading all of a long session froze the window
+        # for seconds, and building it took hundreds of GTK subtrees.
+        # The follow cursor is a FILE position, not a render position. The
+        # offset must come from the same read that produced the turns, never
+        # from a second stat that can race it.
+        tail = read_last_turns(session.path, INITIAL_TURN_LIMIT)
         self._follow_offset = tail.offset
-        self._history_start_index = _aligned_start(
-            turns, max(0, len(turns) - INITIAL_TURN_LIMIT)
-        )
-        self._rendered_turns = self._history_start_index
-        if self._history_start_index > 0:
+        self._history_start_byte = tail.start
+        if tail.start > 0:
             self._prepend_load_earlier_row()
 
         # Render the initial tail lazily in idle batches — keeps the UI
         # responsive while the recent transcript appears.
-        self._bulk_render_items = list(turns[self._history_start_index:])
+        self._bulk_render_items = tail.turns
         self._bulk_render_idx = 0
         self._render_batch(None, token, first=True)
 
@@ -1184,6 +1194,7 @@ class TranscriptView(Gtk.Box):
         self._rendered_turns = 0
         self._follow_offset = composite.tail_offset
         self._history_start_index = 0
+        self._history_start_byte = 0
         self._load_earlier_row = None
         self._cancel_pending_stream_flush()
         self._streaming_bubble = None
@@ -1312,11 +1323,11 @@ class TranscriptView(Gtk.Box):
                 self._remove_content_child(self._load_earlier_row)
             except Exception:
                 pass
-        self._load_earlier_row = _LoadEarlierRow(self._on_load_earlier)
+        self._load_earlier_row = _LoadEarlierRow(self._on_load_earlier, self._history_start_index)  # 0: not counted
         self._list.insert_child_after(self._load_earlier_row, None)
 
     def _on_load_earlier(self) -> None:
-        if self._destroyed or self._session is None or self._history_start_index <= 0:
+        if self._destroyed or self._session is None or not (self._history_start_index or self._history_start_byte):
             return
         old_row = self._load_earlier_row
         if old_row is not None:
@@ -1326,19 +1337,18 @@ class TranscriptView(Gtk.Box):
                 pass
             self._load_earlier_row = None
 
-        new_start = max(0, self._history_start_index - OLDER_TURN_BATCH)
-        if self._composite_items is not None:
-            items: list[CompositeItem] = list(self._composite_items)
+        older: list[CompositeItem]
+        if self._history_start_byte:
+            earlier = read_last_turns(self._session.path, OLDER_TURN_BATCH, end=self._history_start_byte)
+            older, self._history_start_byte = list(earlier.turns), earlier.start
         else:
-            try:
-                items = list(iter_transcript(self._session.path))
-            except Exception:
-                items = []
-        new_start = _aligned_start(items, new_start)
-        slice_end = min(self._history_start_index, len(items))
-        older = items[new_start:slice_end]
+            items = self._composite_items or ()
+            slice_end = min(self._history_start_index, len(items))
+            new_start = _aligned_start(items, max(0, self._history_start_index - OLDER_TURN_BATCH))
+            older = list(items[new_start:slice_end])
+            self._history_start_index = new_start
         prev: Gtk.Widget | None = None
-        if new_start > 0:
+        if self._history_start_index or self._history_start_byte:
             self._prepend_load_earlier_row()
             prev = self._load_earlier_row
         # Pair inside this batch only. These turns all precede what is
@@ -1364,7 +1374,6 @@ class TranscriptView(Gtk.Box):
             self._list.insert_child_after(bubble, prev)
             prev = bubble
             batch.append(bubble)
-        self._history_start_index = new_start
 
 
 class _QueuedRow(Gtk.Box):
@@ -1563,12 +1572,12 @@ class HandoffDividerRow(Gtk.Box):
 
 
 class _LoadEarlierRow(Gtk.Box):
-    def __init__(self, on_click) -> None:
+    def __init__(self, on_click, remaining: int) -> None:
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
         self.set_halign(Gtk.Align.CENTER)
         self.set_margin_top(4)
         self.set_margin_bottom(10)
-        btn = Gtk.Button(label="Load earlier")
+        btn = Gtk.Button(label=f"Load earlier ({remaining} remaining)" if remaining else "Load earlier")
         btn.add_css_class("flat")
         btn.set_tooltip_text("Load older turns from this session")
         btn.connect("clicked", lambda *_: on_click())
@@ -1596,8 +1605,10 @@ class _Banner(Gtk.Box):
         self._sub_id = Gtk.Label(xalign=0)
         self._sub_id.add_css_class("caption")
         self._sub_id.add_css_class("dim-label")
-        sub.append(self._sub_cwd)
-        sub.append(self._sub_id)
+        for label, cut in ((self._sub_cwd, 2), (self._sub_id, 3)):  # a long path must not widen the window
+            label.set_ellipsize(cut)
+            label.bind_property("label", label, "tooltip-text")
+            sub.append(label)
         self.append(sub)
 
     def set_session(self, s: Session) -> None:

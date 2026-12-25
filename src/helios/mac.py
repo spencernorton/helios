@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 gi.require_version("GdkMacos", "4.0")
 from gi.repository import Adw, GdkMacos, Gio, GLib, Gtk  # noqa: E402, F401  GdkMacos types the surface
 
+import AppKit  # noqa: E402
 import objc  # noqa: E402
 from AppKit import (  # noqa: E402
     NSAppearance,
@@ -17,11 +18,15 @@ from AppKit import (  # noqa: E402
     NSViewHeightSizable,
     NSViewWidthSizable,
     NSVisualEffectBlendingModeBehindWindow,
-    NSVisualEffectMaterialSidebar,
+    NSVisualEffectMaterialUnderWindowBackground,
+    NSVisualEffectStateActive,
     NSVisualEffectView,
     NSWindowBelow,
+    NSWindowDidEndLiveResizeNotification,
+    NSWindowDidResizeNotification,
+    NSWindowStyleMaskFullScreen,
 )
-from Foundation import NSAppleEventManager, NSObject  # noqa: E402
+from Foundation import NSAppleEventManager, NSNotificationCenter, NSObject  # noqa: E402
 
 from helios import desktop  # noqa: E402
 
@@ -93,19 +98,65 @@ def accept_quit() -> None:
         _quit, "quit:reply:", *(int.from_bytes(name) for name in (b"aevt", b"quit")))
 
 
+# GTK 4.22 cuts a window into tiles along its opaque parts. When those change, it
+# moves the tiles but refreshes only some of them, and the others show scraps of
+# the old picture. When only the size changes, it keeps the old tiles, and the new
+# edges stay empty. So: no opaque parts, and new tiles for every new size.
+_Layer = objc.lookUpClass("GdkMacosLayer")
+objc.createOpaquePointerType("cairo_region_t", b"^{_cairo_region=}")
+
+
+def _set_opaque_region(view, _region) -> None:
+    if isinstance(layer := view.layer(), _Layer):
+        layer.setOpaqueRegion_(None)
+
+
+def _set_bounds(layer, bounds) -> None:
+    if layer.bounds().size != bounds.size:
+        layer.setOpaqueRegion_(None)  # this is also what asks for new tiles
+    objc.super(_Layer, layer).setBounds_(bounds)
+
+
+objc.classAddMethods(objc.lookUpClass("GdkMacosView"), [
+    objc.selector(_set_opaque_region, selector=b"setOpaqueRegion:", signature=b"v@:r^{_cairo_region=}")])
+objc.classAddMethods(_Layer, [
+    objc.selector(_set_bounds, selector=b"setBounds:", signature=b"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")])
+
+
 def handle(window: Gtk.Window):
     """The NSWindow behind a GTK window."""
     return objc.objc_object(c_void_p=window.get_surface().get_native_window())
 
 
+def keep_size(window: Gtk.Window) -> None:
+    """Let macOS change the size of the window: tiling, the green button, another app.
+
+    GTK only expects that while someone drags an edge. After any other change it
+    goes back to the size it remembers, so tell it the new one before it draws.
+    """
+    ns = handle(window)
+
+    def resized(_note) -> None:
+        if not (ns.inLiveResize() or ns.isZoomed() or ns.styleMask() & NSWindowStyleMaskFullScreen):
+            size = ns.contentView().frame().size
+            window.set_default_size(round(size.width), round(size.height))
+
+    for name in (NSWindowDidResizeNotification, NSWindowDidEndLiveResizeNotification):
+        NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(name, ns, None, resized)
+
+
 def dress(window: Gtk.Window) -> None:
-    """Put the system's sidebar material behind the window. helios.css decides
-    where it shows. "Reduce transparency" makes it solid by itself."""
+    """Put the system's glass behind the window. helios.css decides where it
+    shows. "Reduce transparency" makes it solid by itself."""
     content = handle(window).contentView()
-    material = NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+    if glass := getattr(AppKit, "NSGlassEffectView", None):  # macOS 26 and later
+        material = glass.alloc().initWithFrame_(content.bounds())
+    else:
+        material = NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+        material.setMaterial_(NSVisualEffectMaterialUnderWindowBackground)
+        material.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+        material.setState_(NSVisualEffectStateActive)  # or it is plain grey behind another window
     material.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-    material.setMaterial_(NSVisualEffectMaterialSidebar)
-    material.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
     content.superview().addSubview_positioned_relativeTo_(material, NSWindowBelow, content)
 
     def match_scheme(style: Adw.StyleManager, _pspec=None) -> None:
@@ -115,3 +166,4 @@ def dress(window: Gtk.Window) -> None:
     style = Adw.StyleManager.get_default()
     style.connect("notify::dark", match_scheme)
     match_scheme(style)
+    keep_size(window)

@@ -259,36 +259,20 @@ the simpler ListBox API is worth more than the virtualization. Workplan
 
 ---
 
-## 11. Auto-scroll fights you if you call scroll-to-end synchronously
+## 11. Scroll position during transcript reflow
 
-**Symptom.** Streaming chat — you append text, then call
-`adj.set_value(adj.get_upper() - adj.get_page_size())`. The view jitters or
-sits one frame behind reality.
+Reading the adjustment immediately after appending a message gives the old
+bounds. Wait for the vertical adjustment’s `changed` signal. When following
+the latest message, move to the new bottom in that handler. When the user
+has scrolled up, keep the first visible row at its previous offset. Leave
+an active wheel glide in control.
 
-**Cause.** GTK4 lays out asynchronously. Reading `adj.get_upper()` right
-after `append` returns the OLD upper bound — the new widget hasn't been
-measured yet.
-
-**Fix.** Subscribe to the adjustment's `changed` signal (fires after
-layout reaches a new size). If the user was at the bottom before (within
-N pixels), scroll-to-end on `changed`. This is the standard chat-app
-"sticky bottom" pattern.
-
-```python
-adj = scroller.get_vadjustment()
-adj.connect("value-changed", self._on_user_scrolled)
-adj.connect("changed", self._on_content_size_changed)
-
-def _on_user_scrolled(self, adj):
-    dist = adj.get_upper() - adj.get_page_size() - adj.get_value()
-    self._pinned = dist <= 60
-
-def _on_content_size_changed(self, adj):
-    if self._pinned:
-        GLib.idle_add(lambda: (adj.set_value(adj.get_upper() - adj.get_page_size()), False)[1])
-```
-
-**Where Helios hit this:** [widgets/transcript_view.py](../src/helios/widgets/transcript_view.py).
+During a resize, GTK can position the viewport content at the old offset
+before emitting `changed`. The scrollbar can then report the right position
+while the painted chat is still several messages behind. If the adjustment
+moved in this allocation, [AnchoredScroller](../src/helios/widgets/transcript_rows.py)
+applies the corrected translation before the frame is drawn. Check both
+the adjustment and the actual bounds in [the resize tests](../tests/test_transcript_resize.py).
 
 ---
 
@@ -404,6 +388,42 @@ instead. Three things were not obvious:
   notch in a fast spin. Start the clock on the first tick, one frame in.
 
 **Where Helios hit this:** [widgets/smooth_scroll.py](../src/helios/widgets/smooth_scroll.py).
+
+---
+
+## 17. macOS: a window shows scraps of an old picture, or empty edges
+
+**Symptom.** After a pane opened or closed, part of the window (often the
+header) shows a squeezed copy of the whole window, or nothing. It stays until
+something draws that part again. After the window grew, its new edges are empty.
+
+**Cause.** GTK 4.22 hands macOS a window as tiles, cut along the opaque parts.
+When those change, `GdkMacosLayer` moves the tiles, but refreshes only the ones
+in the area that was redrawn. When only the size changes, it keeps the old
+tiles: AppKit sets the layer's bounds, and GTK looks at its frame.
+
+**Fix.** [mac.py](../src/helios/mac.py) replaces two methods: a window has no
+opaque parts, and every new size gets new tiles. `draws_every_part` in
+[the app test](../tests/smoke_native.py) compares each tile with its place. Try
+to remove this when GTK refreshes all tiles after it moved them.
+
+A window has the same trouble with its size. Unless someone drags an edge, GTK
+undoes what macOS sets, so tiling only worked every second time. `keep_size`
+tells GTK about the new size first.
+
+## 18. A window with a breakpoint does not protect its contents
+
+**Symptom.** Text runs out of the window on the right, and
+`exceeds MainWindow width` is in the log.
+
+**Cause.** With an `Adw.Breakpoint`, a window may get narrower than its contents
+need. One label that can neither wrap nor shorten decides that for the whole
+window. The folder of a chat was such a label, and a deep one asked for 1,400
+pixels.
+
+**Fix.** Wrap text from outside with `set_wrap_mode(2)`, because an address or a
+path has no space to break at, and give the rest an ellipsis and a tooltip.
+`test_nothing_in_a_chat_keeps_the_window_wide` measures a chat full of them.
 
 ---
 

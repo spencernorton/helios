@@ -190,25 +190,37 @@ window.helios-glass .helios-session-list list {
 }
 
 /* ── Mac ──────────────────────────────────────────────────────────
- * The system's own sidebar material sits behind the window (see dress() in
- * mac.py). The session column lets it through and the conversation stays
- * solid. With glass on, the rules above apply unchanged, over that same
- * material. */
-window.helios-mac:not(.helios-glass) {
+ * The system's own glass lies behind the window (see dress() in mac.py). The
+ * session list lets it through, and with "Translucent conversation" on, the
+ * conversation does too. The numbers are measured on macOS 27 over a white
+ * desktop, the worst case for dark mode: text keeps 5.7:1 in the list and 7.6:1
+ * in the conversation. Over a black one, light mode keeps more. */
+window.helios-mac {
+    --monospace-font-family: Menlo; /* libadwaita's own choice only exists on GNOME */
     background-color: transparent;
 }
 
-window.helios-mac:not(.helios-glass) .helios-content-column {
+window.helios-mac .helios-content-column {
     background-color: @window_bg_color;
 }
 
-window.helios-mac:not(.helios-glass) .helios-session-column {
-    background-color: alpha(@sidebar_bg_color, 0.4);
+window.helios-mac.helios-glass .helios-content-column {
+    background-color: alpha(@window_bg_color, 0.6);
 }
 
-window.helios-mac:not(.helios-glass) .helios-session-list,
-window.helios-mac:not(.helios-glass) .helios-session-list list {
+window.helios-mac .helios-session-column,
+window.helios-mac .helios-session-column:backdrop {
+    background-color: alpha(@sidebar_bg_color, 0.45);
+}
+
+window.helios-mac .helios-session-list,
+window.helios-mac .helios-session-list list {
     background-color: transparent;
+}
+
+/* Nothing lies between this divider and the glass, so it would shine. */
+window.helios-mac .helios-session-column + separator:not(:hover) {
+    background: alpha(@sidebar_bg_color, 0.45);
 }
 
 /* ── Windows ──────────────────────────────────────────────────────

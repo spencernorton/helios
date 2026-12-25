@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator, Literal, NamedTuple
+from typing import Any, BinaryIO, Iterator, Literal, NamedTuple
 
 from helios.backend.continuity_capsule import strip_continuity_capsule
 from helios.backend.session_goals import strip_goal_envelope
@@ -675,6 +675,70 @@ def read_transcript_since(
     except OSError:
         return TranscriptTail([], offset, False)
     return TranscriptTail(turns, pos, restarted)
+
+
+def is_only_results(turn: Turn) -> bool:
+    """Whether it belongs to the turn before it, which made the calls."""
+    return turn.role == "tool" and bool(turn.tool_results) and not turn.tool_uses
+
+
+class TranscriptEnd(NamedTuple):
+    """The last turns of a transcript, or of the part before some byte."""
+
+    turns: list[Turn]
+    start: int  # where the first of them begins; 0 if no turn is before it
+    offset: int  # as in TranscriptTail
+
+
+_BLOCK = 1024 * 1024
+
+
+def _lines_backwards(handle: BinaryIO, end: int) -> Iterator[tuple[int, bytes]]:
+    """The lines before byte ``end`` and where each starts, the last one first."""
+    later: list[bytes] = []  # the rest of a line whose start is not read yet
+    while end > 0:
+        size = min(_BLOCK, end)
+        end -= size
+        handle.seek(end)
+        block = handle.read(size)
+        stop = len(block)
+        while (newline := block.rfind(b"\n", 0, stop if later else stop - 1)) >= 0:
+            yield end + newline + 1, b"".join([block[newline + 1:stop], *reversed(later)])
+            later.clear()
+            stop = newline + 1
+        later.append(block[:stop])
+    if later:
+        yield 0, b"".join(reversed(later))
+
+
+def read_last_turns(
+    path: Path, count: int, *, end: int | None = None, include_sidechain: bool = False
+) -> TranscriptEnd:
+    """Parse the last ``count`` turns before byte ``end``, or a few more so that no
+    result comes without its call.
+
+    It reads backwards and stops there, because a transcript can have a gigabyte
+    and this runs while someone waits for the chat to open.
+    """
+    found: list[tuple[int, Turn]] = []  # the last turn first
+    first = 0
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            offset = size if end is None else min(end, size)
+            for start, raw in _lines_backwards(handle, offset):
+                turn = _turn_from_line(raw.decode("utf-8", "replace"), include_sidechain)
+                if turn is None:
+                    if end is None and not raw.endswith(b"\n"):
+                        offset = start  # still being written, see read_transcript_since
+                    continue
+                if len(found) >= count and not is_only_results(found[-1][1]):
+                    first = found[-1][0]  # this turn is earlier than all that was asked for
+                    break
+                found.append((start, turn))
+    except OSError:
+        return TranscriptEnd([], 0, 0)
+    return TranscriptEnd([turn for _, turn in reversed(found)], first, offset)
 
 
 def strip_injected_context(text: str) -> str:

@@ -1,7 +1,7 @@
 [Icon Theme]
 Name=HeliosWindows
 Comment=Window buttons drawn the way Windows 11 draws them
-Inherits=Adwaita
+Inherits=HeliosYaru,Adwaita
 Directories=symbolic
 
 [symbolic]

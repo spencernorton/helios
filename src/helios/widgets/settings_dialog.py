@@ -573,7 +573,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         if MAC:
             glass_row.set_title("Translucent conversation")
             glass_row.set_subtitle(
-                "The desktop shows through behind the conversation instead of the session list."
+                "The desktop shows through behind the conversation too, not only the session list."
             )
         glass_row.set_visible(not WINDOWS)  # nothing there blurs what is behind a GTK window
         glass_row.set_active(

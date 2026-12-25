@@ -5,6 +5,25 @@ All notable changes to Helios are documented here. Each release is a
 Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 `SHA256SUMS.txt`.
 
+## Unreleased
+
+### Changed
+
+- **The Mac app uses the system's glass.** The session list shows a blurred view of what is behind the window: Liquid Glass on macOS 26 and later, the earlier material on macOS 15. It also stays that way while another window is in front. *Settings → Translucent conversation* does the same for the chat.
+- **The same icons everywhere.** macOS and Windows now show the icons that Helios has on Ubuntu.
+- **Long chats open at once.** Helios reads a chat from its end. A chat of 950 MB opens in 0.2 seconds instead of 3, and the window no longer stands still meanwhile.
+- Resizing a window with a long chat is about twice as smooth. A chat opens with its last 24 turns; *Load earlier* brings the ones before.
+- Search looks through whole chats. It used to stop after the first 8 MB.
+- With many or long chats, a start needs far less CPU, from the second start on.
+
+### Fixed
+
+- **Mac: no more scraps of old pictures.** After a pane opened or closed, parts of the window could show a squeezed copy of all of it, or stay empty after the window grew.
+- **Mac: the window keeps the size macOS gives it.** Tiling and other changes by the system often had no effect.
+- **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.
+- Tables with five or more columns show all of their rows when their text wraps.
+- Mac: code is in a font with equal widths again.
+
 ## 0.133.0 — 2026-12-24
 
 ### Added

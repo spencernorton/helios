@@ -672,6 +672,7 @@ Helios itself persists none of them.
 | `ui-state.json` | R at startup, W on change and window close | Settings (section 6). Under the app-state root |
 | `conversation-perms.json` | R at startup, W on change | Per-conversation execution overrides |
 | `session-providers.json` | R/W | `session_id → anthropic\|openai\|openrouter` |
+| `transcript-evidence.json` | R/W | What the chat files say about their provider, and how far each was read. No chat text. Safe to delete: the next start reads the chats again |
 | `checkpoints.json`, `checkpoint-trash/<tree12>-<unix>/` | R/W | Rewind metadata (max 50 per session); files displaced by a restore are moved here, never deleted |
 | `session-goals.json` | R/W | Goals per session or Work |
 | `work/activity-<pid>.json` | R/W | Private, temporary driver observations shared by local Helios processes. Contains binding and process identifiers, monotonic times, and activity flags. No prompts, output text or tool arguments. Samples expire after six seconds. |
