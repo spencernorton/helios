@@ -25,7 +25,7 @@ def test_the_activity_line_moves_slowly_and_only_while_it_is_shown():
     window = Gtk.Window(child=line)
     try:
         window.present()
-        window.get_frame_clock().connect("update", lambda *_: frames.append(1))
+        window.get_frame_clock().connect("after-paint", lambda *_: frames.append(1))
 
         def drawn() -> int:
             run(1.4)  # the line comes and goes in 220 ms, and the timer looks once a second
@@ -35,9 +35,9 @@ def test_the_activity_line_moves_slowly_and_only_while_it_is_shown():
 
         assert drawn() < 3  # never shown so far
         line.set_activity("thinking")
-        assert 3 < drawn() <= _pulse.STEPS + 2
+        assert 3 < drawn() <= _pulse.STEPS + 3  # and the seconds count on
         line.set_activity("bash", "make")
-        assert drawn() < 4  # a tool shows a still icon; the seconds count on
+        assert drawn() < 4  # a tool has a still icon
         line.clear()
         assert drawn() < 3 and line._pulse_dot.get_opacity() == line._title.get_opacity() == 1
     finally:
