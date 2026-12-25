@@ -1588,6 +1588,8 @@ paned > separator:hover {
    below keep resting opacity and shape cues intact while paused. */
 .helios-window:backdrop *,
 .helios-window.animations-paused * { animation: none; }
+/* What is not shown rests: see rest_while_hidden() in widgets/_motion.py. */
+.helios-hidden, .helios-hidden * { animation: none; }
 
 /* The spinner goes on in an unfocused window: people keep one in view to see that
    work goes on. It stops when nobody can see it. */

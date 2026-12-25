@@ -35,7 +35,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
-from helios.widgets._motion import BASE_MS
+from helios.widgets._motion import BASE_MS, rest_while_hidden
 
 
 # Semantic activity states. Order doesn't matter — keyed by string.
@@ -204,6 +204,7 @@ class ActivityIndicator(Gtk.Revealer):
         self._pulse_dot.set_valign(Gtk.Align.CENTER)
         self._pulse_dot.set_halign(Gtk.Align.CENTER)
         self._icon_stack.add_named(self._pulse_dot, "dot")
+        rest_while_hidden(self._pulse_dot)
 
         for state, icon_name in _STATE_ICONS.items():
             img = Gtk.Image.new_from_icon_name(icon_name)
@@ -237,6 +238,7 @@ class ActivityIndicator(Gtk.Revealer):
         outer.append(self._metrics)
 
         self.set_child(outer)
+        rest_while_hidden(outer)
 
         # Turn-scoped live state.
         self._state = STATE_IDLE
