@@ -33,6 +33,8 @@ Mac disk image, the Windows installer, the tagged source (`source.tar.gz`) and
 - **Text is no longer cut off in a narrow window.** A long folder path in the heading, or a long address in a reply, kept the chat wider than its window.
 - Tables with five or more columns show all of their rows when their text wraps.
 - Mac: code is in a font with equal widths again.
+- **Helios no longer ends by chance after a browser tab was closed.** What was left of the tab could be cleared away on a background thread, and WebKit then ends the whole app.
+- Mac: Helios finds the agents also when a script opened it.
 
 ## 0.133.0 — 2026-12-24
 

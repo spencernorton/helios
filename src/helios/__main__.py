@@ -10,9 +10,12 @@ def main() -> int:
     log.install_excepthook()
 
     from helios.deps import enforce_runtime_versions
+    from helios.gtk_runtime import collect_on_this_thread
 
     if not enforce_runtime_versions():
         return 1
+
+    collect_on_this_thread()
 
     from helios.desktop import WINDOWS, adopt_login_path, set_file_limit
 

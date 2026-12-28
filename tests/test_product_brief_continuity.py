@@ -297,7 +297,7 @@ def test_packet_budget_preserves_essential_brief_and_emits_omission_notice(tmp_p
     assert ref.artifact_id in packet.text
     assert packet.truncated is True
     assert packet.omitted_update_count > 0
-    assert "omitted to preserve brief budget" in packet.text
+    assert "newer ledger update(s) omitted" in packet.text  # the long or the short notice, as the path leaves room
     assert packet.through_seq < 19
 
 

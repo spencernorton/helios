@@ -30,15 +30,28 @@ def test_agents_do_not_inherit_the_libraries_the_app_carries(monkeypatch, tmp_pa
 
 
 @pytest.mark.skipif(not desktop.MAC, reason="Only the Finder starts apps without the login PATH")
-def test_an_app_opened_from_the_finder_finds_what_a_terminal_finds(monkeypatch, tmp_path):
+@pytest.mark.parametrize("opened_by_a_script", [False, True])
+def test_an_app_opened_from_the_finder_finds_what_a_terminal_finds(monkeypatch, tmp_path, opened_by_a_script):
     shell = tmp_path / "shell"
     shell.write_text('#!/bin/sh\necho "Welcome back"\nPATH=/chosen/by/profile:/usr/bin\neval "$2"\n')
     shell.chmod(0o755)
     monkeypatch.delenv("SHLVL", raising=False)
+    if opened_by_a_script:  # "open" hands on its environment, and launchd starts the app
+        monkeypatch.setenv("SHLVL", "1")
+        monkeypatch.setattr(os, "getppid", lambda: 1)
     monkeypatch.setenv("SHELL", str(shell))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     desktop.adopt_login_path()
     assert os.environ["PATH"].split(":")[:3] == ["/chosen/by/profile", "/usr/bin", "/opt/homebrew/bin"]
+
+
+@pytest.mark.skipif(not desktop.MAC, reason="Only the Finder starts apps without the login PATH")
+def test_started_from_a_shell_helios_keeps_the_path_of_that_shell(monkeypatch):
+    monkeypatch.setenv("SHLVL", "1")
+    monkeypatch.setattr(os, "getppid", lambda: 500)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    desktop.adopt_login_path()
+    assert os.environ["PATH"] == "/usr/bin:/bin"
 
 
 def test_a_terminal_command_survives_spaces_and_quotes(tmp_path):

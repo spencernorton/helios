@@ -52,7 +52,8 @@ def adopt_login_path() -> None:
     An app opened from the Finder starts with the system's folders only, so it
     would find neither Homebrew's tools nor an agent CLI installed with npm.
     """
-    if not MAC or "SHLVL" in os.environ:
+    # A script's "open -a Helios" hands SHLVL on, too, but then launchd is the parent.
+    if not MAC or ("SHLVL" in os.environ and os.getppid() != 1):
         return  # not a Mac, or started from a shell
     mark = "helios-path:"
     shell = os.environ.get("SHELL") or "/bin/zsh"

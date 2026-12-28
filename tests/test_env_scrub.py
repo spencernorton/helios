@@ -7,6 +7,7 @@ names only.
 
 from __future__ import annotations
 
+import sys
 from helios.backend.process.env_scrub import (
     AGENT_SOCKET_ENV,
     CLAUDE_AUTH_ENV,
@@ -340,7 +341,8 @@ def test_only_interactive_sessions_get_the_tracker_token():
     ], granting
 
 
-def test_desktop_display_is_blocked_for_every_child_by_default():
+def test_desktop_display_is_blocked_for_every_child_by_default(monkeypatch):
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)  # not the app's own folders, which it takes out
     # Unsetting WAYLAND_DISPLAY is not enough: libwayland falls back to
     # $XDG_RUNTIME_DIR/wayland-0, so it must name a socket that never exists.
     for keep in _ALL_KEEPS:
@@ -354,7 +356,8 @@ def test_desktop_display_is_blocked_for_every_child_by_default():
     assert launcher.set == {"WAYLAND_DISPLAY": NO_DESKTOP_WAYLAND_DISPLAY}
 
 
-def test_desktop_true_keeps_the_display_as_it_is():
+def test_desktop_true_keeps_the_display_as_it_is(monkeypatch):
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)  # not the app's own folders, which it takes out
     env = scrubbed_child_env(_SAMPLE_ENV, keep=CLAUDE_AUTH_ENV, desktop=True)
     for name in ("WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY"):
         assert env[name] == _SAMPLE_ENV[name]
