@@ -1,6 +1,6 @@
 """Shared pytest configuration for the Helios test suite.
 
-Four responsibilities:
+Five responsibilities:
 
 0. **Import-time state quarantine** — redirect ``HOME`` (and
    ``HELIOS_STATE_DIR`` / ``CLAUDE_HOME``) to a throwaway directory *before
@@ -40,8 +40,12 @@ Four responsibilities:
    fixture (function-scoped, autouse) fails any test whose code hands an
    exception to ``sys.excepthook``. That is where PyGObject sends an exception
    raised in a signal handler or idle callback, and a test would otherwise pass.
+
+4. **Garbage collection on the main thread**, as in the app: a WebKit view that an
+   earlier test left behind ends pytest if a background thread frees it.
 """
 
+import gc
 import os
 import sys
 import tempfile
@@ -69,6 +73,8 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 import pytest  # noqa: E402 — must come after sys.path fixup
+
+gc.disable()  # collect_on_main_thread does it
 
 if sys.platform == "win32":
     _setenv = pytest.MonkeyPatch.setenv
@@ -129,6 +135,14 @@ def pytest_collection_modifyitems(items):
     for item in items:
         if why := reasons.get(getattr(item, "originalname", None)):
             item.add_marker(pytest.mark.skip(reason=f"Windows has no {why}"))
+
+
+@pytest.fixture(autouse=True)
+def collect_on_main_thread():
+    yield
+    from helios.gtk_runtime import collect_garbage
+
+    collect_garbage()
 
 
 @pytest.fixture(autouse=True)
